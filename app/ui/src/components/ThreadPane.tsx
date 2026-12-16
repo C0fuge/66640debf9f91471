@@ -56,6 +56,7 @@ import { cachedGalleryHistory,cachedMediaGallery,cachedMediaMessage,cachedMediaO
 import { mediaPermissions } from "./thread/mediaJobs";
 import { previewNavigation } from "./thread/previewNavigation";
 import { ProfileCard, profileAvailable } from "./profiles/ProfileCard";
+import { LocalContactProfile, useContactActivityStatus, useLocalActivity } from "./profiles/LocalActivity";
 import { senderSelection, type ProfileTarget } from "./profiles/profileRead";
 import { MessageRepliesPanel } from "./thread/MessageRepliesPanel";
 import { MessageExtrasPanel } from "./thread/MessageExtrasPanel";
@@ -239,6 +240,12 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
   const { t, renderNotice, locale, formatNumber } = useLocale();
   const { thread } = chat;
   const activity = chatActivityFor(useChatActivities(), thread, false, performance.now());
+  const localActivity = useLocalActivity(client, thread, chat.kind === "dm");
+  const contactStatus = useContactActivityStatus(localActivity.view);
+  const activitySubject = localActivity.view
+    ? JSON.stringify([thread.accountId, thread.chatId, localActivity.view.userId, localActivity.view.incarnation]) : null;
+  const [activityProfile, setActivityProfile] = useState<string | null>(null);
+  useEffect(() => { setActivityProfile(null); }, [activitySubject]);
   const clearLedger=useMemo(()=>groupActionLedger(client),[client]);
   const [,renderClearLedger]=useState(0);
   useEffect(()=>{const changed=()=>renderClearLedger(v=>v+1);clearLedger.listeners.add(changed);return()=>{clearLedger.listeners.delete(changed);};},[clearLedger]);
@@ -1320,9 +1327,11 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
       <ChatAvatar key={JSON.stringify([thread.accountId,thread.chatId])} client={client} thread={thread} initials={initials}
         available={account?.enabled===true&&account.state==="connected"&&!account.reconnecting
           &&plugin?.phase==="running"&&plugin.capabilities?.avatars===true} />
-      <div className="thread-heading"><h2 dir="auto">{title}</h2>
+      <div className="thread-heading"><h2 dir="auto">{activitySubject
+        ? <button className="thread-profile-title" type="button" aria-label={t("Open profile for {name}", { name: title })}
+          onClick={() => setActivityProfile(activitySubject)}>{title}</button> : title}</h2>
         <span aria-live="polite">{activity ? <ChatActivityLabel action={activity} /> : <>
-          {chatKind(chat.kind, renderNotice)}{thread.topicId !== null && <> · {t("Topic")}</>}
+          {contactStatus ?? chatKind(chat.kind, renderNotice)}{thread.topicId !== null && <> · {t("Topic")}</>}
         </>}</span>
       </div>
       {hasGhostMode(client) && <ThreadGhostMode client={client}/>}
@@ -1441,7 +1450,9 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
     </div>
     {profile && <ProfileCard client={client} target={profile} account={account} plugin={plugin}
       available={(profile.kind === "mention" ? canReadMentionProfile : canReadProfile) && profileCurrent && reads.subscribed}
-      close={() => setProfile(null)} />}
+      close={() => setProfile(null)} localActivity={localActivity}/>}
+    {activitySubject && activityProfile === activitySubject && <LocalContactProfile model={localActivity}
+      title={title} accountLabel={account?.label || t("Selected account")} close={() => setActivityProfile(null)}/>}
     {replySource&&<MessageRepliesPanel key={JSON.stringify([thread, replySource])} client={client} thread={thread} selection={replySource}
       available={canReadReplies&&replyCurrent&&reads.subscribed} comments={replyPanel?.comments}
       canComment={channelComments && plugin?.capabilities?.["comments.send"] === true} commentFormatting={plugin?.capabilities?.["send.entities"]}

@@ -58,7 +58,8 @@ try {
   assert.equal(await results().count(), 0);
   assert.equal(await button("Save preferences").isDisabled(), true);
   await page.waitForFunction(() => window.settingsSearchFixture.calls().some(call => call.method === "inventory")
-    && window.settingsSearchFixture.calls().some(call => call.method === "getGhostMode"));
+    && window.settingsSearchFixture.calls().some(call => call.method === "getGhostMode")
+    && window.settingsSearchFixture.calls().some(call => call.method === "getCacheUsage"));
   const baseline = await calls();
   await input.fill("private account label");
   await dialog.getByText("No matching settings.", { exact: true }).waitFor();
@@ -187,6 +188,33 @@ try {
     groups: { photos: 0, videos: 0, files: 0, audio: 0 },
     channels: { photos: 0, videos: 0, files: 0, audio: 4000 },
   });
+
+  await input.fill("storage usage");
+  await input.press("Enter");
+  const storage = dialog.getByRole("region", { name: "Storage usage", exact: true });
+  const row = label => storage.locator("dl > div").filter({ hasText: label });
+  await row("Thumbnails").getByText("1 KiB", { exact: true }).waitFor();
+  await row("Downloaded media").getByText("2 MiB", { exact: true }).waitFor();
+  await row("Profile photos").getByText("32 B", { exact: true }).waitFor();
+  const cap = storage.getByLabel("Download cache limit (MiB)", { exact: true });
+  assert.equal(await cap.inputValue(), "512");
+  await cap.fill("0");
+  assert.equal((await preferences()).preferences.mediaCacheMiB, undefined);
+  await button("Clear thumbnails").click();
+  await row("Thumbnails").getByText("0 B", { exact: true }).waitFor();
+  assert.equal(await row("Downloaded media").getByText("2 MiB", { exact: true }).count(), 1);
+  assert.equal(await row("Profile photos").getByText("32 B", { exact: true }).count(), 1);
+  assert.deepEqual((await calls()).filter(call => call.method === "clearMediaCache"),
+    [{ method: "clearMediaCache", params: { category: "thumbnails" } }]);
+  await button("Open cache folder").click();
+  assert.deepEqual(await page.evaluate(() => window.settingsSearchFixture.folderOpens()), ["private-alpha"]);
+  await button("Save preferences").click();
+  await dialog.getByText("Preferences saved.", { exact: true }).waitFor();
+  assert.equal((await preferences()).preferences.mediaCacheMiB, 0);
+  await page.setViewportSize({ width: 375, height: 667 });
+  await storage.scrollIntoViewIfNeeded();
+  assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true);
+  if (process.env.CH_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.CH_SCREENSHOT_DIR, "settings-cache-en-375.png") });
 
   await page.goto(new URL("?withoutExtras", base).href);
   await open("App settings");

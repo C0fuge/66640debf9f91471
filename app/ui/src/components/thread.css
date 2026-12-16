@@ -38,6 +38,8 @@
 
 .thread-heading { min-width: 0; flex: 1; }
 .thread-heading h2 { margin: 0 0 2px; font-size: 1rem; font-weight: 650; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.thread-profile-title { max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; cursor: pointer; }
+.thread-profile-title:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 .thread-heading > span, .thread-empty, .thread-secondary { color: var(--muted); }
 .thread-heading > span { font-size: .8rem; overflow-wrap: anywhere; }
 

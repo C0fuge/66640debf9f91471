@@ -528,6 +528,15 @@ transaction, preserving unrelated settings and accounts. One actual save and fou
 reads may be admitted; caller loss does not release an active worker. Shutdown
 drains actual work before closing Core. No account or plugin capability is needed.
 
+The optional `trackLastSeen` preference defaults to off. With tracking enabled,
+`getLocalActivity({thread})` returns the exact DM peer's cached native status and
+up to ten local sightings, newest first. Other chat kinds and disabled tracking
+return null. `clearLocalActivity({thread,userId,incarnation})` checks the DM and
+peer from that snapshot before clearing that account's local rows for the user.
+Both operations stay local. Disabling tracking hides existing and imported rows.
+Imported reactions remain visible when tracking is enabled. Current connectors
+provide reactor snapshots, which do not establish an individual reaction event.
+
 A committed save emits only `{kind:"preferences"}`. It is not an account, history
 or lifecycle invalidation. Subscribe before reading. Keep local preview/draft and
 committed values separate; a lost reply requires an actual reread, never an

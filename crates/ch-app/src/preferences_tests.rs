@@ -25,6 +25,69 @@ async fn set_raw(app:&App,value:&str) {
 fn pref_events(rx:&mut broadcast::Receiver<Invalidation>)->usize {
     let mut count=0;while let Ok(event)=rx.try_recv() {if matches!(event,Invalidation::Preferences) {count+=1;}}count
 }
+
+#[tokio::test]
+async fn local_activity_visibility_and_clear_follow_the_persisted_choice_and_exact_dm() {
+    let (_temp, app) = fixture().await;
+    app.read(|db| {
+        let conn = db.conn();
+        ch_db::upsert_plugin(conn, &ch_db::PluginRow {
+            plugin_id: "fixture".into(), name: "Synthetic archive".into(), version: "0.0.1".into(),
+            api_version: "1.0.0".into(), install_dir: None, brand_color: None, icon_path: None,
+            manifest_json: None, enabled: false, installed: false, first_seen_at: 1, last_seen_at: 1,
+        })?;
+        for account in ["archive-a", "archive-b"] {
+            ch_db::create_account(conn, account, "fixture", None, &Default::default())?;
+            for (chat, kind, peer, self_chat) in [
+                ("dm", "dm", "peer", false), ("self", "dm", "self", true), ("group", "group", "peer", false),
+            ] {
+                ch_db::insert_conversation(conn, &ch_db::ConversationRow {
+                    account_id: account.into(), chat_id: chat.into(), kind: kind.into(),
+                    peer_user_id: Some(peer.into()), is_self_chat: self_chat, ..Default::default()
+                })?;
+            }
+            for offset in 0..12 {
+                ch_db::insert_presence_log(conn, &ch_db::PresenceLogRow {
+                    account_id: account.into(), user_id: "peer".into(), at: 100 + offset,
+                    kind: "online".into(), ..Default::default()
+                })?;
+            }
+        }
+        Ok(())
+    }).await.unwrap();
+    async fn activity(app: &App, account: &str, chat: &str) -> Value {
+        app.request(json!({"method":"getLocalActivity","params":{"thread":{"accountId":account,"chatId":chat,"topicId":null}}})).await
+    }
+    let empty = json!({"ok":true,"value":null});
+    assert_eq!(activity(&app, "archive-a", "dm").await, empty);
+    let mut preferences = defaults();
+    preferences["trackLastSeen"] = json!(true);
+    assert_eq!(save(&app, "0", preferences.clone()).await["ok"], true);
+    let first = activity(&app, "archive-a", "dm").await;
+    let second = activity(&app, "archive-b", "dm").await;
+    assert_eq!(first["value"]["entries"].as_array().unwrap().len(), 10);
+    assert_eq!(first["value"]["entries"][0]["at"], "111");
+    assert_eq!(first["value"]["entries"][9]["at"], "102");
+    assert_eq!(activity(&app, "archive-a", "group").await, empty);
+    assert_eq!(activity(&app, "archive-a", "self").await, empty);
+    let clear = |peer, stamp| json!({"method":"clearLocalActivity","params":{
+        "thread":first["value"]["thread"],"userId":peer,"incarnation":stamp
+    }});
+    assert_eq!(app.request(clear("other", &first["value"]["incarnation"])).await["error"]["code"], "conflict");
+    assert_eq!(app.request(clear("peer", &second["value"]["incarnation"])).await["error"]["code"], "conflict");
+
+    preferences["trackLastSeen"] = json!(false);
+    assert_eq!(save(&app, "1", preferences.clone()).await["ok"], true);
+    assert_eq!(activity(&app, "archive-a", "dm").await, empty);
+    assert_eq!(app.request(clear("peer", &first["value"]["incarnation"])).await["error"]["code"], "conflict");
+    preferences["trackLastSeen"] = json!(true);
+    assert_eq!(save(&app, "2", preferences).await["ok"], true);
+    assert_eq!(activity(&app, "archive-a", "dm").await, first);
+    assert_eq!(app.request(clear("peer", &first["value"]["incarnation"])).await, empty);
+    assert_eq!(activity(&app, "archive-a", "dm").await["value"]["entries"], json!([]));
+    assert_eq!(activity(&app, "archive-b", "dm").await, second);
+    app.shutdown().await;
+}
 #[derive(Default)]
 struct Gate {count:AtomicUsize,reached:Notify,open:Mutex<bool>,ready:Condvar}
 impl Gate {

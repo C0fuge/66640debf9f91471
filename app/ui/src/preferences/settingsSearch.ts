@@ -52,12 +52,18 @@ const settings = {
   "quiet-start": { label: "Quiet hours start", aliases: ["Quiet hours"] },
   "quiet-end": { label: "Quiet hours end", aliases: ["Quiet hours"] },
   "notify-accounts": { label: "Notify for accounts" },
+  "storage-cache": { label: "Storage usage", aliases: ["Thumbnails", "Downloaded media", "Profile photos"],
+    keywords: { en: "clear folder cache", ru: "кэш очистить папка" } },
+  "cache-limit": { label: "Download cache limit (MiB)", keywords: { en: "size", ru: "размер" } },
   "auto-download": { label: "Automatic media download", keywords: {
     en: "auto download auto-download autodownload downloads limit size", ru: "автозагрузка загрузка скачивание хранение автоматически лимит размер",
   }, aliases: ["Data and storage", "Private chats", "Groups", "Channels", "Photos", "Videos", "Files", "Voice messages and music"] },
   "app-passcode": { label: "Passcode", keywords: { en: "privacy lock manual idle", ru: "приватность пароль блокировка бездействие" }, aliases: ["Only when I lock it"] },
   "mark-read-on-open": { label: "Mark chats read when opened", keywords: {
     en: "privacy automatic read receipts opening conversations unread", ru: "приватность автоматически при открытии чата уведомления о прочтении",
+  } },
+  "track-last-seen": { label: "Track last seen locally", keywords: {
+    en: "privacy activity history", ru: "приватность история активности",
   } },
   ghost: { label: "Ghost mode", keywords: { en: "privacy invisible read receipts typing", ru: "приватность невидимка статус прочтения набор текста" } },
 } satisfies Record<string, SettingEntry>;

@@ -414,11 +414,16 @@ impl HostHandle {
                 let info = to_info(&d);
                 match g.get_mut(&id) {
                     Some(e) if e.cmd.is_some() => {
-                        // Live: only refresh static facts that do not affect the process.
-                        e.info.dir = info.dir;
+                        // The live supervisor and any restart of it use the original
+                        // executable/manifest/directory. Record whether discovery now
+                        // has a user override, without relabelling that actual writer.
+                        #[cfg(not(target_os = "linux"))]
+                        { e.info.dir = info.dir; }
                         e.info.builtin = info.builtin;
                     }
                     Some(e) => {
+                        #[cfg(target_os = "linux")]
+                        { e.launch_builtin = info.builtin; }
                         e.info = info;
                         e.state = match d.problem {
                             Some(p) => PluginState::Unavailable(p),
@@ -433,6 +438,8 @@ impl HostHandle {
                         g.insert(
                             id,
                             PluginEntry {
+                                #[cfg(target_os = "linux")]
+                                launch_builtin: info.builtin,
                                 info,
                                 state,
                                 accounts: Default::default(),
@@ -566,6 +573,21 @@ impl HostHandle {
     ) -> Option<CancellationToken> {
         self.account(plugin_id, account_id)?;
         self.0.registry.running_account_token(plugin_id, account_id)
+    }
+
+    /// The current connector is bundled and has no discovered user override.
+    /// This describes the current writer and attests to no historical cache files.
+    #[cfg(target_os = "linux")]
+    pub fn bundled_cache_writer(&self, plugin: &str) -> bool {
+        self.0.registry.lock().get(plugin)
+            .is_some_and(|entry| entry.launch_builtin && entry.info.builtin)
+    }
+
+    /// The actual bundled writer's original account run. Capture before the
+    /// download call and reject the receipt if the run has since been revoked.
+    #[cfg(target_os = "linux")]
+    pub fn bundled_cache_run(&self, plugin: &str, account: &str) -> Option<CancellationToken> {
+        self.0.registry.bundled_cache_run(plugin, account, |record| self.visible(record))
     }
 
     /// A veto token for the current connected identity. Any intervening

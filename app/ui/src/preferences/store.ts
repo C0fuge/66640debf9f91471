@@ -1,6 +1,6 @@
 import { defaultChatAppearance } from "./appearance";
 import type { CoreClient } from "../core";
-import { defaultAutoDownloadPreferences,defaultNotificationChatKinds,defaultPreferences,defaultQuietHours,defaultTrayPreferences,samePreferences,validPreferences,normalizePreferencesView,type AppPreferences,type PreferencesView } from "./model";
+import { defaultAutoDownloadPreferences, defaultMediaCacheMiB,defaultNotificationChatKinds,defaultPreferences,defaultQuietHours,defaultTrayPreferences,samePreferences,validPreferences,normalizePreferencesView,type AppPreferences,type PreferencesView } from "./model";
 export type PreferencesNotice = "Could not read app preferences. Save is disabled." | "Read latest preferences before saving."
   | "Preferences changed elsewhere. Reread latest before saving." | "The save response was lost. Reread latest before saving."
   | "Latest preferences loaded. Review your draft before saving." | "Preferences saved." | "Could not watch app preferences. Close and reopen the app." | "";
@@ -79,6 +79,9 @@ export class PreferencesStore {
       ...(draft.streamerMode === undefined ? {} : {streamerMode:false}),
       ...(draft.sendWithCtrlEnter === undefined ? {} : {sendWithCtrlEnter:false}),
       ...(draft.markReadOnOpen === undefined ? {} : {markReadOnOpen:false}),
+      ...(draft.trackLastSeen !== undefined || this.state.committed?.preferences.trackLastSeen !== undefined ? {trackLastSeen:false} : {}),
+      ...(draft.mediaCacheMiB !== undefined || this.state.committed?.preferences.mediaCacheMiB !== undefined
+        ? {mediaCacheMiB:defaultMediaCacheMiB} : {}),
       ...(draft.autoDownload || this.state.committed?.preferences.autoDownload ? {autoDownload:defaultAutoDownloadPreferences} : {}),
       ...(draft.tray || this.state.committed?.preferences.tray ? {tray:defaultTrayPreferences} : {})});
   };

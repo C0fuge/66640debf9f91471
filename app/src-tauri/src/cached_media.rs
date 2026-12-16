@@ -133,6 +133,38 @@ pub(crate) async fn show_cached_media_folder(
     receive.await.map_err(|_| UNAVAILABLE)?
 }
 
+#[tauri::command]
+pub(crate) async fn show_account_cache_folder(
+    window: tauri::WebviewWindow,
+    app: tauri::State<'_, Arc<App>>,
+    account_id: String,
+) -> Result<(), &'static str> {
+    use gtk::gio::{AppInfo, AppLaunchContext, Cancellable};
+
+    if !available(&window) { return Err(UNAVAILABLE); }
+    let folder = app.capture_cache_folder(&account_id).await.ok_or(UNAVAILABLE)?;
+    let app = app.inner().clone();
+    let main = window.clone();
+    let (send, receive) = tokio::sync::oneshot::channel();
+    window.run_on_main_thread(move || {
+        let mut send = Some(send);
+        if available(&main) {
+            app.show_cache_folder(&folder, |path| {
+                let Ok(uri) = url::Url::from_directory_path(path) else { return };
+                let Some(response) = send.take() else { return };
+                if response.is_closed() { return; }
+                AppInfo::launch_default_for_uri_async(
+                    uri.as_str(), None::<&AppLaunchContext>, None::<&Cancellable>, move |result| {
+                        let _ = response.send(result.map_err(|_| UNAVAILABLE));
+                    },
+                );
+            });
+        }
+        if let Some(send) = send { let _ = send.send(Err(UNAVAILABLE)); }
+    }).map_err(|_| UNAVAILABLE)?;
+    receive.await.map_err(|_| UNAVAILABLE)?
+}
+
 fn trusted_origin(url:&url::Url)->Option<&'static str> {
     if !url.username().is_empty() || url.password().is_some()
         || url.query().is_some() || url.fragment().is_some()

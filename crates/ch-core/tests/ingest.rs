@@ -696,15 +696,13 @@ fn contacts_create_persons_and_auto_link_across_accounts() {
     );
     assert_eq!(count(db, "SELECT COUNT(*) FROM presence_log"), 0);
 
-    let ing2 = ingest_with_accounts(
+    let opted_in = ingest_with_accounts(
         &[("fake", "fake")],
-        IngestOptions {
-            log_presence: true,
-            ..Default::default()
-        },
+        IngestOptions { local_activity_enabled: Some(|_| true), ..Default::default() },
     );
-    ing2.apply("fake", ev("presence", json!({"account_id": "fake", "user_id": "u1", "online": {"state": "online"}, "action": "typing", "chat_id": "c1"}))).unwrap();
-    assert_eq!(count(ing2.db(), "SELECT COUNT(*) FROM presence_log"), 2);
+    ch_db::set_account_me(opted_in.db().conn(), "fake", "self").unwrap();
+    opted_in.apply("fake", ev("presence", json!({"account_id": "fake", "user_id": "u2", "online": {"state": "online"}, "live": true}))).unwrap();
+    assert_eq!(count(opted_in.db(), "SELECT COUNT(*) FROM presence_log"), 0, "an unowned event never records a sighting");
 }
 
 #[test]

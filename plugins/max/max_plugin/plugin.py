@@ -380,7 +380,7 @@ class MaxPlugin(Plugin):
             # Never buffer ephemeral activity into a later connected interval.
             if self._typing_live(account, state):
                 sender, chat, expires_at = data
-                await account.presence(sender, chat_id=chat, action="typing", expires_at=expires_at)
+                await account.presence(sender, chat_id=chat, action="typing", expires_at=expires_at, live=True)
             return
         if not state.live:
             if len(state.events) >= 1000:

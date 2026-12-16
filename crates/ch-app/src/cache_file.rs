@@ -23,6 +23,8 @@ pub(crate) enum CacheFileError {
     TooLarge,
     Cancelled,
     Io,
+    #[cfg(target_os = "linux")]
+    Missing,
 }
 
 impl fmt::Display for CacheFileError {
@@ -35,6 +37,8 @@ impl fmt::Display for CacheFileError {
             Self::TooLarge => "The cache file exceeds the copy limit.",
             Self::Cancelled => "The cache-file copy was cancelled.",
             Self::Io => "The cache file could not be copied.",
+            #[cfg(target_os = "linux")]
+            Self::Missing => "The cache file is no longer available.",
         })
     }
 }
@@ -60,7 +64,8 @@ mod platform {
     type Result<T> = std::result::Result<T, CacheFileError>;
 
     #[derive(Clone, Copy, PartialEq, Eq)]
-    struct Fingerprint {
+    #[cfg_attr(target_os = "linux", derive(serde::Serialize, serde::Deserialize))]
+    pub(crate) struct Fingerprint {
         dev: u64, ino: u64, size: u64, mode: u32, uid: u32, nlink: u64,
         mtime: (i64, i64), ctime: (i64, i64),
     }
@@ -69,6 +74,13 @@ mod platform {
             Self { dev: meta.dev(), ino: meta.ino(), size: meta.size(), mode: meta.mode(),
                 uid: meta.uid(), nlink: meta.nlink(), mtime: (meta.mtime(), meta.mtime_nsec()),
                 ctime: (meta.ctime(), meta.ctime_nsec()) }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Fingerprint {
+        pub(crate) fn same_after_rename(self, current: Self) -> bool {
+            Self { ctime: current.ctime, ..self } == current
         }
     }
 
@@ -110,6 +122,83 @@ mod platform {
         Ok(unsafe { File::from_raw_fd(fd) })
     }
 
+    #[cfg(target_os = "linux")]
+    fn open_owned_at(parent: RawFd, name: &CStr, flags: libc::c_int) -> Result<File> {
+        // SAFETY: reserved fields are zero and the descriptor/name live through the call.
+        let mut how: libc::open_how = unsafe { std::mem::zeroed() };
+        how.flags = flags as u64;
+        how.resolve = libc::RESOLVE_NO_XDEV | libc::RESOLVE_NO_SYMLINKS | libc::RESOLVE_BENEATH;
+        let fd = unsafe {
+            libc::syscall(libc::SYS_openat2, parent, name.as_ptr(), &how, std::mem::size_of_val(&how))
+        };
+        if fd < 0 {
+            return Err(if std::io::Error::last_os_error().kind() == std::io::ErrorKind::NotFound {
+                CacheFileError::Missing
+            } else {
+                CacheFileError::UnsafeFile
+            });
+        }
+        // SAFETY: a successful call returned a new descriptor.
+        Ok(unsafe { File::from_raw_fd(fd as RawFd) })
+    }
+
+    fn open_directory_chain(parts: &[&OsStr], secure_from: usize) -> Result<Vec<Directory>> {
+        let flags = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_DIRECTORY
+            | libc::O_NOFOLLOW | libc::O_NONBLOCK;
+        let file = open_at(libc::AT_FDCWD, c"/", flags)?;
+        let meta = file.metadata().map_err(|_| CacheFileError::Io)?;
+        let mut directories = vec![Directory { file, name: None, identity: (meta.dev(), meta.ino()) }];
+        for (index, component) in parts.iter().enumerate() {
+            let part = name(component)?;
+            let parent = directories.last().ok_or(CacheFileError::InvalidPath)?.file.as_raw_fd();
+            #[cfg(target_os = "linux")]
+            let file = if index >= secure_from {
+                open_owned_at(parent, &part, flags)?
+            } else {
+                open_at(parent, &part, flags)?
+            };
+            #[cfg(not(target_os = "linux"))]
+            let file = {
+                let _ = (index, secure_from);
+                open_at(parent, &part, flags)?
+            };
+            let meta = file.metadata().map_err(|_| CacheFileError::Io)?;
+            directories.push(Directory { file, name: Some(part), identity: (meta.dev(), meta.ino()) });
+        }
+        Ok(directories)
+    }
+
+    fn validate_directories(directories: &[Directory]) -> Result<()> {
+        for pair in directories.windows(2) {
+            let info = stat_at(pair[0].file.as_raw_fd(), pair[1].name.as_ref().ok_or(CacheFileError::InvalidPath)?)?;
+            if !is_kind(info.st_mode, libc::S_IFDIR) || identity(&info) != pair[1].identity {
+                return Err(CacheFileError::Changed);
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) struct OwnedCacheDirectory(Vec<Directory>);
+
+    #[cfg(target_os = "linux")]
+    impl OwnedCacheDirectory {
+        pub(crate) fn open(data: &Path, root: &Path) -> Result<Self> {
+            let data = components(data)?;
+            let selected = components(root)?;
+            if selected.len() <= data.len() || !selected.starts_with(&data) {
+                return Err(CacheFileError::InvalidPath);
+            }
+            let directory = Self(open_directory_chain(&selected, data.len())?);
+            directory.check_current()?;
+            Ok(directory)
+        }
+
+        pub(crate) fn check_current(&self) -> Result<()> {
+            validate_directories(&self.0)
+        }
+    }
+
     fn stat_at(parent: RawFd, name: &CStr) -> Result<libc::stat> {
         let mut info = std::mem::MaybeUninit::<libc::stat>::uninit();
         // SAFETY: parent/name are valid for the call; info is writable storage.
@@ -128,6 +217,133 @@ mod platform {
         mode & libc::S_IFMT == kind
     }
 
+    // A held, private directory isolates unlink from the original producer
+    // basename. Bundled writers cooperate by using their own names; directory
+    // permissions do not isolate this quarantine from arbitrary same-UID code.
+    #[cfg(target_os = "linux")]
+    pub(crate) struct CacheQuarantine {
+        owned: OwnedCacheDirectory,
+        path: std::path::PathBuf,
+        original: CString,
+        token: CString,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl CacheQuarantine {
+        pub(crate) fn open(data: &Path, original: &Path, token: &str, create: bool) -> Result<Self> {
+            const NAME: &CStr = c".ch-cache-eviction";
+            if token.len() != 32 || !token.bytes().all(|byte|
+                byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            {
+                return Err(CacheFileError::InvalidPath);
+            }
+            let parent = original.parent().ok_or(CacheFileError::InvalidPath)?;
+            let producer = OwnedCacheDirectory::open(data, parent)?;
+            let producer_fd = producer.0.last().ok_or(CacheFileError::InvalidPath)?;
+            if create {
+                // SAFETY: the held producer descriptor and fixed single-component name are live.
+                if unsafe { libc::mkdirat(producer_fd.file.as_raw_fd(), NAME.as_ptr(), 0o700) } < 0
+                    && std::io::Error::last_os_error().kind() != std::io::ErrorKind::AlreadyExists
+                {
+                    return Err(CacheFileError::Io);
+                }
+            }
+            let directory = parent.join(OsStr::from_bytes(NAME.to_bytes()));
+            let owned = OwnedCacheDirectory::open(data, &directory)?;
+            let [actual_parent, quarantine] = &owned.0[owned.0.len() - 2..] else {
+                return Err(CacheFileError::InvalidPath);
+            };
+            let metadata = quarantine.file.metadata().map_err(|_| CacheFileError::Io)?;
+            // SAFETY: geteuid has no arguments or memory preconditions.
+            if actual_parent.identity != producer_fd.identity || metadata.uid() != unsafe { libc::geteuid() }
+                || metadata.mode() & 0o777 != 0o700
+            {
+                return Err(CacheFileError::UnsafeFile);
+            }
+            Ok(Self {
+                owned, path: directory.join(token),
+                original: name(original.file_name().ok_or(CacheFileError::InvalidPath)?)?,
+                token: CString::new(token).map_err(|_| CacheFileError::InvalidPath)?,
+            })
+        }
+
+        fn parents(&self) -> (&Directory, &Directory) {
+            let folders = &self.owned.0;
+            (&folders[folders.len() - 2], &folders[folders.len() - 1])
+        }
+
+        pub(crate) fn identity(&self) -> [(u64, u64); 2] {
+            let (parent, quarantine) = self.parents();
+            [parent.identity, quarantine.identity]
+        }
+
+        pub(crate) fn file(&self, data: &Path) -> Result<CacheFile> {
+            self.owned.check_current()?;
+            let file = CacheFile::open_managed(data, &self.path)?;
+            if file.directories.last().is_none_or(|directory| directory.identity != self.parents().1.identity) {
+                return Err(CacheFileError::Changed);
+            }
+            Ok(file)
+        }
+
+        pub(crate) fn stage(&self, data: &Path, source: &CacheFile) -> Result<CacheFile> {
+            self.owned.check_current()?;
+            source.check_unchanged()?;
+            let (parent, quarantine) = self.parents();
+            if source.name != self.original
+                || source.directories.last().is_none_or(|directory| directory.identity != parent.identity)
+            {
+                return Err(CacheFileError::Changed);
+            }
+            rename_without_replacing(parent, &self.original, quarantine, &self.token)?;
+            match self.file(data) {
+                Ok(moved) if source.fingerprint.same_after_rename(moved.fingerprint) => {
+                    self.sync()?;
+                    Ok(moved)
+                }
+                _ => {
+                    // A replacement may have won the name race. Return it only
+                    // when its original basename is vacant, and never unlink it.
+                    let _ = self.restore();
+                    Err(CacheFileError::Changed)
+                }
+            }
+        }
+
+        pub(crate) fn restore(&self) -> Result<()> {
+            self.owned.check_current()?;
+            let (parent, quarantine) = self.parents();
+            rename_without_replacing(quarantine, &self.token, parent, &self.original)?;
+            self.sync()
+        }
+
+        pub(crate) fn remove(&self, file: &CacheFile, expected: Fingerprint) -> Result<()> {
+            self.owned.check_current()?;
+            if !expected.same_after_rename(file.fingerprint) || file.name != self.token
+                || file.directories.last().is_none_or(|directory| directory.identity != self.parents().1.identity)
+            {
+                return Err(CacheFileError::Changed);
+            }
+            file.unlink_current()?;
+            self.sync()
+        }
+
+        pub(crate) fn sync(&self) -> Result<()> {
+            let (parent, quarantine) = self.parents();
+            quarantine.file.sync_all().and_then(|()| parent.file.sync_all()).map_err(|_| CacheFileError::Io)
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn rename_without_replacing(from: &Directory, old: &CStr, to: &Directory, new: &CStr) -> Result<()> {
+        // SAFETY: both directory descriptors and NUL-terminated basenames are held.
+        let result = unsafe {
+            libc::syscall(libc::SYS_renameat2, from.file.as_raw_fd(), old.as_ptr(),
+                to.file.as_raw_fd(), new.as_ptr(), libc::RENAME_NOREPLACE)
+        };
+        if result == 0 { Ok(()) } else { Err(CacheFileError::Changed) }
+    }
+
     impl CacheFile {
         pub(crate) fn open(cache_root: &Path, candidate: &Path) -> Result<Self> {
             let root = components(cache_root)?;
@@ -135,30 +351,48 @@ mod platform {
             if selected.len() <= root.len() || !selected.starts_with(&root) {
                 return Err(CacheFileError::InvalidPath);
             }
-            let flags = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_DIRECTORY
-                | libc::O_NOFOLLOW | libc::O_NONBLOCK;
-            let file = open_at(libc::AT_FDCWD, c"/", flags)?;
-            let meta = file.metadata().map_err(|_| CacheFileError::Io)?;
-            let mut directories = vec![Directory { file, name: None, identity: (meta.dev(), meta.ino()) }];
-            for component in &selected[..selected.len() - 1] {
-                let part = name(component)?;
-                let parent = directories.last().ok_or(CacheFileError::InvalidPath)?.file.as_raw_fd();
-                let file = open_at(parent, &part, flags)?;
-                let meta = file.metadata().map_err(|_| CacheFileError::Io)?;
-                directories.push(Directory { file, name: Some(part), identity: (meta.dev(), meta.ino()) });
+            Self::open_parts(&selected, usize::MAX)
+        }
+
+        #[cfg(target_os = "linux")]
+        pub(crate) fn open_managed(data: &Path, candidate: &Path) -> Result<Self> {
+            let data = components(data)?;
+            let selected = components(candidate)?;
+            if selected.len() <= data.len() || !selected.starts_with(&data) {
+                return Err(CacheFileError::InvalidPath);
             }
+            Self::open_parts(&selected, data.len())
+        }
+
+        fn open_parts(selected: &[&OsStr], secure_from: usize) -> Result<Self> {
+            let directories = open_directory_chain(&selected[..selected.len() - 1], secure_from)?;
             let basename = name(selected.last().ok_or(CacheFileError::InvalidPath)?)?;
             let parent = directories.last().ok_or(CacheFileError::InvalidPath)?.file.as_raw_fd();
             // Preflight avoids deliberately opening known devices/FIFOs. The
             // final open is still nonblocking and fstat-validated against races.
-            let before = stat_at(parent, &basename)?;
+            let before = stat_at(parent, &basename).map_err(|error| {
+                #[cfg(target_os = "linux")]
+                if secure_from != usize::MAX
+                    && std::io::Error::last_os_error().kind() == std::io::ErrorKind::NotFound
+                {
+                    return CacheFileError::Missing;
+                }
+                error
+            })?;
             // SAFETY: geteuid has no arguments or memory preconditions.
             let uid = unsafe { libc::geteuid() };
             if !is_kind(before.st_mode, libc::S_IFREG) || before.st_nlink != 1 || before.st_uid != uid {
                 return Err(CacheFileError::UnsafeFile);
             }
-            let file = open_at(parent, &basename,
-                libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK)?;
+            let flags = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK;
+            #[cfg(target_os = "linux")]
+            let file = if secure_from != usize::MAX {
+                open_owned_at(parent, &basename, flags)?
+            } else {
+                open_at(parent, &basename, flags)?
+            };
+            #[cfg(not(target_os = "linux"))]
+            let file = open_at(parent, &basename, flags)?;
             let meta = file.metadata().map_err(|_| CacheFileError::Io)?;
             if !meta.is_file() || meta.nlink() != 1 || meta.uid() != uid {
                 return Err(CacheFileError::UnsafeFile);
@@ -174,6 +408,42 @@ mod platform {
 
         pub(crate) fn metadata(&self) -> CacheMetadata {
             CacheMetadata { byte_len: self.fingerprint.size }
+        }
+
+        #[cfg(target_os = "linux")]
+        pub(crate) fn cache_stamp(&self) -> (Fingerprint, (i64, i64)) {
+            (self.fingerprint, self.fingerprint.mtime)
+        }
+
+        #[cfg(target_os = "linux")]
+        pub(crate) fn lock_shared(&self) -> Result<()> {
+            self.lock(libc::LOCK_SH)
+        }
+
+        #[cfg(target_os = "linux")]
+        pub(crate) fn lock_exclusive(&self) -> Result<()> {
+            self.lock(libc::LOCK_EX)
+        }
+
+        #[cfg(target_os = "linux")]
+        fn lock(&self, mode: libc::c_int) -> Result<()> {
+            // SAFETY: the open file description remains held by self.
+            if unsafe { libc::flock(self.file.as_raw_fd(), mode | libc::LOCK_NB) } != 0 {
+                return Err(CacheFileError::Cancelled);
+            }
+            self.validate()
+        }
+
+        #[cfg(target_os = "linux")]
+        fn unlink_current(&self) -> Result<()> {
+            self.validate()?;
+            let parent = self.directories.last().ok_or(CacheFileError::InvalidPath)?.file.as_raw_fd();
+            // SAFETY: the original directory and basename are held, and unlinkat
+            // with no flags never traverses the final entry or removes directories.
+            if unsafe { libc::unlinkat(parent, self.name.as_ptr(), 0) } != 0 {
+                return Err(CacheFileError::Io);
+            }
+            Ok(())
         }
 
         /// Recheck the held descriptor and original anchored pathname before a
@@ -192,13 +462,7 @@ mod platform {
             self.validate_file()?;
             // Held ancestor descriptors prevent redirection; identity checks also
             // reject a root/component which has since been renamed or replaced.
-            for pair in self.directories.windows(2) {
-                let info = stat_at(pair[0].file.as_raw_fd(), pair[1].name.as_ref().ok_or(CacheFileError::InvalidPath)?)?;
-                if !is_kind(info.st_mode, libc::S_IFDIR)
-                    || identity(&info) != pair[1].identity {
-                    return Err(CacheFileError::Changed);
-                }
-            }
+            validate_directories(&self.directories)?;
             let parent = self.directories.last().ok_or(CacheFileError::InvalidPath)?.file.as_raw_fd();
             let info = stat_at(parent, &self.name)?;
             if !is_kind(info.st_mode, libc::S_IFREG)
@@ -282,3 +546,5 @@ mod platform {
 }
 
 pub(crate) use platform::CacheFile;
+#[cfg(target_os = "linux")]
+pub(crate) use platform::{CacheQuarantine, Fingerprint, OwnedCacheDirectory};

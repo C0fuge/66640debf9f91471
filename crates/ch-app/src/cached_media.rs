@@ -345,13 +345,18 @@ struct State {closed:bool,entries:BTreeMap<String,Arc<Session>>,tasks:Vec<JoinHa
 pub(crate) struct Service {
     core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,stop:CancellationToken,
     jobs:Arc<Semaphore>,capacity:Arc<Semaphore>,state:Mutex<State>,
+    #[cfg(target_os = "linux")]
+    pub(crate) avatar_producers: Arc<tokio::sync::RwLock<()>>,
     thumbnail_jobs:Arc<Semaphore>,thumbnail_capacity:Arc<Semaphore>,
     #[cfg(test)] checkpoint:Mutex<Option<MediaCheckpoint>>,
 }
 impl Service {
     pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History)->Arc<Self> {
         let mut changes=core.subscribe();
-        let service=Arc::new(Self {core,db,directory,history,stop:CancellationToken::new(),jobs:Arc::new(Semaphore::new(JOBS as usize)),capacity:Arc::new(Semaphore::new(SESSIONS)),state:Mutex::default(),thumbnail_jobs:Arc::new(Semaphore::new(CHAT_THUMBNAIL_JOBS as usize)),thumbnail_capacity:Arc::new(Semaphore::new(CHAT_THUMBNAIL_SESSIONS)),#[cfg(test)] checkpoint:Mutex::default()});
+        let service=Arc::new(Self {core,db,directory,history,stop:CancellationToken::new(),jobs:Arc::new(Semaphore::new(JOBS as usize)),capacity:Arc::new(Semaphore::new(SESSIONS)),state:Mutex::default(),
+            #[cfg(target_os = "linux")]
+            avatar_producers: Arc::new(tokio::sync::RwLock::new(())),
+            thumbnail_jobs:Arc::new(Semaphore::new(CHAT_THUMBNAIL_JOBS as usize)),thumbnail_capacity:Arc::new(Semaphore::new(CHAT_THUMBNAIL_SESSIONS)),#[cfg(test)] checkpoint:Mutex::default()});
         let weak=Arc::downgrade(&service);let stop=service.stop.clone();
         lock(&service.state).tasks.push(tokio::spawn(async move {
             loop {tokio::select! {

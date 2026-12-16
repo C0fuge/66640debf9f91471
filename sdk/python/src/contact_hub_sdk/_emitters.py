@@ -36,9 +36,9 @@ class EventEmitters:
         """Emit `messages.deleted` (spec section 10). `ack=True` sends it as a request and waits for the core."""
         await self.emit(T.MessagesDeletedEvent(account_id=self.id, chat_id=chat_id, message_ids=message_ids), ack=ack)
 
-    async def message_edited(self, message: T.Message, *, ack: bool = False) -> None:
+    async def message_edited(self, message: T.Message, *, live: bool = False, ack: bool = False) -> None:
         """Emit `message.edited` (spec section 10). `ack=True` sends it as a request and waits for the core."""
-        await self.emit(T.MessageEditedEvent(account_id=self.id, message=message), ack=ack)
+        await self.emit(T.MessageEditedEvent(account_id=self.id, live=live, message=message), ack=ack)
 
     async def reaction_changed(self, chat_id: str, message_id: str, reactions: list[T.Reaction], *, live: bool = False, reactors: list[T.Reactor] | None = None, ack: bool = False) -> None:
         """Emit `reaction.changed` (spec section 10). `ack=True` sends it as a request and waits for the core."""
@@ -56,17 +56,17 @@ class EventEmitters:
         """Emit `topics.upsert` (spec section 10). `ack=True` sends it as a request and waits for the core."""
         await self.emit(T.TopicsUpsertEvent(account_id=self.id, chat_id=chat_id, topics=topics, complete=complete), ack=ack)
 
-    async def read_outbox(self, chat_id: str, max_message_id: str, *, topic_id: str | None = None, ack: bool = False) -> None:
+    async def read_outbox(self, chat_id: str, max_message_id: str, *, live: bool = False, topic_id: str | None = None, ack: bool = False) -> None:
         """Emit `read.outbox` (spec section 10). `ack=True` sends it as a request and waits for the core."""
-        await self.emit(T.ReadOutboxEvent(account_id=self.id, chat_id=chat_id, topic_id=topic_id, max_message_id=max_message_id), ack=ack)
+        await self.emit(T.ReadOutboxEvent(account_id=self.id, live=live, chat_id=chat_id, topic_id=topic_id, max_message_id=max_message_id), ack=ack)
 
     async def read_inbox(self, chat_id: str, max_message_id: str, *, topic_id: str | None = None, unread_count: int | None = None, ack: bool = False) -> None:
         """Emit `read.inbox` (spec section 10). `ack=True` sends it as a request and waits for the core."""
         await self.emit(T.ReadInboxEvent(account_id=self.id, chat_id=chat_id, topic_id=topic_id, max_message_id=max_message_id, unread_count=unread_count), ack=ack)
 
-    async def presence(self, user_id: str, *, chat_id: str | None = None, topic_id: str | None = None, online: T.OnlineStatus | None = None, action: T.PresenceAction | str | None = None, expires_at: datetime | None = None, ack: bool = False) -> None:
+    async def presence(self, user_id: str, *, live: bool = False, chat_id: str | None = None, topic_id: str | None = None, online: T.OnlineStatus | None = None, action: T.PresenceAction | str | None = None, expires_at: datetime | None = None, ack: bool = False) -> None:
         """Emit `presence` (spec section 10). `ack=True` sends it as a request and waits for the core."""
-        await self.emit(T.PresenceEvent(account_id=self.id, user_id=user_id, chat_id=chat_id, topic_id=topic_id, online=online, action=action, expires_at=expires_at), ack=ack)
+        await self.emit(T.PresenceEvent(account_id=self.id, live=live, user_id=user_id, chat_id=chat_id, topic_id=topic_id, online=online, action=action, expires_at=expires_at), ack=ack)
 
     async def draft_changed(self, chat_id: str, draft: T.Draft, *, topic_id: str | None = None, ack: bool = False) -> None:
         """Emit `draft.changed` (spec section 10). `ack=True` sends it as a request and waits for the core."""

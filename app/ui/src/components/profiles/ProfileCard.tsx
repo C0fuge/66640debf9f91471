@@ -11,6 +11,7 @@ import { ProfileStories } from "./ProfileStories";
 import { BotCommandsBox } from "../thread/BotCommandsBox";
 import { userWork } from "./userControls";
 import { PersonCategoryEditor } from "../relationships/PersonCategoryEditor";
+import { LocalActivitySection, useContactActivityStatus, type ActivityModel } from "./LocalActivity";
 import "./profile.css";
 
 export function profileAvailable(account: AccountSummary | null | undefined, plugin: PluginSummary | null | undefined, capability: "profile" | "contacts.info" | "blocked" | "lookup.username" | "lookup.phone") {
@@ -26,23 +27,24 @@ function observedTime(value: string | null | undefined, format: (date: Date) => 
   const number = Number(value), time = new Date(number);
   return Number.isSafeInteger(number) && !Number.isNaN(time.getTime()) ? format(time) : unknown;
 }
-function Observations({ profile: p }: { profile: ProfileSummary }) {
+function Observations({ profile: p, activity }: { profile: ProfileSummary; activity?: ActivityModel }) {
   const { t, renderNotice, formatDate, formatNumber } = useLocale();
+  const activityStatus = useContactActivityStatus(activity?.view ?? null, p.status);
   const fields: [string, string | boolean | null][] = [
     ["First name", p.firstName], ["Last name", p.lastName], ["Username", p.username], ["Phone", p.phone],
     ["Bio", p.bio], ["Birthday", p.birthday], ["Blocked", p.isBlocked], ["Contact", p.isContact],
     ["Premium", p.isPremium], ["Common chats", p.commonChatsCount === null ? null : formatNumber(BigInt(p.commonChatsCount))],
-    ["Status", p.status ? (Object.hasOwn(statuses, p.status.state) ? renderNotice(statuses[p.status.state]) : t("Unknown status")) : null],
-    ["Last seen", observedTime(p.status?.lastSeenAt, date => formatDate(date, { dateStyle: "medium", timeStyle: "short" }), t("Time unavailable"))], ["Online until", observedTime(p.status?.until, date => formatDate(date, { dateStyle: "medium", timeStyle: "short" }), t("Time unavailable"))],
+    ["Status", activityStatus ?? (p.status ? (Object.hasOwn(statuses, p.status.state) ? renderNotice(statuses[p.status.state]) : t("Unknown status")) : null)],
+    ["Last seen", activityStatus ? null : observedTime(p.status?.lastSeenAt, date => formatDate(date, { dateStyle: "medium", timeStyle: "short" }), t("Time unavailable"))], ["Online until", observedTime(p.status?.until, date => formatDate(date, { dateStyle: "medium", timeStyle: "short" }), t("Time unavailable"))],
   ];
   return <><h3 dir="auto">{p.displayName || t("Name unavailable")}</h3>
     <dl className="profile-fields">{fields.filter(([, value]) => value !== null).map(([label, value]) =>
       <div key={label}><dt>{renderNotice(label)}</dt><dd dir="auto">{typeof value === "boolean" ? value ? t("Yes") : t("No") : value}</dd></div>)}</dl></>;
 }
 
-export function ProfileCard({ client, target, account, plugin, available, close }: {
+export function ProfileCard({ client, target, account, plugin, available, close, localActivity }: {
   client: CoreClient; target: ProfileTarget; account?: AccountSummary | null; plugin?: PluginSummary | null;
-  available: boolean; close: () => void;
+  available: boolean; close: () => void; localActivity?: ActivityModel;
 }) {
   const { t, renderNotice } = useLocale();
   const targetKey = JSON.stringify(target);
@@ -52,6 +54,10 @@ export function ProfileCard({ client, target, account, plugin, available, close 
   const availableRef = useRef(available);
   const [, render] = useState(0), heading = useId();
   const state = session.snapshot();
+  const activity = target.kind === "sender" && target.thread.topicId === null
+    && localActivity?.view?.thread.accountId === target.thread.accountId
+    && localActivity.view.thread.chatId === target.thread.chatId
+    && localActivity.view.userId === state.value?.profile.userId ? localActivity : undefined;
   if(target.kind==="own"&&state.value&&ownProfileUser(state.value.profile.userId))ownSubject.userId=state.value.profile.userId;
   const currentWatch = watch.current?.session === session ? watch.current.controller : null;
   const watching = currentWatch?.snapshot();
@@ -73,7 +79,8 @@ export function ProfileCard({ client, target, account, plugin, available, close 
       {state.busy && <p role="status">{t("Loading profile…")}</p>}
       {!state.value&&userWork(client).writing(account?.accountId??"")&&<p role="status">{t(userWork(client).contactWriting(account?.accountId??"")?"A user action is still pending for this account.":"A blocking action is still pending for this account.")}</p>}
       {state.notice && !watching?.failed && <p role="status">{renderNotice(state.notice)}</p>}
-      {state.value && available && watching?.watching && <><Observations profile={state.value.profile} />
+      {state.value && available && watching?.watching && <><Observations profile={state.value.profile} activity={activity}/>
+        {activity && <LocalActivitySection model={activity}/>}
         {target.kind === "sender" && <PersonCategoryEditor client={client}
           target={{ accountId: state.value.accountId, userId: state.value.profile.userId }}/>}
         <ProfilePhotoSection ref={photo} client={client} accountId={state.value.accountId} userId={state.value.profile.userId} accountLabel={account?.label||t("Selected account")} userLabel={state.value.profile.displayName||t("Name unavailable")} context={state.value.photoContext}

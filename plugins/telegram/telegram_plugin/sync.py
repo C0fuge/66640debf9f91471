@@ -2,7 +2,7 @@
 from telethon import events, functions, types as tl
 from contact_hub_sdk import types as dto
 
-from . import activity, live_updates, message_extras, polls, reactions, scheduled, user_lists
+from . import activity, live_updates, message_extras, polls, profiles, reactions, scheduled, user_lists
 
 from .mapping import contact, conversation, draft, message, peer_id, sid
 
@@ -54,6 +54,16 @@ async def raw_update(account, update, client=None):
     # or inventing a Conversation from a bare channel peer.
     if type(update) in live_updates.TYPING_UPDATES:
         await activity.received_typing(account, client, update)
+    elif type(update) is tl.UpdateUserStatus:
+        if (client is not None and account.data.get("client") is client and account.running
+                and account.plugin.accounts.get(account.id) is account and client.is_connected()
+                and live_updates.activity_is_live(account, update) and type(update.user_id) is int
+                and 0 < update.user_id < 2**63):
+            # The platform explicitly stopped exposing an exact status.
+            status = (dto.OnlineStatus(state="hidden") if type(update.status) is tl.UserStatusEmpty
+                      else profiles.status(update.status))
+            if status is not None:
+                await account.presence(str(update.user_id), online=status, live=True)
     elif isinstance(update, (tl.UpdateNewScheduledMessage, tl.UpdateDeleteScheduledMessages)):
         # Scheduled IDs may collide with History IDs. Revoke queue authority only;
         # never forward these updates to ordinary upsert/edit/delete ingestion.
@@ -85,7 +95,9 @@ async def raw_update(account, update, client=None):
         if isinstance(update, (tl.UpdateReadHistoryInbox, tl.UpdateReadChannelInbox, tl.UpdateReadChannelDiscussionInbox)):
             await account.read_inbox(chat, maximum, topic_id=topic, unread_count=getattr(update, "still_unread_count", None))
         else:
-            await account.read_outbox(chat, maximum, topic_id=topic)
+            live = (type(update) is tl.UpdateReadHistoryOutbox and isinstance(update.peer, tl.PeerUser)
+                    and live_updates.activity_is_live(account, update))
+            await account.read_outbox(chat, maximum, topic_id=topic, live=live)
 
 
 def bind_updates(account, client):
@@ -108,7 +120,10 @@ def bind_updates(account, client):
             return
         if item := message(event.message):
             polls.observe(account, [item])
-            await account.message_edited(item)
+            update = getattr(event, "original_update", None)
+            live = (isinstance(event.message.peer_id, tl.PeerUser)
+                    and live_updates.activity_is_live(account, update))
+            await account.message_edited(item, live=live)
 
     async def raw(event):
         await raw_update(account, event, client)

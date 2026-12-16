@@ -5,6 +5,7 @@ import { SettingsSearch } from "./SettingsSearch";
 import { settingAnchor, type SettingTarget } from "./settingsSearch";
 import { AppearanceFields } from "./AppearanceFields";
 import { AutoDownloadSettings } from "./AutoDownloadSettings";
+import { CacheSettings } from "./CacheSettings";
 import { defaultChatAppearance } from "./appearance";
 import type { CoreClient } from "../core";
 import { GhostModeControl, hasGhostMode } from "./GhostModeControl";
@@ -45,6 +46,8 @@ function PreferencesDialog({client}: {client?: CoreClient}){
   const ghostAvailable = hasGhostMode(client);
   const categoryAvailable = !!(client?.listRelationshipCategories && client.saveRelationshipCategories);
   const unavailable: SettingTarget[] = [];
+  const cacheAvailable = !!(client?.getCacheUsage && client.clearMediaCache);
+  if (!cacheAvailable) unavailable.push("storage-cache", "cache-limit");
   if (!localeSelectionReady) unavailable.push("language");
   if (!categoryAvailable) unavailable.push("relationships");
   if (!exceptionsAvailable) unavailable.push("notification-exceptions");
@@ -105,7 +108,9 @@ function PreferencesDialog({client}: {client?: CoreClient}){
       </NotificationSettings>
       {trayAvailable && <TraySettings legend="Unread badge" controls={badgeSettings}/>}
     </fieldset>
-    <AutoDownloadSettings value={preferences.autoDownload} disabled={state.saving} edit={autoDownload => store.edit({ autoDownload })}/>
+    <AutoDownloadSettings value={preferences.autoDownload} disabled={state.saving} edit={autoDownload => store.edit({ autoDownload })}>
+      {cacheAvailable && client && <CacheSettings client={client} limit={preferences.mediaCacheMiB} edit={mediaCacheMiB => store.edit({ mediaCacheMiB })}/>}
+    </AutoDownloadSettings>
     <fieldset className="preferences-notifications" disabled={state.saving}>
       <legend>{t("Privacy")}</legend>
       {passcodeAvailable && <AppLockButton inPreferences/>}
@@ -115,6 +120,12 @@ function PreferencesDialog({client}: {client?: CoreClient}){
         {t("Mark chats read when opened")}
       </label>
       <p>{t("Marks unread messages that are visible when you open or return to a supported chat, and while new messages arrive. Ghost mode keeps them unread.")}</p>
+      <label className="preferences-check" {...settingAnchor("track-last-seen")}>
+        <input type="checkbox" checked={preferences.trackLastSeen === true}
+          onChange={event => store.edit({ trackLastSeen: event.target.checked })}/>
+        {t("Track last seen locally")}
+      </label>
+      <p>{t("Save activity the app already sees on this computer.")}</p>
     </fieldset>
     {ghostAvailable && <GhostModeControl client={client}/>}
     {state.notice&&<p className="preferences-notice" role="status">{renderNotice(state.notice)}</p>}

@@ -77,6 +77,7 @@ async fn owned(
     if let Some(p) = &probe { p.wait("locked").await; }
     require_request(send)?;
     config.autostart = false;
+    config.ingest.local_activity_enabled = Some(crate::preferences::track_last_seen);
     #[cfg(target_os="linux")]
     {config.directory_lock=Some(directory.0.clone());}
     let core = Arc::new(Core::open(config).await?);

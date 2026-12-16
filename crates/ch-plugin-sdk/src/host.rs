@@ -682,6 +682,7 @@ impl Account {
     /// `message.edited`.
     pub fn message_edited(&self, message: Message) -> Result<(), EmitError> {
         self.emit(Event::MessageEdited(MessageEditedEvent {
+            live: false,
             account_id: self.aid(),
             message,
         }))
@@ -744,6 +745,7 @@ impl Account {
         max_message_id: Id,
     ) -> Result<(), EmitError> {
         self.emit(Event::ReadOutbox(ReadOutboxEvent {
+            live: false,
             account_id: self.aid(),
             chat_id,
             topic_id,

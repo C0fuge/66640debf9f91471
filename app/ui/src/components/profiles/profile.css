@@ -8,6 +8,12 @@
 .profile-card footer { display: flex; gap: 8px; flex-wrap: wrap; padding: 15px 22px; }
 .profile-card > header,.profile-card > footer,.blocked-users-panel > header,.blocked-users-panel > footer { flex: none; }
 .profile-card > .account-dialog-body,.blocked-users-panel > .account-dialog-body { min-height: 0; flex: 1 1 auto; }
+.profile-local-activity { border-top: 1px solid var(--border); margin-top: 12px; }
+.profile-local-activity > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-block: 10px 4px; }
+.account-dialog .profile-local-activity h3 { margin: 0; }
+.profile-local-activity ul { list-style: none; padding: 0; margin: 0; }
+.profile-local-activity li { padding: 4px 0; }
+.profile-local-activity time { color: var(--muted); }
 .user-profile-actions { display: grid; gap: 10px; margin-top: 16px; border-top: 1px solid var(--border); padding-top: 12px; }
 .user-profile-actions > button,.profile-common-chats > button { justify-self: start; }
 .profile-common-chats ul,.blocked-users-list { padding: 0; list-style: none; margin: 12px 0; }

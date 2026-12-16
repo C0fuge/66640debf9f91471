@@ -1521,6 +1521,7 @@ class MessagesDeletedEvent:
 class MessageEditedEvent:
     """message.edited (events.json)."""
 
+    live: bool = False
     account_id: str
     message: Message
 
@@ -1567,6 +1568,7 @@ class TopicsUpsertEvent:
 class ReadOutboxEvent:
     """read.outbox (events.json)."""
 
+    live: bool = False
     account_id: str
     chat_id: str
     topic_id: str | None = None
@@ -1588,6 +1590,7 @@ class ReadInboxEvent:
 class PresenceEvent:
     """presence (events.json)."""
 
+    live: bool = False
     account_id: str
     user_id: str
     chat_id: str | None = None

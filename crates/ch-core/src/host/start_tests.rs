@@ -10,6 +10,7 @@ async fn fixture() -> (tempfile::TempDir, Core) {
         "version":"0.0.1","api_version":"1.2.0","entry":["python3","-I","-c","pass"],
         "brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
     let mut config = CoreConfig::new(temp.path(), Arc::new(MemorySecretStore::new())); config.autostart = false;
+    config.builtin_plugins_dir = Some(temp.path().join("bundled"));
     config.host.timeout_scale = 0.02;
     let core = Core::open(config).await.unwrap();
     core.accounts().add(NewAccount::new("fixture").id("owner").no_start()).await.unwrap();
@@ -909,5 +910,51 @@ async fn service_pin_settlement_releases_read_bookkeeping_but_retains_actual_flu
         assert!(fence.acquire("owner","-42",true).is_ok());
         assert!(registry.sign_out_lanes.try_retire("fixture","owner").is_ok());
     }
+    core.shutdown().await;
+}
+
+#[tokio::test]
+async fn builtin_discovery_does_not_attest_a_live_shadow_run() {
+    let (temp, core, registry, _conn, _frames) = known_active().await;
+    let host = core.host();
+    registry.update_account("fixture", "owner", |record| record.info.phase = AccountPhase::Stopped);
+    registry.set_plugin_state("fixture", PluginState::Running {
+        api_version: "1.2.0".into(), plugin_version: None, capabilities: Arc::new(Default::default()),
+    });
+    registry.update_account("fixture", "owner", |record| {
+        record.info.wanted = true;
+        record.info.phase = AccountPhase::Running;
+    });
+    assert!(host.running_account_token("fixture", "owner").is_some());
+    let (commands, _receiver) = mpsc::channel(1);
+    registry.lock().get_mut("fixture").unwrap().cmd = Some(commands);
+
+    let bundled = temp.path().join("bundled/fixture");
+    std::fs::create_dir_all(&bundled).unwrap();
+    let shadow = temp.path().join("plugins/fixture");
+    std::fs::copy(shadow.join("plugin.json"), bundled.join("plugin.json")).unwrap();
+    std::fs::rename(shadow, temp.path().join("old-shadow")).unwrap();
+    host.rescan();
+    assert!(host.plugin("fixture").unwrap().info.builtin);
+    assert!(!host.bundled_cache_writer("fixture"));
+    assert!(host.bundled_cache_run("fixture", "owner").is_none());
+
+    registry.revoke_account_run("fixture", "owner");
+    registry.lock().get_mut("fixture").unwrap().cmd = None;
+    host.rescan();
+    assert!(host.bundled_cache_writer("fixture"));
+    assert!(host.bundled_cache_run("fixture", "owner").is_none());
+    registry.update_account("fixture", "owner", |record| record.info.phase = AccountPhase::Stopped);
+    registry.set_plugin_state("fixture", PluginState::Running {
+        api_version: "1.2.0".into(), plugin_version: None, capabilities: Arc::new(Default::default()),
+    });
+    registry.update_account("fixture", "owner", |record| {
+        record.info.wanted = true;
+        record.info.phase = AccountPhase::Running;
+    });
+    let run = host.bundled_cache_run("fixture", "owner").unwrap();
+    assert!(!run.is_cancelled());
+    registry.revoke_account_run("fixture", "owner");
+    assert!(run.is_cancelled());
     core.shutdown().await;
 }

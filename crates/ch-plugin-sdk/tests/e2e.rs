@@ -73,6 +73,7 @@ fn test_plugin(flags: Arc<Flags>) -> PluginBuilder {
                     // A background loop that ends when the account stops.
                     loop {
                         let ev = PresenceEvent {
+                            live: false,
                             account_id: String::new(),
                             user_id: "u1".into(),
                             chat_id: None,

@@ -91,6 +91,8 @@ pub struct MessagesDeletedEvent {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MessageEditedEvent {
+    #[serde(default)]
+    pub live: bool,
     pub account_id: AccountId,
     pub message: Message,
 }
@@ -132,6 +134,8 @@ pub struct TopicsUpsertEvent {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ReadOutboxEvent {
+    #[serde(default)]
+    pub live: bool,
     pub account_id: AccountId,
     pub chat_id: Id,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -152,6 +156,8 @@ pub struct ReadInboxEvent {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct PresenceEvent {
+    #[serde(default)]
+    pub live: bool,
     pub account_id: AccountId,
     pub user_id: Id,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -157,7 +157,7 @@ def test_live_updates_and_partial_payloads():
         await raw_update(account, tl.UpdateReadHistoryInbox(tl.PeerUser(17), 22, 3, 1, 1))
         account.read_inbox.assert_awaited_with("17", "22", topic_id=None, unread_count=3)
         await raw_update(account, tl.UpdateReadChannelDiscussionOutbox(8, 10, 25))
-        account.read_outbox.assert_awaited_with("-1000000000008", "25", topic_id="10")
+        account.read_outbox.assert_awaited_with("-1000000000008", "25", topic_id="10", live=False)
         await raw_update(account, tl.UpdateDraftMessage(tl.PeerUser(17), tl.DraftMessageEmpty(NOW)))
         assert account.draft_changed.await_args.args[1].text == ""
         await raw_update(account, tl.UpdateDraftMessage(tl.PeerChannel(8), tl.DraftMessage("ok", NOW), top_msg_id=18))

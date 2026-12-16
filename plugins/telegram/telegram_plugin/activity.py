@@ -78,7 +78,7 @@ async def received_typing(account, client, update):
     else:
         label = INCOMING_ACTIONS.get(type(action))
     if label is not None:
-        await account.presence(str(sender), chat_id=chat, topic_id=topic, action=label, expires_at=expires_at)
+        await account.presence(str(sender), chat_id=chat, topic_id=topic, action=label, expires_at=expires_at, live=True)
 
 
 async def read(account, client, p):

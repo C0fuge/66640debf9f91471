@@ -131,6 +131,10 @@ impl AccountRecord {
 
 pub(crate) struct PluginEntry {
     pub info: PluginInfo,
+    // Source of the executable and directory captured for the supervisor.
+    // Live rescan may discover a different candidate without changing either.
+    #[cfg(target_os = "linux")]
+    pub(super) launch_builtin: bool,
     pub state: PluginState,
     pub accounts: BTreeMap<String, AccountRecord>,
     /// Present while a supervisor task runs for this plugin.
@@ -367,6 +371,22 @@ impl Registry {
         }
         let record = entry.accounts.get(account_id)?;
         if !record.info.wanted || record.info.phase != AccountPhase::Running {
+            return None;
+        }
+        record.run.as_ref().map(CancellationToken::child_token)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn bundled_cache_run(
+        &self, plugin: &str, account: &str, visible: impl FnOnce(&AccountRecord) -> bool,
+    ) -> Option<CancellationToken> {
+        let state = self.lock();
+        let entry = state.get(plugin)?;
+        if !entry.launch_builtin || !entry.info.builtin || !entry.state.is_running() {
+            return None;
+        }
+        let record = entry.accounts.get(account)?;
+        if !record.info.wanted || record.info.phase != AccountPhase::Running || !visible(record) {
             return None;
         }
         record.run.as_ref().map(CancellationToken::child_token)
@@ -3539,40 +3559,45 @@ async fn handle_incoming(
                         record.removal.can_stop_current_peer(&conn.identity)
                             && record.logical_origin().is_some_and(|current| current.same(origin))
                     };
+                    let mut source = OwnedEventSource::default();
+                    if crate::ingest::local_activity::is_live(&event) {
+                        source.local_activity = registry.connected_account_token(pid, account_id, same_owner);
+                    }
                     match &event {
                         Event::MessagesUpsert(messages) if messages.live => {
-                            let caps = registry.plugin_state(pid)?.capabilities()?.clone();
+                            let Some(caps) = registry.plugin_state(pid).and_then(|state| state.capabilities().cloned())
+                                else { return Some(source); };
                             let can_read = matches!(caps.get("read_receipts"), Some(ch_protocol::Flag::Bool(true)));
                             let can_download = matches!(pid.as_str(), "telegram" | "max")
                                 && caps.has("media.download")
                                 && matches!(caps.get("media.download_bounded"), Some(ch_protocol::Flag::Bool(true)));
-                            if !can_read && !can_download { return None; }
+                            if !can_read && !can_download { return Some(source); }
                             let ghost = registry.ghost.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                             let can_download = can_download && !registry.suppresses_activity(*ghost, pid, Some(account_id));
                             let mut storage = None;
-                            let connected = registry.connected_account_token(pid, account_id, |record| {
+                            let Some(connected) = registry.connected_account_token(pid, account_id, |record| {
                                 if !same_owner(record) { return false; }
                                 if can_read || can_download {
                                     storage = record.start.as_ref().and_then(|start| start.owner.as_ref())
                                         .map(|owner| Arc::new(owner.observed.clone()));
                                 }
                                 true
-                            })?;
-                            let read = storage.as_ref().filter(|_| can_read).map(|storage|
+                            }) else { return Some(source); };
+                            source.read = storage.as_ref().filter(|_| can_read).map(|storage|
                                 crate::runtime::IncomingReadSource::capture(connected.clone(), storage.clone()));
-                            let media = storage.filter(|_| can_download).map(|storage| crate::runtime::auto_download::MediaDownloadSource {
+                            source.media = storage.filter(|_| can_download).map(|storage| crate::runtime::auto_download::MediaDownloadSource {
                                 storage, connected, accepted_at: Instant::now(),
                                 ghost: registry.auto_download_epoch.lock().unwrap_or_else(std::sync::PoisonError::into_inner).child_token(),
                             });
-                            Some(OwnedEventSource::LiveMessages { read, media })
                         }
                         Event::Presence(presence) if pid == "telegram"
                             && crate::ingest::telegram_group_activity(presence, ch_db::now_millis()).is_some() =>
                         {
-                            registry.connected_account_token(pid, account_id, same_owner).map(OwnedEventSource::ChatActivity)
+                            source.chat_activity = registry.connected_account_token(pid, account_id, same_owner);
                         }
-                        _ => None,
+                        _ => {}
                     }
+                    Some(source)
                 });
                 let item = Delivery {
                     #[cfg(target_os="linux")]

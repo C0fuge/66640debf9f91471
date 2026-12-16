@@ -215,6 +215,12 @@ pub fn update_account_meta(
     Ok(changes(conn) > 0)
 }
 
+/// Settings-key prefix for an unfinished removal of a verified account cache file.
+pub const CACHE_EVICTION_SETTING_PREFIX: &str = "app.cache.eviction.v1:";
+
+/// Settings-key prefix for an exact locally verified bundled download.
+pub const CACHE_PROVENANCE_SETTING_PREFIX: &str = "app.cache.provenance.v1:";
+
 /// Delete an account and everything that hangs off it (cascades). Folders are cleaned explicitly.
 pub fn delete_account(conn: &Connection, account_id: &str) -> Result<bool> {
     conn.execute(
@@ -222,6 +228,14 @@ pub fn delete_account(conn: &Connection, account_id: &str) -> Result<bool> {
         [account_id],
     )?;
     conn.execute("DELETE FROM folder WHERE account_id = ?1", [account_id])?;
+    conn.execute(
+        "DELETE FROM settings WHERE key IN (
+            SELECT ?2 || path FROM media_file WHERE account_id = ?1
+            UNION ALL
+            SELECT ?3 || path FROM media_file WHERE account_id = ?1
+         )",
+        params![account_id, CACHE_EVICTION_SETTING_PREFIX, CACHE_PROVENANCE_SETTING_PREFIX],
+    )?;
     conn.execute("DELETE FROM media_file WHERE account_id = ?1", [account_id])?;
     conn.execute("DELETE FROM account WHERE account_id = ?1", [account_id])?;
     Ok(changes(conn) > 0)

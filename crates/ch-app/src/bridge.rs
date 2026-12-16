@@ -113,6 +113,12 @@ impl App {
             }
             Request::Inventory {} => self.inventory().await,
             Request::GetAppPreferences {} => self.preferences.get().await,
+            Request::GetLocalActivity {thread} => self.get_local_activity(thread).await,
+            Request::ClearLocalActivity {thread,user_id,incarnation} => self.clear_local_activity(thread,user_id,incarnation).await,
+            #[cfg(target_os = "linux")]
+            Request::GetCacheUsage {} => self.cache_usage(None, caller).await,
+            #[cfg(target_os = "linux")]
+            Request::ClearMediaCache { category } => self.cache_usage(Some(category), caller).await,
             Request::ListRelationshipCategories {} => self.list_relationship_categories().await,
             Request::SaveRelationshipCategories {categories,revision} => self.save_relationship_categories(revision,categories).await,
             Request::ListPersonCategories {account_id,user_id,chat_id} => self.list_person_categories(account_id,user_id,chat_id).await,

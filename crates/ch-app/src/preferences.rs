@@ -13,6 +13,9 @@ use tokio_util::sync::CancellationToken;
 const KEY:&str="app.preferences.v1";
 const MAX_DOCUMENT:usize=8192;
 const READS:u32=4;
+#[cfg(target_os = "linux")]
+const DEFAULT_MEDIA_CACHE_MIB: u32 = 512;
+const MAX_MEDIA_CACHE_MIB: u32 = 100_000;
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
 pub(crate) enum Theme {Dark,Light,Day,DayBlue,Sakura,Sunrise,Lavender,Night,NightGreen,MidnightViolet,DeepForest,Ocean,RoseNight,Amoled,System}
@@ -207,13 +210,17 @@ pub(crate) struct Preferences {
     send_with_ctrl_enter:Option<bool>,
     #[serde(default, deserialize_with = "explicit_bool", skip_serializing_if = "Option::is_none")]
     mark_read_on_open:Option<bool>,
+    #[serde(default, deserialize_with = "explicit_bool", skip_serializing_if = "Option::is_none")]
+    track_last_seen:Option<bool>,
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     tray: Option<TrayPreferences>,
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     auto_download: Option<AutoDownload>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none", rename = "mediaCacheMiB")]
+    media_cache_mib: Option<u32>,
 }
 impl Default for Preferences {
-    fn default()->Self {Self {theme:Theme::Dark,accent:"#9dd6c4".into(),incoming_bubble:None,outgoing_bubble:None,locale:Locale::En,notifications:NotificationPreferences::default(),appearance:None,streamer_mode:None,send_with_ctrl_enter:None,mark_read_on_open:None,tray:None,auto_download:None}}
+    fn default()->Self {Self {theme:Theme::Dark,accent:"#9dd6c4".into(),incoming_bubble:None,outgoing_bubble:None,locale:Locale::En,notifications:NotificationPreferences::default(),appearance:None,streamer_mode:None,send_with_ctrl_enter:None,mark_read_on_open:None,track_last_seen:None,tray:None,auto_download:None,media_cache_mib:None}}
 }
 impl Preferences {
     fn validate(&mut self)->Result<()> {
@@ -225,6 +232,7 @@ impl Preferences {
         for value in [&mut self.incoming_bubble,&mut self.outgoing_bubble].into_iter().flatten() {color(value)?;}
         if let Some(appearance) = self.appearance { appearance.validate()?; }
         if let Some(auto_download) = self.auto_download { auto_download.validate()?; }
+        if self.media_cache_mib.is_some_and(|limit| limit > MAX_MEDIA_CACHE_MIB) { return Err(Failure::Invalid); }
         self.notifications.validate()
     }
 }
@@ -246,16 +254,20 @@ struct Stored {
     send_with_ctrl_enter:Option<bool>,
     #[serde(default, deserialize_with = "explicit_bool", skip_serializing_if = "Option::is_none")]
     mark_read_on_open:Option<bool>,
+    #[serde(default, deserialize_with = "explicit_bool", skip_serializing_if = "Option::is_none")]
+    track_last_seen:Option<bool>,
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     tray: Option<TrayPreferences>,
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     auto_download: Option<AutoDownload>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none", rename = "mediaCacheMiB")]
+    media_cache_mib: Option<u32>,
 }
 impl Stored {
     fn from_parts(revision:u64,p:Preferences)->Self {Self {version:2,revision,theme:p.theme,accent:p.accent,
-        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:p.notifications,appearance:p.appearance,streamer_mode:p.streamer_mode,send_with_ctrl_enter:p.send_with_ctrl_enter,mark_read_on_open:p.mark_read_on_open,tray:p.tray,auto_download:p.auto_download}}
+        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:p.notifications,appearance:p.appearance,streamer_mode:p.streamer_mode,send_with_ctrl_enter:p.send_with_ctrl_enter,mark_read_on_open:p.mark_read_on_open,track_last_seen:p.track_last_seen,tray:p.tray,auto_download:p.auto_download,media_cache_mib:p.media_cache_mib}}
     fn into_parts(self)->(u64,Preferences) {(self.revision,Preferences {theme:self.theme,accent:self.accent,
-        incoming_bubble:self.incoming_bubble,outgoing_bubble:self.outgoing_bubble,locale:self.locale,notifications:self.notifications,appearance:self.appearance,streamer_mode:self.streamer_mode,send_with_ctrl_enter:self.send_with_ctrl_enter,mark_read_on_open:self.mark_read_on_open,tray:self.tray,auto_download:self.auto_download})}
+        incoming_bubble:self.incoming_bubble,outgoing_bubble:self.outgoing_bubble,locale:self.locale,notifications:self.notifications,appearance:self.appearance,streamer_mode:self.streamer_mode,send_with_ctrl_enter:self.send_with_ctrl_enter,mark_read_on_open:self.mark_read_on_open,track_last_seen:self.track_last_seen,tray:self.tray,auto_download:self.auto_download,media_cache_mib:self.media_cache_mib})}
 }
 // Probe only the bounded discriminator, then deserialize the ORIGINAL JSON.
 // Both full structs reject duplicate/unknown fields and require nullable values.
@@ -273,7 +285,7 @@ struct StoredV1 {
 impl From<StoredV1> for Stored {
     fn from(p:StoredV1)->Self {Self {version:p.version,revision:p.revision,
         theme:match p.theme {LegacyTheme::Dark=>Theme::Dark,LegacyTheme::Light=>Theme::Light},accent:p.accent,
-        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:NotificationPreferences::default(),appearance:None,streamer_mode:None,send_with_ctrl_enter:None,mark_read_on_open:None,tray:None,auto_download:None}}
+        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:NotificationPreferences::default(),appearance:None,streamer_mode:None,send_with_ctrl_enter:None,mark_read_on_open:None,track_last_seen:None,tray:None,auto_download:None,media_cache_mib:None}}
 }
 fn revision(value:&str)->Result<u64> {
     if value.is_empty() || value.len()>20 || !value.bytes().all(|byte|byte.is_ascii_digit()) {return Err(Failure::Invalid);}
@@ -297,9 +309,16 @@ fn read(conn:&Connection)->Result<(u64,Preferences)> {
     Ok((revision,preferences))
 }
 pub(crate) fn notification_preferences(conn:&Connection)->Result<NotificationPreferences> {Ok(read(conn)?.1.notifications)}
+pub(crate) fn track_last_seen(conn: &Connection) -> bool {
+    read(conn).is_ok_and(|(_, preferences)| preferences.track_last_seen == Some(true))
+}
 #[cfg(target_os = "linux")]
 pub(crate) fn auto_download(conn: &Connection) -> Result<AutoDownload> {
     Ok(read(conn)?.1.auto_download.unwrap_or_default())
+}
+#[cfg(target_os = "linux")]
+pub(crate) fn media_cache_mib(conn: &Connection) -> Result<u32> {
+    Ok(read(conn)?.1.media_cache_mib.unwrap_or(DEFAULT_MEDIA_CACHE_MIB))
 }
 fn snapshot(revision:u64,preferences:&Preferences)->Value {json!({"revision":revision.to_string(),"preferences":preferences})}
 
@@ -398,8 +417,10 @@ impl Service {
                     next_preferences.send_with_ctrl_enter.or(preferences.send_with_ctrl_enter);
                 next_preferences.mark_read_on_open =
                     next_preferences.mark_read_on_open.or(preferences.mark_read_on_open);
+                next_preferences.track_last_seen = next_preferences.track_last_seen.or(preferences.track_last_seen);
                 next_preferences.tray = next_preferences.tray.or(preferences.tray);
                 next_preferences.auto_download = next_preferences.auto_download.or(preferences.auto_download);
+                next_preferences.media_cache_mib = next_preferences.media_cache_mib.or(preferences.media_cache_mib);
                 next_preferences.notifications.quiet_hours = next_preferences.notifications.quiet_hours.or(preferences.notifications.quiet_hours);
                 next_preferences.notifications.mention_muted = next_preferences.notifications.mention_muted.or(preferences.notifications.mention_muted);
                 next_preferences.notifications.chat_kinds = next_preferences.notifications.chat_kinds.or(preferences.notifications.chat_kinds);

@@ -111,6 +111,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "0018_chat_wallpaper",
         sql: include_str!("../migrations/0018_chat_wallpaper.sql"),
     },
+    Migration {
+        version: 19,
+        name: "0019_local_activity_read_frontier",
+        sql: include_str!("../migrations/0019_local_activity_read_frontier.sql"),
+    },
 ];
 
 /// The newest schema version this build knows.

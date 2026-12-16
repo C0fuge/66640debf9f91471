@@ -15,6 +15,7 @@ fn expected_tables() -> Vec<&'static str> {
         "folder_chat",
         "history_gap",
         "history_state",
+        "local_activity_read_frontier",
         "media_file",
         "managed_stage_publication",
         "managed_ready_retirement",

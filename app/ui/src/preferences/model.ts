@@ -21,6 +21,10 @@ const trayKeys = Object.keys(defaultTrayPreferences) as (keyof TrayPreferences)[
 export const autoDownloadChatKinds = ["privateChats", "groups", "channels"] as const;
 export const autoDownloadMediaKinds = ["photos", "videos", "files", "audio"] as const;
 export const maximumAutoDownloadMiB = 4000;
+export const defaultMediaCacheMiB = 512;
+export const maximumMediaCacheMiB = 100_000;
+export const validMediaCacheMiB = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= maximumMediaCacheMiB;
 export type AutoDownloadPreferences = Record<typeof autoDownloadChatKinds[number], Record<typeof autoDownloadMediaKinds[number], number>>;
 export const defaultAutoDownloadPreferences: AutoDownloadPreferences = {
   privateChats: { photos: 0, videos: 0, files: 0, audio: 0 },
@@ -33,8 +37,10 @@ export interface AppPreferences {
   streamerMode?: boolean;
   sendWithCtrlEnter?: boolean;
   markReadOnOpen?: boolean;
+  trackLastSeen?: boolean;
   tray?: TrayPreferences;
   autoDownload?: AutoDownloadPreferences;
+  mediaCacheMiB?: number;
 }
 export interface PreferencesView { revision: string; preferences: AppPreferences }
 export const defaultPreferences: AppPreferences = {theme:"dark",accent:"#9dd6c4",incomingBubble:null,outgoingBubble:null,locale:"en",notifications:{enabled:true,reactions:true,sound:true,excludedAccounts:[]}};
@@ -101,7 +107,11 @@ export function validPreferences(value:unknown):value is AppPreferences{
     if (!validAutoDownload(value.autoDownload)) return false;
     keys.push("autoDownload");
   }
-  for (const key of ["sendWithCtrlEnter", "markReadOnOpen"]) {
+  if (Object.hasOwn(value, "mediaCacheMiB")) {
+    if (!validMediaCacheMiB(value.mediaCacheMiB)) return false;
+    keys.push("mediaCacheMiB");
+  }
+  for (const key of ["sendWithCtrlEnter", "markReadOnOpen", "trackLastSeen"]) {
     if (!Object.hasOwn(value, key)) continue;
     if (typeof value[key] !== "boolean") return false;
     keys.push(key);
@@ -125,9 +135,11 @@ export function samePreferences(left:AppPreferences,right:AppPreferences){
   return left.theme===right.theme&&left.accent===right.accent
   &&left.incomingBubble===right.incomingBubble&&left.outgoingBubble===right.outgoingBubble&&left.locale===right.locale
   &&sameChatAppearance(left.appearance,right.appearance)
+  &&(left.mediaCacheMiB ?? defaultMediaCacheMiB) === (right.mediaCacheMiB ?? defaultMediaCacheMiB)
   &&(left.streamerMode??false)===(right.streamerMode??false)
   &&(left.sendWithCtrlEnter??false)===(right.sendWithCtrlEnter??false)
   &&(left.markReadOnOpen??false)===(right.markReadOnOpen??false)
+  &&(left.trackLastSeen??false)===(right.trackLastSeen??false)
   &&trayKeys.every(key=>(left.tray??defaultTrayPreferences)[key]===(right.tray??defaultTrayPreferences)[key])
   &&autoDownloadChatKinds.every(chat => autoDownloadMediaKinds.every(media => leftDownloads[chat][media] === rightDownloads[chat][media]))
   &&left.notifications.enabled===right.notifications.enabled&&left.notifications.reactions===right.notifications.reactions

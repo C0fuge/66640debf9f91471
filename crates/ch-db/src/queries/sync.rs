@@ -317,6 +317,74 @@ pub fn delete_history_gap(conn: &Connection, id: i64) -> Result<bool> {
 
 // ---- presence_log --------------------------------------------------------------------------
 
+/// The highest native outbox receipt already observed for this exact DM peer.
+pub fn local_activity_read_frontier(conn: &Connection, conversation_id: i64, user_id: &str) -> Result<Option<i32>> {
+    opt(conn,
+        "SELECT max_message_id FROM local_activity_read_frontier WHERE conversation_id=?1 AND user_id=?2",
+        &[&conversation_id, &user_id],
+        |r| r.get(0),
+    )
+}
+
+/// Preserve the receipt frontier across restarts and when the user clears the activity list.
+pub fn advance_local_activity_read_frontier(
+    conn: &Connection, conversation_id: i64, user_id: &str, max_message_id: i32,
+) -> Result<()> {
+    conn.prepare_cached(
+        "INSERT INTO local_activity_read_frontier(conversation_id,user_id,max_message_id) VALUES (?1,?2,?3)
+         ON CONFLICT(conversation_id) DO UPDATE SET user_id=excluded.user_id,max_message_id=excluded.max_message_id
+         WHERE user_id!=excluded.user_id OR max_message_id<excluded.max_message_id",
+    )?.execute(params![conversation_id, user_id, max_message_id])?;
+    Ok(())
+}
+
+/// Merge consecutive sightings of this kind and retain the newest 200 for the account and user.
+/// The caller supplies the transaction and verifies the sighting's origin and actor.
+pub fn record_local_activity(conn: &Connection, sighting: &PresenceLogRow) -> Result<bool> {
+    let newest = opt(conn,
+        "SELECT id, at FROM presence_log WHERE account_id=?1 AND user_id=?2 AND kind=?3
+         ORDER BY at DESC, id DESC LIMIT 1",
+        &[&sighting.account_id, &sighting.user_id, &sighting.kind],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Millis>(1)?)),
+    )?;
+    if let Some((id, at)) = newest.filter(|(_, at)| at.abs_diff(sighting.at) < 60_000) {
+        if sighting.at <= at {
+            return Ok(false);
+        }
+        conn.prepare_cached("UPDATE presence_log SET at=?1, chat_id=?2 WHERE id=?3")?
+            .execute(params![sighting.at, sighting.chat_id, id])?;
+    } else {
+        insert_presence_log(conn, sighting)?;
+    }
+    conn.prepare_cached(
+        "DELETE FROM presence_log WHERE id IN (
+            SELECT id FROM presence_log WHERE account_id=?1 AND user_id=?2
+            ORDER BY at DESC, id DESC LIMIT -1 OFFSET 200
+        )",
+    )?.execute(params![sighting.account_id, sighting.user_id])?;
+    Ok(true)
+}
+
+/// The supported activity kinds also cover rows copied from the legacy program.
+pub fn list_local_activity(
+    conn: &Connection, account_id: &str, user_id: &str, now: Millis,
+) -> Result<Vec<(Millis, String)>> {
+    collect(conn,
+        "SELECT at,kind FROM presence_log
+         WHERE account_id=?1 AND user_id=?2 AND at BETWEEN 1 AND ?3
+           AND kind IN ('online','offline_was_online','typing','message','edit','read','reaction')
+         ORDER BY at DESC, id DESC LIMIT 10",
+        &[&account_id, &user_id, &now],
+        |row| Ok((row.get(0)?,row.get(1)?)),
+    )
+}
+
+/// Remove local sightings for exactly one account and user.
+pub fn clear_local_activity(conn: &Connection, account_id: &str, user_id: &str) -> Result<bool> {
+    Ok(conn.prepare_cached("DELETE FROM presence_log WHERE account_id=?1 AND user_id=?2")?
+        .execute(params![account_id, user_id])? != 0)
+}
+
 /// Append a presence-log entry.
 pub fn insert_presence_log(conn: &Connection, p: &PresenceLogRow) -> Result<i64> {
     conn.prepare_cached(

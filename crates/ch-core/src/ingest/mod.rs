@@ -18,6 +18,7 @@
 //! then no-ops.
 
 mod local;
+pub(crate) mod local_activity;
 #[cfg(target_os="linux")]
 pub(crate) mod created_group;
 #[cfg(target_os="linux")]
@@ -49,8 +50,8 @@ pub struct IngestOptions {
     pub keep_deleted: bool,
     /// Snapshot the previous content when a message is edited.
     pub keep_edit_history: bool,
-    /// Write online/typing/read events into `presence_log`.
-    pub log_presence: bool,
+    /// Read the local activity opt-in on the actual writer transaction. None disables collection.
+    pub local_activity_enabled: Option<fn(&Connection) -> bool>,
     /// `(account_id, path) -> allowed`. A path the filter rejects is dropped from the DTO (spec §15).
     /// `None` accepts every path (tests).
     pub path_filter: Option<PathFilter>,
@@ -64,7 +65,7 @@ impl Default for IngestOptions {
         Self {
             keep_deleted: true,
             keep_edit_history: true,
-            log_presence: false,
+            local_activity_enabled: None,
             path_filter: None,
         }
     }
@@ -75,7 +76,7 @@ impl std::fmt::Debug for IngestOptions {
         f.debug_struct("IngestOptions")
             .field("keep_deleted", &self.keep_deleted)
             .field("keep_edit_history", &self.keep_edit_history)
-            .field("log_presence", &self.log_presence)
+            .field("local_activity_enabled", &self.local_activity_enabled.is_some())
             .field("path_filter", &self.path_filter.is_some())
             .finish()
     }
@@ -277,6 +278,8 @@ pub enum Change {
         expires_at: Option<ch_protocol::Timestamp>,
         actor: Option<ChatActivityActor>,
     },
+    /// Local activity changed for an exact account and observed user.
+    LocalActivity { user_id: Id },
     /// A draft was written (`cleared` = removed).
     DraftChanged {
         chat_id: Id,
@@ -411,7 +414,7 @@ impl Ingest {
 
     /// Apply one plugin → core event for `plugin_id` inside a transaction.
     pub fn apply(&self, plugin_id: &str, event: Event) -> Result<Applied> {
-        self.apply_with_owner(plugin_id, event, None, None, |_, _| ()).map(|(applied, ())| applied)
+        self.apply_with_owner(plugin_id, event, None, None, None, |_, _| ()).map(|(applied, ())| applied)
     }
 
     /// Record a ready cache file in the caller's already authorized writer transaction.
@@ -426,20 +429,23 @@ impl Ingest {
     }
 
     #[cfg(target_os = "linux")]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn apply_owned<T: Default>(&self, plugin_id: &str, event: Event,
         owners: &crate::runtime::LogicalOwners, origin: &crate::runtime::LogicalOwnerObservation,
         activity_run: Option<&CancellationToken>,
+        local_activity_run: Option<&CancellationToken>,
         observe: impl FnOnce(&Connection, &Applied) -> T) -> Result<(Applied, T)> {
-        self.apply_with_owner(plugin_id, event, Some((owners, origin)), activity_run, observe)
+        self.apply_with_owner(plugin_id, event, Some((owners, origin)), activity_run, local_activity_run, observe)
     }
 
     fn apply_with_owner<T: Default>(&self, plugin_id: &str, event: Event,
         owner: Option<(&crate::runtime::LogicalOwners, &crate::runtime::LogicalOwnerObservation)>,
         activity_run: Option<&CancellationToken>,
+        local_activity_run: Option<&CancellationToken>,
         observe: impl FnOnce(&Connection, &Applied) -> T) -> Result<(Applied, T)> {
         let account_id = event_account(&event).to_owned();
         let name = event.name();
-        let tx = self.db.transaction()?;
+        let mut tx = self.db.transaction()?;
         if let Some((owners, origin)) = owner
             && (origin.account_id() != account_id || origin.plugin_id() != plugin_id || !owners.validate(&tx, origin)?) {
             // Old queued native input is an acknowledged no-op, never a
@@ -449,6 +455,20 @@ impl Ingest {
         self.check_account(&tx, plugin_id, &account_id)?;
         let mut out = Applied::new(&account_id, name);
         let now = now_millis();
+        let read_frontier = match &event {
+            Event::ReadOutbox(e) => local_activity::read_frontier(&tx, plugin_id, e)?,
+            _ => None,
+        };
+        let local_activity = local_activity_run.filter(|run| !run.is_cancelled()
+            && self.opts.local_activity_enabled.is_some_and(|enabled| enabled(&tx))).and_then(|run| {
+            match local_activity::prepare(&tx, &event, read_frontier.as_ref(), now) {
+                Ok(observed) => observed.map(|observed| (run, observed)),
+                Err(_) => {
+                    tracing::warn!("could not prepare local activity");
+                    None
+                }
+            }
+        });
         match event {
             Event::Status(e) => self.on_status(&tx, &e, now, &mut out)?,
             Event::ConversationsUpsert(e) => {
@@ -531,7 +551,15 @@ impl Ingest {
                     &mut out,
                 )?;
             }
-            Event::Presence(e) => self.on_presence(&tx, &account_id, &e, now, activity_run, &mut out)?,
+            Event::Presence(mut e) => {
+                if e.live {
+                    // Passive native status shares the opted-in, connected savepoint.
+                    e.online = None;
+                }
+                if e.action.is_some() || !e.live {
+                    self.on_presence(&tx, &account_id, &e, now, activity_run, &mut out)?;
+                }
+            }
             Event::DraftChanged(e) => {
                 self.set_draft(
                     &tx,
@@ -553,7 +581,15 @@ impl Ingest {
             tx.rollback()?;
             return Ok((Applied::new(&account_id, name), T::default()));
         }
+        if let Some(read_frontier) = read_frontier {
+            read_frontier.remember(&tx)?;
+        }
         let observation = observe(&tx, &out);
+        if let Some((run, observed)) = local_activity
+            && observed.record(self, &mut tx, run, now, &mut out).is_err()
+        {
+            tracing::warn!("could not record local activity");
+        }
         tx.commit()?;
         Ok((out, observation))
     }
@@ -756,6 +792,9 @@ impl Ingest {
         #[cfg(target_os = "linux")]
         self.observe_attention_counts(account_id, &c.id, None, c.unread_mentions.is_some(), c.unread_reactions.is_some());
         let existing = ch_db::get_conversation(conn, account_id, &c.id)?;
+        let previous_read_frontier = existing.as_ref()
+            .filter(|row| row.kind == "dm" && row.peer_user_id.as_deref() == Some(row.chat_id.as_str()))
+            .and_then(|row| row.read_outbox_max_id.as_deref().and_then(ch_db::canonical_history_id));
         let (id, created, changed) = match existing {
             Some(row) => {
                 let mut merged = row.clone();
@@ -780,6 +819,7 @@ impl Ingest {
                 (ch_db::insert_conversation(conn, &row)?, true, true)
             }
         };
+        local_activity::remember_dialog_receipt(conn, account_id, &c, previous_read_frontier)?;
         let mut changed = changed;
         if let Some(fids) = &c.folder_ids {
             let mut want: Vec<String> = fids.clone();
@@ -1066,24 +1106,6 @@ impl Ingest {
             changed = true;
         }
         if changed {
-            if self.opts.log_presence {
-                for r in e.reactors.iter().flatten() {
-                    ch_db::insert_presence_log(
-                        conn,
-                        &PresenceLogRow {
-                            account_id: account_id.to_owned(),
-                            user_id: r.user_id.clone(),
-                            chat_id: Some(e.chat_id.clone()),
-                            at: r.at.map(ts_to_millis).unwrap_or(now),
-                            kind: "reacted".into(),
-                            detail: Some(
-                                serde_json::json!({"message_id": e.message_id, "key": r.key}),
-                            ),
-                            ..Default::default()
-                        },
-                    )?;
-                }
-            }
             out.push(Change::ReactionsChanged {
                 chat_id: e.chat_id.clone(),
                 message_id: e.message_id.clone(),
@@ -1368,24 +1390,6 @@ impl Ingest {
         let mut marked = 0;
         if let Some(anchor) = ch_db::get_message(conn, conv_id, max_id)? {
             marked = ch_db::mark_outgoing_read_until(conn, conv_id, topic_id, anchor.sent_at, now)?;
-            if marked > 0
-                && self.opts.log_presence
-                && let Some(c) = ch_db::get_conversation_by_id(conn, conv_id)?
-                && let Some(peer) = c.peer_user_id
-            {
-                ch_db::insert_presence_log(
-                    conn,
-                    &PresenceLogRow {
-                        account_id: account_id.to_owned(),
-                        user_id: peer,
-                        chat_id: Some(chat_id.to_owned()),
-                        at: now,
-                        kind: "read".into(),
-                        detail: Some(serde_json::json!({"max_message_id": max_id})),
-                        ..Default::default()
-                    },
-                )?;
-            }
         }
         if changed || marked > 0 {
             out.push(Change::ReadOutbox {
@@ -1500,37 +1504,6 @@ impl Ingest {
             && h.status.as_ref() != Some(st)
         {
             ch_db::set_handle_status(conn, h.id, st, now)?;
-            if self.opts.log_presence {
-                ch_db::insert_presence_log(
-                    conn,
-                    &PresenceLogRow {
-                        account_id: account_id.to_owned(),
-                        user_id: e.user_id.clone(),
-                        chat_id: None,
-                        at: now,
-                        kind: st.state.as_str().to_owned(),
-                        detail: Some(serde_json::to_value(st).unwrap_or_default()),
-                        ..Default::default()
-                    },
-                )?;
-            }
-        }
-        if let Some(a) = &e.action
-            && self.opts.log_presence
-            && *a != PresenceAction::Cancel
-        {
-            ch_db::insert_presence_log(
-                conn,
-                &PresenceLogRow {
-                    account_id: account_id.to_owned(),
-                    user_id: e.user_id.clone(),
-                    chat_id: e.chat_id.clone(),
-                    at: now,
-                    kind: a.as_str().to_owned(),
-                    detail: None,
-                    ..Default::default()
-                },
-            )?;
         }
         out.push(Change::Presence {
             user_id: e.user_id.clone(),

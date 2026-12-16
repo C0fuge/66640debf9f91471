@@ -83,7 +83,7 @@ fn main() {
     #[cfg(target_os = "linux")]
     let builder=builder.invoke_handler(tauri::generate_handler![
         core_request, clear_history_request, take_notification_open, tray::escape_to_tray, cached_media::cached_media_bytes, cached_media::copy_cached_image,
-        cached_media::show_cached_media_folder,
+        cached_media::show_cached_media_folder, cached_media::show_account_cache_folder,
         native_file_drop::native_file_drop_document, native_file_drop::arm_native_file_drop, native_file_drop::disarm_native_file_drop,
         native_file_drop::stage_native_file_drop, native_file_drop::discard_native_file_drop_batch,
         native_file_drop::set_native_file_paste_focus,

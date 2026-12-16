@@ -330,6 +330,12 @@ pub(crate) enum Request {
     ClearHistoryStatus {attempt:String},
     Inventory {},
     GetAppPreferences {},
+    GetLocalActivity {thread:Thread},
+    ClearLocalActivity {thread:Thread,user_id:String,incarnation:String},
+    #[cfg(target_os = "linux")]
+    GetCacheUsage {},
+    #[cfg(target_os = "linux")]
+    ClearMediaCache { category: crate::cache_storage::Category },
     ListRelationshipCategories {},
     SaveRelationshipCategories {categories:Vec<crate::relationship::CategoryEdit>,revision:String},
     ListPersonCategories {account_id:String,user_id:Option<String>,chat_id:Option<String>},
@@ -1024,7 +1030,7 @@ pub(crate) fn leave_lookup_raw(raw:&str)->bool {raw_methods_all(raw,pure_authori
 /// Only established retained lookups/exact unused-token cleanup are globally
 /// side-effect free on rejection. Managed file-selection cleanup is not one.
 pub(crate) fn retained_lookup_raw(raw:&str)->bool {
-    raw_methods_all(raw,|name|cached_thumbnail_read_or_cleanup(name)||matches!(name,"getGhostMode"|"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"|"folderRulesStatus"|"discardFolderRules"|"accountSignOutStatus"|"discardAccountSignOut"))
+    raw_methods_all(raw,|name|cached_thumbnail_read_or_cleanup(name)||matches!(name,"getGhostMode"|"getCacheUsage"|"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"|"folderRulesStatus"|"discardFolderRules"|"accountSignOutStatus"|"discardAccountSignOut"))
 }
 fn local_folder_name(name: &str) -> bool {
     matches!(name, "listLocalFolders" | "saveLocalFolders" | "listLocalFolderChats"
@@ -1142,7 +1148,7 @@ pub(crate) fn pinned_order_method(value: &Value) -> bool {
         "reviewPinnedOrder"|"discardPinnedOrder"|"reorderPinnedChats"|"pinnedOrderStatus"))
 }
 pub(crate) fn pure_authority_name(name: &str) -> bool {
-    local_folder_name(name) || cached_thumbnail_read_or_cleanup(name)||matches!(name,"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|
+    local_folder_name(name) || cached_thumbnail_read_or_cleanup(name)||matches!(name,"getCacheUsage"|"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|
         "ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"|"folderRulesStatus"|"discardFolderRules"|"accountSignOutStatus"|"discardAccountSignOut"|
         "discardGroupPhotoSelection"|"listStickerSendReceipts")
 }

@@ -28,6 +28,8 @@ impl Service {
 
     pub(super) async fn chat_avatar_work(self:&Arc<Self>,job:Job,life:Arc<Life>)->Result<Value> {
         let Job {thread,owner,run,caps}=job;
+        #[cfg(target_os = "linux")]
+        let _publication = self.viewer.avatar_producers.try_read().map_err(|_| Failure::Conflict)?;
         let binding=self.core.accounts().storage_binding_for_observation(&owner).await?;
         let requested=thread.clone();
         let view=self.read("chat_avatar",life.clone(),binding,move |db|Target::capture(db,&requested)).await?;

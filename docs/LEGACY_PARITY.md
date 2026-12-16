@@ -54,6 +54,8 @@ tags belong to the person linked to those chats.
 | Desktop notification exceptions | Choose the general setting, always notify, or never notify in the original chat's options. Review and edit the same modes under Settings → Notifications → Exceptions. Choose a local sound for a chat or restore the default. Keep the platform mute and custom sound on mode changes. Reject a saved form for a replaced chat. In a desktop notification, Reply focuses the composer in the original chat and topic. |
 | Per-chat wallpaper | Choose a light/dark preset or a static PNG, JPEG or WebP up to 2 MiB. Apply it to one chat and its topics, or return that chat to the global setting. Offline import carries forward the ten legacy presets. To use a picture again after import, choose its file explicitly. |
 | Settings search | Find available settings by English or Russian labels and keywords. Jump to the original section or field with the mouse or keyboard while retaining pending edits. |
+| Cache management | Under Data and storage, inspect indexed message thumbnails, downloads and avatars, clear a chosen category, and open an account cache folder. The optional download limit evicts the oldest files with verified bundled-download provenance. Gallery photos, stickers, stories and other unindexed files are outside these controls. |
+| Local activity history | Opt in under Privacy to record verified live sightings on this device. The direct-chat profile shows the ten latest entries, supports scoped Clear and can use a tracked last seen when the platform status is vague. Imported entries stay available when enabled. Limited or unattributed platform events are skipped. |
 | Application passcode | Find the passcode under Settings → Privacy. Keep startup and explicit locking, with optional idle locking from one minute to five hours. New passcodes default to manual-only idle behavior. |
 | Desktop window shortcuts | With the Linux window focused, minimize with Ctrl+M and quit with Ctrl+Q, including when close-to-tray is enabled. Closing the window still hides it when the tray is available. |
 | Linux tray settings | Save close-to-tray, startup hidden, Escape-to-tray and unread badge preferences. Restore the window from the tray menu, and automatically reveal it if the tray disappears. Count unread messages from the saved chat list with an option to include muted chats. Existing launch flags still apply. |
@@ -63,9 +65,9 @@ tags belong to the person linked to those chats.
 
 | Area | Work to verify or complete from the old UI |
 |---|---|
-| Composer and message actions | Scheduling new albums, recordings and expiring attachments, explicit reply routing for newly scheduled attachments, and management of special or grouped Telegram queue entries. |
+| Composer and message actions | Scheduling new albums, explicit reply routing for newly scheduled attachments, and management of special or grouped Telegram queue entries. |
 | Media | Automatic MAX downloads for photo, video, audio and album items without trusted size metadata. |
-| Desktop and privacy | Direct-click tray icon toggling. Local activity history and cache controls. |
+| Desktop and privacy | Direct-click tray icon toggling. Cache coverage for gallery photos, stickers, stories and other unindexed files. |
 | Installation | Verify the standalone AppImage produced from a passing Linux artifact in Actions. |
 | Transition | Verify backups and an offline import from the owner's actual data. Confirm the remote identities before rebinding archived conversations. Test sign-in, sync, send and notifications on both actual accounts. |
 

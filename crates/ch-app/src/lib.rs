@@ -21,6 +21,7 @@ mod ghost_mode;
 mod notifications;
 mod relationship;
 mod local_folders;
+mod local_activity;
 #[cfg(target_os="linux")]
 pub use notifications::{
     DesktopNotification, NotificationDelivery, NotificationEvents, NotificationOpen,
@@ -33,6 +34,10 @@ pub use preferences::TrayPreferences;
 mod tray_unread;
 mod cache_file;
 mod cache_read;
+#[cfg(target_os = "linux")]
+mod cache_storage;
+#[cfg(target_os = "linux")]
+pub use cache_storage::CacheFolder;
 mod cached_media;
 pub use cached_media::{CachedMediaRequest,CachedMediaResponse};
 #[cfg(all(target_os="linux",feature="native-media-smoke"))]
@@ -136,6 +141,8 @@ pub struct App {
     core: Arc<Core>,
     media: Arc<media::MediaJobs>,
     cached_media: Arc<cached_media::Service>,
+    #[cfg(target_os = "linux")]
+    cache_storage: Arc<cache_storage::Service>,
     ingress: Arc<ingress::Service>,
     reactions: Arc<reactions::Service>,
     chat_flags: Arc<chat_flags::Service>,
@@ -168,6 +175,8 @@ pub struct App {
 
 struct AppTasks {
     pump: Option<tokio::task::JoinHandle<()>>,
+    #[cfg(target_os = "linux")]
+    cache: Option<tokio::task::JoinHandle<()>>,
     teardown: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -289,6 +298,11 @@ impl App {
         let media = media::MediaJobs::new(core.clone(), db.clone(), changes.clone(), directory.clone(),
             #[cfg(target_os = "linux")] preferences.clone())?;
         let cached_media=cached_media::Service::new(core.clone(),db.clone(),directory.clone(),history.clone());
+        #[cfg(target_os = "linux")]
+        let cache_storage = cache_storage::Service::new(
+            core.clone(), directory.clone(), changes.clone(), stop.clone(), media.cache_dirty.clone(),
+            cached_media.avatar_producers.clone(),
+        );
         let reactions = Arc::new(reactions::Service::new()?);
         let ingress = ingress::Service::new(core.clone(), db.clone(), outbox.clone(), changes.clone()).await?;
         let chat_flags = Arc::new(chat_flags::Service::new(changes.clone())?);
@@ -339,6 +353,8 @@ impl App {
             changes.clone(),
             stop.clone(),
         ));
+        #[cfg(target_os = "linux")]
+        let cache_worker = tokio::spawn(cache_storage.clone().run(media.downloads.clone()));
         let app = Self {
             core,
             text_admissions,
@@ -358,6 +374,8 @@ impl App {
             ingress,
             media,
             cached_media,
+            #[cfg(target_os = "linux")]
+            cache_storage,
             reactions,
             chat_flags,
             history,
@@ -368,7 +386,8 @@ impl App {
             action_locks: Arc::default(),
             changes,
             stop,
-            tasks: tokio::sync::Mutex::new(AppTasks { pump: Some(pump), teardown: None }),
+            tasks: tokio::sync::Mutex::new(AppTasks { pump: Some(pump), teardown: None,
+                #[cfg(target_os = "linux")] cache: Some(cache_worker), }),
             _lock: directory.0,
             _demo: directory.1,
         };
@@ -505,6 +524,8 @@ impl App {
             let history = self.history.clone();
             let (ingress, outbox, core) = (self.ingress.clone(), self.outbox.clone(), self.core.clone());
             let directory = (self._lock.clone(), self._demo.clone());
+            #[cfg(target_os = "linux")]
+            let cache = tasks.cache.take();
             // Teardown owns the directory and all drains. Cancelling any waiter
             // leaves the same task running; another caller joins its completion.
             tasks.teardown = Some(tokio::spawn(async move {
@@ -518,6 +539,8 @@ impl App {
                 // Core's autostart-stop + actual Host process drain.
                 pinned.drain_jobs().await;
                 preferences.drain().await;
+                #[cfg(target_os = "linux")]
+                if let Some(cache) = cache { let _ = cache.await; }
                 history.drain().await;
                 outbox.shutdown().await;
                 core.shutdown().await;

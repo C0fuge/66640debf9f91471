@@ -36,6 +36,7 @@
 .preferences-quiet-times input:disabled { opacity: .6; }
 
 .preferences-dialog .preferences-auto-download { margin-block: 10px 12px; border-top: 1px solid var(--border); padding-top: 10px; }
+.preferences-auto-download-rules { display: grid; gap: 12px; }
 .preferences-auto-download legend { font-weight: 650; }
 .preferences-auto-download table { width: 100%; table-layout: fixed; border-spacing: 0; font-size: .85rem; }
 .preferences-auto-download th { padding: 4px; text-align: start; overflow-wrap: anywhere; }
@@ -62,3 +63,15 @@
 .settings-search li button:hover { background: var(--selected); }
 .settings-search p { margin: 0; }
 .preferences-dialog [data-setting]:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+
+.preferences-cache { display: grid; gap: .55rem; }
+.preferences-cache button { min-height: 34px; padding: 4px 8px; border: 1px solid var(--control-border); border-radius: 7px; background: var(--control-bg); color: var(--text); }
+.preferences-cache-usage { display: grid; gap: .35rem; margin-block: .6rem; }
+.preferences-cache-usage > div { display: grid; grid-template-columns: minmax(0, 1fr) max-content max-content; gap: .5rem; align-items: center; }
+.preferences-cache-usage dd { margin: 0; }
+.preferences-cache-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .65rem; }
+.preferences-cache label input { width: 7rem; }
+@media (max-width: 430px) {
+  .preferences-cache-usage > div { grid-template-columns: minmax(0, 1fr) max-content; }
+  .preferences-cache-usage dd:last-child:not(:nth-child(2)) { grid-column: 1 / -1; }
+}

@@ -65,11 +65,13 @@ struct Job {
 }
 pub(crate) struct MediaJobs {
     session:String, core:Arc<Core>, db:Arc<Mutex<Db>>, changes:broadcast::Sender<events::Invalidation>,
-    ledger:Mutex<Ledger>, downloads:Arc<Semaphore>, provider:Mutex<Option<Arc<dyn SaveDialog>>>,
+    ledger:Mutex<Ledger>, pub(crate) downloads:Arc<Semaphore>, provider:Mutex<Option<Arc<dyn SaveDialog>>>,
     closed:Arc<AtomicBool>, stop:CancellationToken, tasks:Mutex<Vec<JoinHandle<()>>>,
     directory:crate::DirectoryLifetime,
     #[cfg(target_os = "linux")]
     automatic: automatic::Downloads,
+    #[cfg(target_os = "linux")]
+    pub(crate) cache_dirty: Arc<tokio::sync::Notify>,
     #[cfg(target_os = "linux")]
     preferences: Arc<crate::preferences::Service>,
 }
@@ -145,6 +147,10 @@ impl Job {
         snapshot.total_bytes = Some(bytes.to_string());
         drop(snapshot);
         self.finish(State::Succeeded, None, true);
+        #[cfg(target_os = "linux")]
+        if let Some(manager) = self.manager.upgrade() {
+            manager.cache_changed();
+        }
     }
     fn begin_commit(&self,manager:&MediaJobs)->bool {
         if self.cancel.is_cancelled() || manager.recheck(self).is_err() { return false; }
@@ -167,6 +173,8 @@ impl MediaJobs {
                 #[cfg(target_os = "linux")] automatic: BTreeMap::new() }),
             downloads:Arc::new(Semaphore::new(2)),provider:Mutex::new(None),closed:Arc::new(AtomicBool::new(false)),stop:CancellationToken::new(),tasks:Mutex::new(Vec::new()),directory,
             #[cfg(target_os = "linux")] automatic: automatic::Downloads::default(),
+            #[cfg(target_os = "linux")]
+            cache_dirty: Arc::new(tokio::sync::Notify::new()),
             #[cfg(target_os = "linux")] preferences }))
     }
     pub(crate) fn save_available(&self)->bool { lock(&self.provider).is_some() && !self.closed.load(Ordering::Acquire) }
@@ -221,7 +229,16 @@ impl MediaJobs {
     }
     fn active_jobs(&self)->Vec<Arc<Job>> { let l=lock(&self.ledger); l.active.iter().filter_map(|id|l.entries.get(id).cloned()).collect() }
     pub(crate) fn cancel_account(&self,id:&str) { for job in self.active_jobs() { if job.snapshot().thread.account_id==id { job.cancel(); } } }
+    #[cfg(target_os = "linux")]
+    fn cache_changed(&self) {
+        self.cache_dirty.notify_one();
+        let _ = self.changes.send(events::Invalidation::CacheStorage);
+    }
     pub(crate) fn applied(&self,plugin:&str,applied:&Applied) {
+        #[cfg(target_os = "linux")]
+        if applied.changes.iter().any(|change| matches!(change, Change::MediaReady { .. } | Change::AvatarReady { .. })) {
+            self.cache_changed();
+        }
         for change in &applied.changes { if let Change::TransferProgress(p)=change { self.progress(plugin,p); } }
     }
     fn progress(&self,plugin:&str,p:&TransferProgressEvent) {
@@ -389,6 +406,10 @@ impl Worker {
         let s=job.snapshot();let params=MediaDownloadParams{account_id:s.thread.account_id.clone(),chat_id:s.thread.chat_id.clone(),message_id:s.message_id.clone(),attachment_id:s.attachment_id.clone(),what:MediaWhat::Full,priority:None,max_bytes:None};
         let Ok(params)=serde_json::to_value(params) else {job.finish(State::Failed,Some(JobError::new("internal","internal")),true);return;};
         if !job.set_state(State::Running){job.finish(State::Cancelled,None,true);return;}job.notify();
+        #[cfg(target_os = "linux")]
+        let bundle_host = self.core.host().clone();
+        #[cfg(target_os = "linux")]
+        let bundled = bundle_host.bundled_cache_run(&job.plugin, &s.thread.account_id);
         let call=self.core.host().call_raw_tracked(&job.plugin,"media.download",params,Some(job.cancel.clone()),Some(job.wire.clone()));
         tokio::pin!(call);
         let raw=tokio::select!{result=&mut call=>result,_=tokio::time::sleep(CANCEL_AFTER)=>{job.cancel();(&mut call).await}};
@@ -417,7 +438,8 @@ impl Worker {
             let tx = ing.db().transaction()?;
             let original = MediaJobs::checked(ing.db(),&j)?;
             if original.attachment_kind.is_some() && j.cancel.is_cancelled() { return Err(Failure::Conflict); }
-            let applied = adopt_download(ing, &tx, original, &s.thread, result.path, &file)?;
+            let applied = adopt_download(ing, &tx, original, &s.thread, result.path, &file,
+                #[cfg(target_os = "linux")] bundled.as_ref().map(|run| (&bundle_host, run)))?;
             tx.commit().map_err(ch_db::Error::from)?;
             drop(file);
             Ok(applied)
@@ -507,8 +529,19 @@ fn suggested_name(name:Option<&str>)->String {
     let clean=clean.trim_matches(|c:char|c=='.'||c.is_whitespace());if clean.is_empty(){"attachment".into()}else{clean.into()}
 }
 
-fn adopt_download(ingest: &ch_core::ingest::Ingest, tx: &ch_db::Transaction<'_>, target: Target, thread: &Thread, path: String, file: &CacheRead) -> Result<Option<Applied>> {
-    if let Some(kind) = target.attachment_kind {
+fn adopt_download(
+    ingest: &ch_core::ingest::Ingest, tx: &ch_db::Transaction<'_>, target: Target, thread: &Thread,
+    path: String, file: &CacheRead,
+    #[cfg(target_os = "linux")] bundled: Option<(&ch_core::host::HostHandle, &CancellationToken)>,
+) -> Result<Option<Applied>> {
+    #[cfg(target_os = "linux")]
+    let proof = bundled.and_then(|(host, run)| {
+        crate::cache_storage::BundledDownload::capture(
+            host, run, &target.owner, target.attachment_kind.as_deref().unwrap_or("full"),
+            target.row.id, &path, &file.file,
+        ).map(|proof| (proof, run))
+    });
+    let applied = if let Some(kind) = target.attachment_kind {
         file.file.check_unchanged().map_err(|_| Failure::Conflict)?;
         let now = ch_db::now_millis();
         album::save_cache_index(tx, &MediaFileRow {
@@ -516,14 +549,20 @@ fn adopt_download(ingest: &ch_core::ingest::Ingest, tx: &ch_db::Transaction<'_>,
             media_kind: Some(target.media.kind.as_str().to_owned()),
             bytes: i64::try_from(file.file.metadata().byte_len).ok(), created_at: now, last_access_at: now,
         })?;
-        Ok(None)
+        None
     } else {
         let event = MediaReadyEvent {
             account_id: thread.account_id.clone(), chat_id: thread.chat_id.clone(),
             message_id: target.row.message_id, path: Some(path), thumb_path: None,
         };
-        ingest.apply_media_ready_in_transaction(tx, &target.owner.plugin_id, &event).map(Some).map_err(|_| Failure::Internal)
+        Some(ingest.apply_media_ready_in_transaction(tx, &target.owner.plugin_id, &event)
+            .map_err(|_| Failure::Internal)?)
+    };
+    #[cfg(target_os = "linux")]
+    if let Some((proof, run)) = proof {
+        proof.record(tx, run, &file.file)?;
     }
+    Ok(applied)
 }
 
 #[cfg(test)]

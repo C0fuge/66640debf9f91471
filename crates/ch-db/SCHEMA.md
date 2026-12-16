@@ -49,6 +49,7 @@ ids are opaque `TEXT`, compared byte for byte, never parsed.
 | `history_gap` | `id` | A hole `(after_message_id, before_message_id?)` to close with `history.fill_gap`. |
 | `media_file` | `path` | Every cache file the core knows (kind, bytes, owning message, LRU). |
 | `presence_log` | `id` | Local log of a contact's online/offline/typing/read/reacted events (a setting enables it). |
+| `local_activity_read_frontier` | `conversation_id` | Highest known native read receipt for the exact DM peer. This ordinary receipt metadata persists across opt-out and Clear. |
 
 ## Invariants
 

@@ -101,6 +101,24 @@ test("automatic read is off for omitted snapshots and changes only after revisio
   assert.equal(store.snapshot().committed?.preferences.markReadOnOpen, true);
   stop();
 });
+test("download cache cap defaults to 512 MiB and persists an explicit unlimited value", async () => {
+  assert.equal(samePreferences(defaultPreferences, { ...defaultPreferences, mediaCacheMiB: 512 }), true);
+  assert.equal(validPreferences({ ...defaultPreferences, mediaCacheMiB: 0 }), true);
+  for (const invalid of [-1, 0.5, 100_001, "512", null, undefined]) {
+    assert.equal(validPreferences({ ...defaultPreferences, mediaCacheMiB: invalid }), false);
+  }
+  const f = fixture(), store = new PreferencesStore(f.client), stop = store.connect();
+  await tick();
+  store.open();
+  store.edit({ mediaCacheMiB: 0 });
+  await store.save();
+  assert.deepEqual(f.saves[0], { expectedRevision: "0", preferences: { ...defaultPreferences, mediaCacheMiB: 0 } });
+  store.defaults();
+  assert.equal(store.snapshot().draft.mediaCacheMiB, 512);
+  assert.equal(store.snapshot().committed?.preferences.mediaCacheMiB, 0);
+  stop();
+});
+
 test("auto-download limits are strict optional preferences and reset to zero", async () => {
   const defaults = defaultAutoDownloadPreferences;
   const limits = { ...defaults, privateChats: { ...defaults.privateChats, photos: 1 }, channels: { ...defaults.channels, audio: 4000 } };
@@ -132,6 +150,21 @@ test("auto-download limits are strict optional preferences and reset to zero", a
   store.defaults();
   await store.save();
   assert.deepEqual(f.get().preferences.autoDownload, defaults);
+  stop();
+});
+test("local activity is opted in by saving and can be turned off by restoring defaults", async () => {
+  const f = fixture(), store = new PreferencesStore(f.client), stop = store.connect();
+  await tick();
+  assert.equal(samePreferences(defaultPreferences, { ...defaultPreferences, trackLastSeen: false }), true);
+  assert.equal(validPreferences({ ...defaultPreferences, trackLastSeen: null }), false);
+  store.open();
+  store.edit({ trackLastSeen: true });
+  assert.equal(store.snapshot().committed?.preferences.trackLastSeen, undefined);
+  await store.save();
+  assert.equal(store.snapshot().committed?.preferences.trackLastSeen, true);
+  store.defaults();
+  await store.save();
+  assert.equal(store.snapshot().committed?.preferences.trackLastSeen, false);
   stop();
 });
 test("tray options are committed together, cancelled, and reset to the legacy defaults", async () => {

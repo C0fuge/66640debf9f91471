@@ -73,8 +73,9 @@ fn cache_kind(id: &str, media: &Media) -> Result<String> {
 fn cache_path(db: &Db, account: &str, row: i64, kind: &str) -> Result<Option<String>> {
     Ok(db.conn().query_row(
         "SELECT path FROM media_file WHERE account_id=?1 AND message_id=?2 AND kind=?3
+         AND NOT EXISTS(SELECT 1 FROM settings WHERE key=?4||media_file.path)
          ORDER BY last_access_at DESC, path LIMIT 1",
-        params![account, row, kind], |r| r.get(0),
+        params![account, row, kind, ch_db::CACHE_EVICTION_SETTING_PREFIX], |r| r.get(0),
     ).optional().map_err(ch_db::Error::from)?)
 }
 

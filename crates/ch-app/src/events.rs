@@ -27,8 +27,11 @@ pub enum Invalidation {
     Reset,
     Inventory,
     Preferences,
+    #[cfg(target_os = "linux")]
+    CacheStorage,
     RelationshipCategories,
     LocalFolders,
+    LocalActivityChanged { account_id: String, user_id: String },
     GhostMode,
     PinnedOrderInvalidated {account_id:String},
     FolderRulesInvalidated {account_id:String},
@@ -203,6 +206,9 @@ fn notify_applied_in(
             Change::FoldersSynced {..}=>{folders=true;},
             Change::TopicsUpserted {chat_id,..}=>{topics.insert(chat_id.clone());},
             Change::TransferProgress(_)=>{if notify_empty {account=true;}},
+            Change::LocalActivity {user_id}=>{
+                let _ = tx.send(Invalidation::LocalActivityChanged {account_id:a.account_id.clone(),user_id:user_id.clone()});
+            }
             Change::DraftChanged {chat_id,topic_id,..}=>{
                 let _ = tx.send(Invalidation::ComposerDraft {account_id:a.account_id.clone(), chat_id:chat_id.clone(), topic_id:topic_id.clone()});
             },

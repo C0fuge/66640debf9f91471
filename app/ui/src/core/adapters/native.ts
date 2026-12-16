@@ -79,6 +79,11 @@ export function createNativeClient(invokeCore: (command: string, args: Record<st
   return {...client,
     ...(typeof navigator !== "undefined" && navigator.platform.startsWith("Linux") ? {
       async escapeToTray() { await invokeCore("escape_to_tray", {}); },
+      async showAccountCacheFolder(accountId: string) {
+        try {
+          await invokeCore("show_account_cache_folder", { accountId });
+        } catch { throw failure("unavailable"); }
+      },
     } : {}),
     nativeFileDrop:nativeFileDropAdapter(invokeCore,listenCore),async onNotificationOpen(listener:(thread:ThreadKey,compose?:boolean)=>void){
     let active=true;

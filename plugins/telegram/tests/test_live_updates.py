@@ -146,7 +146,7 @@ def test_typing_uses_original_socket_scope_and_never_adopts_another_ready_interv
         for update, (sender, chat, topic, action) in cases:
             await receive(update)
             owner.presence.assert_awaited_with(
-                sender, chat_id=chat, topic_id=topic, action=action, expires_at=NOW + timedelta(seconds=6)
+                sender, chat_id=chat, topic_id=topic, action=action, expires_at=NOW + timedelta(seconds=6), live=True
             )
         owner.presence.reset_mock()
         for update in [
@@ -179,5 +179,68 @@ def test_typing_uses_original_socket_scope_and_never_adopts_another_ready_interv
         owner.plugin.accounts[owner.id] = object()
         await receive(tl.UpdateUserTyping(17, tl.SendMessageTypingAction()))
         owner.presence.assert_not_awaited()
+
+    asyncio.run(run())
+
+
+def test_native_tracking_updates_keep_their_socket_epoch_and_explicit_empty_status():
+    from unittest.mock import AsyncMock
+
+    from telethon import events
+    from telegram_plugin import sync
+
+    async def run():
+        updates, cache = box()
+        attached = {}
+        client = SimpleNamespace(
+            _message_box=updates, is_connected=lambda: True,
+            add_event_handler=lambda handler, event: attached.update({type(event): handler}),
+        )
+        owner = SimpleNamespace(
+            id="fixture", running=True, state="connected", data={"client": client},
+            plugin=SimpleNamespace(accounts={}), presence=AsyncMock(),
+            read_outbox=AsyncMock(), message_edited=AsyncMock(),
+        )
+        owner.plugin.accounts[owner.id] = owner
+        sync.bind_updates(owner, client)
+
+        def capture(update):
+            result = []
+            updates.process_updates(tl.UpdateShort(update, NOW), cache, result)
+            assert result == [update]
+            return update
+
+        def edit(pts):
+            message = tl.Message(3, tl.PeerUser(17), NOW, "Synthetic edit", edit_date=NOW)
+            return tl.UpdateEditMessage(message, pts, 1)
+
+        async def receive_edit(update):
+            await attached[events.MessageEdited](SimpleNamespace(message=update.message, original_update=update))
+
+        early = capture(tl.UpdateUserStatus(17, tl.UserStatusEmpty()))
+        live_updates.activate(owner)
+        old_status = capture(tl.UpdateUserStatus(17, tl.UserStatusOffline(NOW)))
+        old_read = capture(tl.UpdateReadHistoryOutbox(tl.PeerUser(17), 3, 2, 1))
+        old_edit = capture(edit(3))
+        live_updates.pause(owner)
+        live_updates.activate(owner)
+        await attached[events.Raw](early)
+        await attached[events.Raw](old_status)
+        await attached[events.Raw](old_read)
+        await receive_edit(old_edit)
+        owner.presence.assert_not_awaited()
+        owner.read_outbox.assert_awaited_once_with("17", "3", topic_id=None, live=False)
+        assert owner.message_edited.await_args.kwargs["live"] is False
+
+        status = capture(tl.UpdateUserStatus(17, tl.UserStatusEmpty()))
+        await attached[events.Raw](status)
+        assert owner.presence.await_args.args == ("17",)
+        assert owner.presence.await_args.kwargs["live"] is True
+        online = owner.presence.await_args.kwargs["online"]
+        assert online.state == "hidden" and online.last_seen_at is None and online.until is None
+        await attached[events.Raw](capture(tl.UpdateReadHistoryOutbox(tl.PeerUser(17), 4, 4, 1)))
+        owner.read_outbox.assert_awaited_with("17", "4", topic_id=None, live=True)
+        await receive_edit(capture(edit(5)))
+        assert owner.message_edited.await_args.kwargs["live"] is True
 
     asyncio.run(run())

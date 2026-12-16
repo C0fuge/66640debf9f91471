@@ -13,7 +13,9 @@ from telethon._updates.messagebox import MessageBox
 _MARK = "_contact_hub_socket_update"
 _READY = "desktop_updates_ready"
 _TYPING_ORIGIN = "_contact_hub_typing_origin"
+_ACTIVITY_ORIGIN = "_contact_hub_activity_origin"
 TYPING_UPDATES = (tl.UpdateUserTyping, tl.UpdateChatUserTyping, tl.UpdateChannelUserTyping)
+ACTIVITY_UPDATES = (tl.UpdateUserStatus, tl.UpdateEditMessage, tl.UpdateReadHistoryOutbox)
 
 
 def _mark(updates, live):
@@ -35,13 +37,15 @@ class NotificationMessageBox:
         values = getattr(updates, "updates", None) or [updates.update if isinstance(updates, tl.UpdateShort) else updates]
         _mark(values, True)
         account = self.typing_owner
+        origin = None
+        if (account is not None and account.running and account.state == "connected"
+                and account.data.get("sign_out_retiring") is None):
+            origin = account.data.get(_READY)
         for update in values:
             if type(update) in TYPING_UPDATES:
-                origin = None
-                if (account is not None and account.running and account.state == "connected"
-                        and account.data.get("sign_out_retiring") is None):
-                    origin = account.data.get(_READY)
                 setattr(update, _TYPING_ORIGIN, (origin, datetime.now(UTC) + timedelta(seconds=6)))
+            elif type(update) in ACTIVITY_UPDATES:
+                setattr(update, _ACTIVITY_ORIGIN, origin)
         # Do not mark the result list: it can contain a recovered update buffered
         # by an earlier difference, whose original False tag must survive.
         return self._original.process_updates(updates, chat_hashes, result)
@@ -79,6 +83,12 @@ def typing_expiry(account, update):
         if observation(account, update) is origin and is_current(account, origin) and datetime.now(UTC) < expires_at:
             return expires_at
     return None
+
+
+def activity_is_live(account, update):
+    """Only original socket input received in this ready interval can record activity."""
+    origin = getattr(update, _ACTIVITY_ORIGIN, None)
+    return getattr(update, _MARK, False) is True and is_current(account, origin)
 
 
 def pause(account):

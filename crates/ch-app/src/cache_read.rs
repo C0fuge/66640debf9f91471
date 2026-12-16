@@ -29,6 +29,8 @@ impl CacheRead {
         #[cfg(target_os="linux")]
         directory.0.check_for(core.data_dir()).map_err(|_|CacheFileError::Changed)?;
         let file=CacheFile::open(root,path)?;
+        #[cfg(target_os="linux")]
+        file.lock_shared()?;
         Ok(Self {file,#[cfg(target_os="linux")] _read_scope:read_scope,
             #[cfg(target_os="linux")] owner_root:core.data_dir().to_owned(),_directory:directory})
     }

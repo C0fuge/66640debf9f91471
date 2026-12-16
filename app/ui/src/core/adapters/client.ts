@@ -5,6 +5,7 @@ import { chatNotificationMethods, validChatNotificationParams, validChatNotifica
 import { fileImportMethods, validFileImportParams, validFileImportReply, validRecordingEnqueue, validRecordingOutcome,
   validScheduledFileRequest, validScheduledFileOutcome, type FileImportMethod } from "../fileImport";
 import { validChatActivityChange } from "../chatActivity";
+import { activityUserId, validLocalActivity } from "../localActivity";
 import { validChatPreviewFields } from "../chatPreview";
 import { validChatThumbnailDescriptor, validChatThumbnailParams } from "../chatThumbnails";
 import { servicePinTarget, validServiceAction } from "../serviceActions";
@@ -60,8 +61,27 @@ export function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function validCacheUsage(value: unknown): boolean {
+  const sizeKeys = ["thumbnailsBytes", "downloadsBytes", "profilePhotosBytes", "totalBytes"] as const;
+  if (!closed(value, [...sizeKeys, "folders", "remaining"])
+    || typeof value.remaining !== "number" || !Number.isSafeInteger(value.remaining) || value.remaining < 0
+    || !Array.isArray(value.folders)) return false;
+  const sizes: bigint[] = [];
+  for (const key of sizeKeys) {
+    const bytes = value[key];
+    if (typeof bytes !== "string" || !/^(0|[1-9]\d{0,19})$/.test(bytes) || BigInt(bytes) > 18446744073709551615n) return false;
+    sizes.push(BigInt(bytes));
+  }
+  return sizes[0] + sizes[1] + sizes[2] === sizes[3] && value.folders.every(folder =>
+    closed(folder, ["accountId", "name"]) && pinnedAccount(folder.accountId) && typeof folder.name === "string")
+    && new Set(value.folders.map(folder => folder.accountId)).size === value.folders.length;
+}
+
 export function isChange(value: unknown): value is CoreChange {
   if (isObject(value) && value.kind === "chatActivity") return validChatActivityChange(value);
+  if (isObject(value) && value.kind === "localActivityChanged") {
+    return closed(value, ["kind", "accountId", "userId"]) && pinnedAccount(value.accountId) && activityUserId(value.userId);
+  }
   if (isObject(value) && (value.kind === "accountActivityReset" || value.kind === "accountVoiceCaptureReset")) {
     return closed(value, ["kind", "accountId"]) && pinnedAccount(value.accountId);
   }
@@ -73,7 +93,7 @@ export function isChange(value: unknown): value is CoreChange {
   if (isObject(value) && value.kind === "composerDraft") return closed(value, ["kind", "accountId", "chatId", "topicId"])
     && pinnedAccount(value.accountId) && pinnedAccount(value.chatId)
     && (value.topicId === null || pinnedAccount(value.topicId));
-  if(isObject(value)&&(value.kind==="relationshipCategories"||value.kind==="localFolders"))return closed(value,["kind"]);
+  if(isObject(value)&&(value.kind==="relationshipCategories"||value.kind==="localFolders"||value.kind==="cacheStorage"))return closed(value,["kind"]);
   if (isObject(value) && (value.kind === "accountSignOutInvalidated" || value.kind === "accountSignOutStarted"))
     return closed(value, ["kind", "accountId"]) && pinnedAccount(value.accountId);
   if(isObject(value)&&value.kind==="folderRulesInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
@@ -774,6 +794,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         if((name==="sendMessagePaidReaction"||name==="forwardMessageToChats"||localFolderMutation)&&isObject(error)&&error.outcomeUnknown===true) throw {...error,retrySafe:false};
         throw error;
       }
+      if ((name === "getCacheUsage" || name === "clearMediaCache") && !validCacheUsage(value)) throw failure("unavailable");
       if(reactionExtra){const input=params as unknown as {count:string;anonymous:boolean};
         const valid=name==="getPaidReactionBalance"?isObject(value)&&Object.keys(value).length===2&&starAmount(value.balance)&&value.currency==="XTR"
           :name==="refreshMessagePaidReaction"?validPaidReview(value,input.count,input.anonymous)
@@ -816,6 +837,13 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
       if (name === "listLocalFolders" || name === "saveLocalFolders") {
         if (!validLocalFolders(value)) throw name === "saveLocalFolders"
           ? { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false } : failure("unavailable");
+      }
+      if (name === "getLocalActivity" && value !== null
+        && !validLocalActivity(value, (params as Parameters<CoreOperations["getLocalActivity"]>[0]).thread)) {
+        throw failure("unavailable");
+      }
+      if (name === "clearLocalActivity" && (!closed(reply, ["ok", "value"]) || value !== null)) {
+        throw failure("unavailable");
       }
       if (name === "listLocalFolderChats") {
         const input = params as Parameters<CoreOperations["listLocalFolderChats"]>[0];
@@ -951,7 +979,11 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     openSavedGif: method("openSavedGif"),
     setStickerFavorite: method("setStickerFavorite"),
     getAppPreferences: method("getAppPreferences"),
+    getLocalActivity: method("getLocalActivity"),
+    clearLocalActivity: method("clearLocalActivity"),
     saveAppPreferences: method("saveAppPreferences"),
+    getCacheUsage: method("getCacheUsage"),
+    clearMediaCache: method("clearMediaCache"),
     listRelationshipCategories: method("listRelationshipCategories"),
     saveRelationshipCategories: method("saveRelationshipCategories"),
     listPersonCategories: method("listPersonCategories"),

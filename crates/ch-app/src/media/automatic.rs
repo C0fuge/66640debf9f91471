@@ -52,6 +52,11 @@ pub(super) enum HandoffOutcome {
     Unknown,
 }
 
+struct DownloadResponse {
+    result: std::result::Result<Value, HostError>,
+    bundled: Option<CancellationToken>,
+}
+
 #[derive(Clone)]
 pub(super) struct Confirmation {
     pub(super) path: String,
@@ -308,6 +313,7 @@ impl MediaJobs {
                 },
             );
         }
+        let bundled = self.core.host().bundled_cache_run(&target.owner.plugin_id, &thread.account_id);
         let wire = Arc::new(OnceLock::new());
         *lock(&self.automatic.transfer) = Some(Transfer {
             plugin: target.owner.plugin_id,
@@ -372,9 +378,10 @@ impl MediaJobs {
                 attachment,
                 cancel,
                 limit,
-                response,
+                DownloadResponse { result: response, bundled },
             )
             .await;
+        if confirmation.is_some() { self.cache_changed(); }
         let mut ledger = lock(&self.ledger);
         confirmed.send_replace(HandoffOutcome::Settled(confirmation));
         ledger
@@ -403,9 +410,10 @@ impl MediaJobs {
         attachment: Option<String>,
         cancel: CancellationToken,
         limit: u64,
-        response: std::result::Result<Value, HostError>,
+        response: DownloadResponse,
     ) -> Option<Confirmation> {
-        let Ok(result) = response.and_then(|value| {
+        let DownloadResponse { result, bundled } = response;
+        let Ok(result) = result.and_then(|value| {
             serde_json::from_value::<MediaDownloadResult>(value).map_err(HostError::from)
         }) else {
             return None;
@@ -458,6 +466,7 @@ impl MediaJobs {
         let account_id = thread.account_id.clone();
         let preferences = self.preferences.clone();
         let checked_source = source.clone();
+        let bundle_host = self.core.host().clone();
         let applied = self
             .core
             .commit_observed_media(source, cancel, move |ingest, tx| {
@@ -480,7 +489,8 @@ impl MediaJobs {
                 if let Some(checkpoint) = &checkpoint {
                     checkpoint("before_index");
                 }
-                adopt_download(ingest, tx, target, &thread, result.path.clone(), &file).ok()
+                adopt_download(ingest, tx, target, &thread, result.path.clone(), &file,
+                    bundled.as_ref().map(|run| (&bundle_host, run))).ok()
             })
             .await;
         match applied {

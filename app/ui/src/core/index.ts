@@ -1,5 +1,6 @@
 import type { ChatWallpaperChoice, ChatWallpaperMethod, ChatWallpaperView, WallpaperPreset, WallpaperThread } from "./chatWallpaper";
 import type { LocalFolderEdit, LocalFolderMembershipView, LocalFolderMethod, LocalFolderPage, LocalFoldersView } from "./localFolders";
+import type { ClearLocalActivity, LocalActivityMethod, LocalActivityView } from "./localActivity";
 import type { ChatNotificationMethod, NotificationExceptionsPage, NotificationExceptionsParams, NotificationModeView, NotificationSoundView, SetChatNotificationSound,
   NotificationThread, SetChatNotificationMode } from "./chatNotifications";
 import type { NativeFileDrop } from "./nativeFileDrop";
@@ -507,6 +508,7 @@ export type CoreChange =
   | ({ kind: "composerDraft" } & ThreadKey)
   | import("./chatActivity").ChatActivityChange
   | { kind: "accountActivityReset"; accountId: string }
+  | { kind: "localActivityChanged"; accountId: string; userId: string }
   | { kind: "accountVoiceCaptureReset"; accountId: string }
   | { kind: "chatInvalidated";accountId:string;chatId:string }
   | { kind: "chatNotificationModeChanged"; accountId: string; chatId: string }
@@ -517,6 +519,7 @@ export type CoreChange =
   | { kind: "accountSignOutStarted"; accountId: string }
   | { kind: "profileInvalidated";accountId:string;userId:string }
   | { kind: "preferences" }
+  | { kind: "cacheStorage" }
   | { kind: "relationshipCategories" }
   | { kind: "localFolders" }
   | { kind: "ghostMode" };
@@ -531,6 +534,16 @@ export interface CoreFailure {
   groupJoin?: {version:1;outcome:"not_performed";basis:"not_dispatched"|"telegram_rejected";retrySafe:false};
   groupCreate?: {version:1;outcome:"not_created";basis:"not_dispatched"|"telegram_rejected";retrySafe:false};
   groupPhotoUpload?: {version:1;phase:"before_remote"|"upload_only";finalDispatched:false;retrySafe:false};
+}
+
+export type CacheCategory = "thumbnails" | "downloads" | "profilePhotos";
+export interface CacheUsage {
+  thumbnailsBytes: string;
+  downloadsBytes: string;
+  profilePhotosBytes: string;
+  totalBytes: string;
+  folders: { accountId: string; name: string }[];
+  remaining: number;
 }
 
 type Account = { accountId: string };
@@ -600,6 +613,10 @@ export interface CoreOperations {
   clearHistory(params:InThread&{context:string}):Promise<ClearHistoryReceipt>;
   clearHistoryStatus(params:{attempt:string}):Promise<ClearHistoryReceipt>;
   getAppPreferences(params: Record<string, never>): Promise<PreferencesView>;
+  getLocalActivity(params: { thread: ThreadKey }): Promise<LocalActivityView | null>;
+  clearLocalActivity(params: ClearLocalActivity): Promise<null>;
+  getCacheUsage(params: Record<string, never>): Promise<CacheUsage>;
+  clearMediaCache(params: { category: CacheCategory }): Promise<CacheUsage>;
   saveAppPreferences(params: { expectedRevision: string; preferences: AppPreferences }): Promise<PreferencesView>;
   readGroupInviteChoices(params:InThread):Promise<GroupInviteChoices>;
   readGroupJoinRequests(params:InThread&{limit:32;cursor:string|null}):Promise<GroupJoinRequestsPage>;
@@ -797,12 +814,13 @@ export type ProfileStoriesView = {
   accountId:string; userId:string;
   items:{storyId:string;kind:"photo"|"video";caption:string|null;postedAt:number;expiresAt:number}[];
 };
-type OptionalOperation = LocalFolderMethod | "getMentionProfile" | "openChatThumbnail" | "openServicePin" | "sendChannelComment" | UnreadAttentionMethod | ChatNotificationMethod | ChatWallpaperMethod | FileImportMethod | "enqueueVoice" | "enqueueVideoNote" | RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
+type OptionalOperation = "getCacheUsage" | "clearMediaCache" | LocalActivityMethod | LocalFolderMethod | "getMentionProfile" | "openChatThumbnail" | "openServicePin" | "sendChannelComment" | UnreadAttentionMethod | ChatNotificationMethod | ChatWallpaperMethod | FileImportMethod | "enqueueVoice" | "enqueueVideoNote" | RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
 export interface CoreClient extends Omit<CoreOperations, OptionalOperation>,
   Partial<Pick<CoreOperations, OptionalOperation>> {
   cachedMediaSource?(descriptor:CachedMediaDescriptor):Promise<CachedMediaSource>;
   copyCachedImage?(descriptor: CachedMediaDescriptor): Promise<void>;
   showCachedMediaFolder?(descriptor: CachedMediaDescriptor): Promise<void>;
+  showAccountCacheFolder?(accountId: string): Promise<void>;
   nativeFileDrop?: NativeFileDrop;
   subscribe(onChange: (change: CoreChange) => void): Promise<() => void>;
   escapeToTray?(): Promise<void>;
