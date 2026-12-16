@@ -172,6 +172,13 @@ impl App {
             }
             // The request entry point releases its privacy lease before the dialog.
             Request::ChooseChatNotificationSound { .. } => Err(Failure::Invalid),
+            Request::GetChatWallpaper { thread } => {
+                self.chat_wallpaper(thread, caller, admission.import_origin.as_ref()).await
+            }
+            Request::SetChatWallpaper { thread, expected_revision, preset } => {
+                self.set_chat_wallpaper(thread, expected_revision, preset, caller, admission.import_origin.clone()).await
+            }
+            Request::ChooseChatWallpaper { .. } => Err(Failure::Invalid),
             Request::SetChatFlag { thread, session_id, context_token, flag, value, mute_until } => self.chat_flags(thread, Some(crate::chat_flags::Set { session:session_id, token:context_token, change:crate::chat_flags::Change::Flag {flag,value,end:mute_until} })).await,
             Request::SetChatAutoDelete {thread,session_id,context_token,seconds}=>self.chat_flags(thread,Some(crate::chat_flags::Set {session:session_id,token:context_token,change:crate::chat_flags::Change::AutoDelete {seconds}})).await,
             Request::GetPaidReactionBalance {thread,message_id}=>self.reaction_operation(thread,message_id,crate::reactions::Operation::Balance).await,

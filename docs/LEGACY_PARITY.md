@@ -47,6 +47,7 @@ tags belong to the person linked to those chats.
 | Telegram media captions | Add, edit or remove the caption of an outgoing photo, video, GIF, audio or document. Keep the original file, album membership and locally downloaded bytes. |
 | Desktop notification policy | Apply global quiet hours and the optional exception for verified incoming mentions or replies. A separate silent category still suppresses sound when the mention bypasses another category's suppression. Toggle direct, group and channel notifications independently. An explicit per-chat opt-in still respects quiet hours. |
 | Desktop notification exceptions | Choose the general setting, always notify, or never notify in the original chat's options. Review and edit the same modes under Settings → Notifications → Exceptions. Choose a local sound for a chat or restore the default. Keep the platform mute and custom sound on mode changes. Reject a saved form for a replaced chat. In a desktop notification, Reply focuses the composer in the original chat and topic. |
+| Per-chat wallpaper | Choose a light/dark preset or a static PNG, JPEG or WebP up to 2 MiB. Apply it to one chat and its topics, or return that chat to the global setting. Offline import carries forward the ten legacy presets. To use a picture again after import, choose its file explicitly. |
 | Settings search | Find available settings by English or Russian labels and keywords. Jump to the original section or field with the mouse or keyboard while retaining pending edits. |
 | Desktop window shortcuts | With the Linux window focused, minimize with Ctrl+M and quit with Ctrl+Q, including when close-to-tray is enabled. Closing the window still hides it when the tray is available. |
 | Desktop bundle | Install a verified Linux bundle into the user menu, update without replacing the active release before setup succeeds, opt into autostart, and uninstall while preserving application data. |
@@ -58,7 +59,7 @@ tags belong to the person linked to those chats.
 | Composer and message actions | Scheduled attachments and management of formatted or link-preview entries in the Telegram queue. |
 | Media | A persistent player outside the current viewer and per-chat-kind download policies. |
 | Desktop and privacy | Inline notification reply and mark-read actions. Complete saved tray preferences, icon toggle, unread badge and startup hidden in tray. Review passcode, activity history and cache controls against the old workflows. |
-| Appearance and installation | Per-chat wallpaper and a standalone AppImage. |
+| Installation | A standalone AppImage. |
 | Transition | Verify backups and an offline import from the owner's actual data. Confirm the remote identities before rebinding archived conversations. Test sign-in, sync, send and notifications on both actual accounts. |
 
 Keep the old app and its sessions available during the transition. A passing
@@ -70,7 +71,10 @@ Run `49880272645` passed 822 UI tests and the Python, Rust and native WebKit
 checks for source `23134620`. It covers a single original review for selection
 forwarding, Telegram’s hide-sender option, the notification Reply composer
 handoff and native composer Paste with files. The corresponding Linux package
-verified 162 manifest entries and both executables.
+verified 162 manifest entries and both executables. In an isolated packaged
+X11 run, native right-click Paste prepared the exact GNOME and URI-list file
+clipboard bytes, preserved the visible draft and left the outbox empty.
+A plain file URI pasted as ordinary draft text.
 
 Run `49755197157` passed the UI, Python, Rust and native WebKit checks for
 source `02a3c110`. It covers automatic read on mobile reopen, linked Telegram

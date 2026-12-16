@@ -138,7 +138,7 @@ export function createBrowserClient(token: string | null, openSocket = () => new
     const key = String(++id);
     const batch = request.method === "forwardMessageToChats";
     const timeout = batch ? forwardBatchTimeout * (request.params.messageCount ?? 1)
-      : request.method === "chooseChatNotificationSound" || request.method === "setAccountTwoFactor" || request.method === "setGhostMode" || request.method === "forwardMessage" ? 65_000 : requestTimeout;
+      : request.method === "chooseChatWallpaper" || request.method === "chooseChatNotificationSound" || request.method === "setAccountTwoFactor" || request.method === "setGhostMode" || request.method === "forwardMessage" ? 65_000 : requestTimeout;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         if (batch) {

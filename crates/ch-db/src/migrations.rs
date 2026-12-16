@@ -106,6 +106,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "0017_managed_album",
         sql: include_str!("../migrations/0017_managed_album.sql"),
     },
+    Migration {
+        version: 18,
+        name: "0018_chat_wallpaper",
+        sql: include_str!("../migrations/0018_chat_wallpaper.sql"),
+    },
 ];
 
 /// The newest schema version this build knows.

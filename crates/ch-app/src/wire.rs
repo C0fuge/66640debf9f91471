@@ -536,6 +536,15 @@ pub(crate) enum Request {
     GetChatNotificationSound { thread: Thread },
     ChooseChatNotificationSound { thread: Thread, expected_revision: String },
     ResetChatNotificationSound { thread: Thread, expected_revision: String },
+    GetChatWallpaper { thread: Thread },
+    SetChatWallpaper {
+        thread: Thread,
+        expected_revision: String,
+        #[serde(deserialize_with = "Option::deserialize")]
+        preset: Option<crate::chat_notifications::wallpaper::Preset>,
+    },
+    ChooseChatWallpaper { thread: Thread, expected_revision: String },
+
     RefreshChatFlags { thread: Thread },
     SetChatFlag { thread: Thread, session_id: String, context_token: String, flag: crate::chat_flags::Flag, value: bool, #[serde(default)] mute_until:crate::chat_flags::End },
     SetChatAutoDelete {thread:Thread,session_id:String,context_token:String,seconds:u64},
@@ -1032,38 +1041,62 @@ pub(crate) fn local_folders_raw(raw: &str) -> bool {
 
 fn cached_thumbnail_read_or_cleanup(name:&str)->bool {matches!(name,"openChatThumbnail"|"closeCachedMedia")}
 /// Only an exact, closed local request can bypass remote authority admission.
-pub(crate) fn local_chat_notification_raw(raw: &str) -> bool {
-    if raw.len() > 128 * 1024 || !raw_methods_all(raw, |name| matches!(name,
-        "getChatNotificationMode" | "setChatNotificationMode" | "listChatNotificationExceptions"
-        | "getChatNotificationSound" | "chooseChatNotificationSound" | "resetChatNotificationSound"))
-    {
-        return false;
+fn local_chat_request(raw: &str, family: impl Fn(&str) -> bool) -> Option<Request> {
+    if raw.len() > 128 * 1024 || !raw_methods_all(raw, family) {
+        return None;
     }
-    let Ok(value) = raw_value(raw) else { return false; };
+    let value = raw_value(raw).ok()?;
     let request = if value.get("request").is_some() {
         if !value.as_object().is_some_and(|members| members.len() == 2)
             || !value["id"].as_str().is_some_and(|id| !id.is_empty() && id.len() <= 128)
         {
-            return false;
+            return None;
         }
         value["request"].clone()
     } else {
         value
     };
+    serde_json::from_value(request).ok()
+}
+
+pub(crate) fn local_chat_notification_raw(raw: &str) -> bool {
+    let Some(request) = local_chat_request(raw, |name| matches!(name,
+        "getChatNotificationMode" | "setChatNotificationMode" | "listChatNotificationExceptions"
+        | "getChatNotificationSound" | "chooseChatNotificationSound" | "resetChatNotificationSound"))
+    else { return false; };
     use crate::chat_notifications::{valid_cursor, valid_revision, validated};
-    match serde_json::from_value::<Request>(request) {
-        Ok(Request::GetChatNotificationMode {thread} | Request::GetChatNotificationSound {thread}) => {
+    match request {
+        Request::GetChatNotificationMode {thread} | Request::GetChatNotificationSound {thread} => {
             validated(&thread).is_ok()
         }
-        Ok(Request::SetChatNotificationMode {thread,expected_revision,..}
+        Request::SetChatNotificationMode {thread,expected_revision,..}
             | Request::ChooseChatNotificationSound {thread,expected_revision}
-            | Request::ResetChatNotificationSound {thread,expected_revision}) => {
+            | Request::ResetChatNotificationSound {thread,expected_revision} => {
             validated(&thread).is_ok() && valid_revision(&expected_revision)
         }
-        Ok(Request::ListChatNotificationExceptions {cursor}) => valid_cursor(cursor.as_deref()),
+        Request::ListChatNotificationExceptions {cursor} => valid_cursor(cursor.as_deref()),
         _ => false,
     }
 }
+pub(crate) fn chat_wallpaper_method(value: &Value) -> bool {
+    value.get("method").and_then(Value::as_str).is_some_and(chat_wallpaper_name)
+}
+
+fn chat_wallpaper_name(name: &str) -> bool {
+    matches!(name, "getChatWallpaper" | "setChatWallpaper" | "chooseChatWallpaper")
+}
+
+pub(crate) fn local_chat_wallpaper_raw(raw: &str) -> bool {
+    use crate::chat_notifications::{valid_revision, validated};
+    match local_chat_request(raw, chat_wallpaper_name) {
+        Some(Request::GetChatWallpaper { thread }) => validated(&thread).is_ok(),
+        Some(Request::SetChatWallpaper { thread, expected_revision, .. }
+            | Request::ChooseChatWallpaper { thread, expected_revision }) =>
+                validated(&thread).is_ok() && valid_revision(&expected_revision),
+        _ => false,
+    }
+}
+
 fn raw_methods_all(raw:&str,predicate:impl Fn(&str)->bool)->bool {
     fn methods(raw:&str,found:&mut Vec<String>)->bool {
         let Ok(fields)=serde_json::from_str::<ch_protocol::group_create::RawMembers<'_>>(raw) else {return false;};
@@ -1206,7 +1239,7 @@ pub(crate) fn valid_account_sign_out_transport_frame(raw:&str)->bool {
 /// Every original account candidate is considered before duplicate collapse.
 /// Pure retained lookup/exact cleanup never becomes a new admission on failure.
 pub(crate) fn account_sign_out_raw_scope(raw:&str)->Option<Option<String>> {
-    if local_chat_notification_raw(raw) { return None; }
+    if local_chat_notification_raw(raw) || local_chat_wallpaper_raw(raw) { return None; }
     #[derive(Default)] struct Scan {methods:Vec<String>,accounts:Vec<String>,bad:bool}
     fn walk(raw:&str,scan:&mut Scan,depth:usize) {
         if depth>16 {scan.bad=true;return;}

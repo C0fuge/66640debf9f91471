@@ -1,3 +1,4 @@
+import type { ChatWallpaperChoice, ChatWallpaperView, WallpaperImage, WallpaperPreset, WallpaperThread } from "../../src/core/chatWallpaper";
 import type { CoreChange, CoreClient } from "../../src/core";
 import {
   notificationThreadKey,
@@ -21,6 +22,13 @@ export function notificationExceptionsFixture(publish: (change: CoreChange) => v
   const soundRevisions = new Map(revisions);
   let cancelNextSound = false;
   const lists: NotificationExceptionsParams[] = [];
+  const wallpapers = new Map<string, ChatWallpaperView>();
+  const wallpaperWrites: (ChatWallpaperChoice & { preset: WallpaperPreset | null })[] = [];
+  function wallpaper(thread: WallpaperThread): ChatWallpaperView {
+    return wallpapers.get(notificationThreadKey(thread)) ?? {
+      thread, image: null, preset: null, revision: "0".repeat(64),
+    };
+  }
   let outgoing: (() => void) | undefined, hold = false;
   function find(thread: NotificationThread) {
     const row = values.find(item => notificationThreadKey(item.thread) === notificationThreadKey(thread));
@@ -66,8 +74,25 @@ export function notificationExceptionsFixture(publish: (change: CoreChange) => v
         if (params.cursor) throw { code: "invalid_request" };
         return { items: structuredClone(values.slice(0, 2)), nextCursor: "older-page" };
       };
+      client.getChatWallpaper = async ({ thread }) => structuredClone(wallpaper(thread));
+      client.setChatWallpaper = async request => {
+        const { thread, expectedRevision, preset } = request;
+        if (expectedRevision !== wallpaper(thread).revision) throw { code: "conflict" };
+        wallpaperWrites.push(structuredClone(request));
+        const value = { thread, preset, image: null, revision: (++lineage).toString(16).padStart(64, "0") };
+        wallpapers.set(notificationThreadKey(thread), value);
+        publish({ kind: "chatWallpaperChanged", accountId: thread.accountId, chatId: thread.chatId });
+        return structuredClone(value);
+      };
       publish({ kind: "inventory" });
     },
+    replaceWallpaperImage(thread: WallpaperThread, image: WallpaperImage) {
+      wallpapers.set(notificationThreadKey(thread), {
+        thread, preset: null, image, revision: (++lineage).toString(16).padStart(64, "0"),
+      });
+      publish({ kind: "chatWallpaperChanged", accountId: thread.accountId, chatId: thread.chatId });
+    },
+    wallpaperWrites: () => wallpaperWrites,
     writes: () => writes,
     soundWrites: () => soundWrites,
     cancelSound() { cancelNextSound = true; },

@@ -1,6 +1,7 @@
 import { LocalFolderMembership } from "./folders/LocalFolderMembership";
 import type { LocalFolder } from "../core/localFolders";
 import { ChatNotificationEditor } from "./notifications/ChatNotificationEditor";
+import { ChatWallpaperEditor } from "./ChatWallpaper";
 import { ChatExportButton } from "./ChatExportButton";
 import { chatNoticeRead } from "./chatNoticeRead";
 import { ChatLeavePanel } from "./ChatLeavePanel";
@@ -24,8 +25,8 @@ import { chatFlags, durationSeconds, finiteMuteUntil, flagPermissions, flagSessi
 import { PersonCategoryEditor } from "./relationships/PersonCategoryEditor";
 
 type Review = { kind: "mute"; until: string } | { kind: "unmute" } | { kind: "ttl"; seconds: number };
-export function ChatFlagsPanel({ client, row, account, plugin, close, localFolders, exportAvailable = false }: {
-  client: CoreClient; row: ChatSummary; account: AccountSummary; plugin: PluginSummary; close: () => void; exportAvailable?: boolean; localFolders?: LocalFolder[];
+export function ChatFlagsPanel({ client, row, account, plugin, close, localFolders, exportAvailable = false, wallpaperFileAvailable = false }: {
+  client: CoreClient; row: ChatSummary; account: AccountSummary; plugin: PluginSummary; close: () => void; exportAvailable?: boolean; wallpaperFileAvailable?: boolean; localFolders?: LocalFolder[];
 }) {
   const { t, renderNotice, formatDate, formatNumber } = useLocale();
   const { accountId, chatId, topicId } = row.thread;
@@ -85,6 +86,7 @@ export function ChatFlagsPanel({ client, row, account, plugin, close, localFolde
     {topicId === null && <ChatNotificationEditor client={client} thread={{ accountId, chatId, topicId }}/>}
     {topicId === null && !!localFolders?.length && client.getLocalFolderMembership && client.setLocalFolderMembership &&
       <LocalFolderMembership client={client} thread={row.thread} folders={localFolders}/>}
+    {topicId === null && <ChatWallpaperEditor client={client} thread={{ accountId, chatId, topicId }} chooseFile={wallpaperFileAvailable}/>}
     <ChatExportButton client={client} row={row} available={exportAvailable}/>
     {topicId === null && (row.kind === "dm" || row.kind === "secret") && <PersonCategoryEditor client={client} target={{ accountId, chatId }}/>}
     {groupMetadataAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{metadataOpener.current=event.currentTarget;setMetadataOpen(true);}}>{t("Group title and description")}</button>}

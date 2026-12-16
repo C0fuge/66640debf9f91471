@@ -1,0 +1,181 @@
+.chat-wallpaper-layer { position: absolute; inset: 0; pointer-events: none; }
+.chat-wallpaper-image { width: 100%; height: 100%; object-fit: cover; background: var(--surface); }
+.chat-wallpaper-image[data-loaded="false"] { opacity: 0; }
+.chat-wallpaper-preset {
+  background:
+    var(--wallpaper-pattern, none),
+    radial-gradient(ellipse at top left, var(--wallpaper-tl), transparent 72%),
+    radial-gradient(ellipse at top right, var(--wallpaper-tr), transparent 72%),
+    radial-gradient(ellipse at bottom left, var(--wallpaper-bl), transparent 72%),
+    var(--wallpaper-br);
+  --wallpaper-ink: rgb(0 0 0 / 4%);
+}
+
+:root[data-theme="dark"] .chat-wallpaper-preset { --wallpaper-ink: rgb(255 255 255 / 5%); }
+
+[data-wallpaper="dune"] {
+  --wallpaper-tl: #f5d9a8;
+  --wallpaper-tr: #e8b98a;
+  --wallpaper-br: #d99a6c;
+  --wallpaper-bl: #f0c89a;
+}
+[data-wallpaper="lagoon"] {
+  --wallpaper-tl: #a8e6e0;
+  --wallpaper-tr: #7fd4d9;
+  --wallpaper-br: #6fb6d6;
+  --wallpaper-bl: #9adce4;
+}
+[data-wallpaper="orchard"] {
+  --wallpaper-tl: #d5ecc2;
+  --wallpaper-tr: #aad9a0;
+  --wallpaper-br: #8ec98e;
+  --wallpaper-bl: #c4e6b4;
+}
+[data-wallpaper="dusk"] {
+  --wallpaper-tl: #d3c5ea;
+  --wallpaper-tr: #b9a6dd;
+  --wallpaper-br: #9f8ace;
+  --wallpaper-bl: #c7b6e4;
+}
+[data-wallpaper="ember"] {
+  --wallpaper-tl: #f6c7b6;
+  --wallpaper-tr: #eea79a;
+  --wallpaper-br: #e08a86;
+  --wallpaper-bl: #f3b9ab;
+}
+[data-wallpaper="slate"] {
+  --wallpaper-tl: #dfe4ea;
+  --wallpaper-tr: #c8d0d9;
+  --wallpaper-br: #b3bdc9;
+  --wallpaper-bl: #d6dce3;
+}
+[data-wallpaper="honey"] {
+  --wallpaper-tl: #ffe6a8;
+  --wallpaper-tr: #ffd27f;
+  --wallpaper-br: #f5b95e;
+  --wallpaper-bl: #ffdf9a;
+}
+[data-wallpaper="tide"] {
+  --wallpaper-tl: #cfe3f7;
+  --wallpaper-tr: #b0d0ef;
+  --wallpaper-br: #93bce7;
+  --wallpaper-bl: #c2dbf3;
+}
+[data-wallpaper="thicket"] {
+  --wallpaper-tl: #dbeccd;
+  --wallpaper-tr: #bcdcb4;
+  --wallpaper-br: #9fcb9f;
+  --wallpaper-bl: #cde4c3;
+}
+[data-wallpaper="paper"] {
+  --wallpaper-tl: #f4f1e8;
+  --wallpaper-tr: #eae5d8;
+  --wallpaper-br: #e0dacb;
+  --wallpaper-bl: #efebe0;
+}
+
+:root[data-theme="dark"] [data-wallpaper="dune"] {
+  --wallpaper-tl: #4a3b2a;
+  --wallpaper-tr: #3d2f22;
+  --wallpaper-br: #2e241a;
+  --wallpaper-bl: #403225;
+}
+:root[data-theme="dark"] [data-wallpaper="lagoon"] {
+  --wallpaper-tl: #1d3a42;
+  --wallpaper-tr: #17323c;
+  --wallpaper-br: #132b36;
+  --wallpaper-bl: #1a3740;
+}
+:root[data-theme="dark"] [data-wallpaper="orchard"] {
+  --wallpaper-tl: #243a26;
+  --wallpaper-tr: #1e3220;
+  --wallpaper-br: #18291a;
+  --wallpaper-bl: #213623;
+}
+:root[data-theme="dark"] [data-wallpaper="dusk"] {
+  --wallpaper-tl: #2f2a44;
+  --wallpaper-tr: #28233a;
+  --wallpaper-br: #211d31;
+  --wallpaper-bl: #2b2640;
+}
+:root[data-theme="dark"] [data-wallpaper="ember"] {
+  --wallpaper-tl: #40282a;
+  --wallpaper-tr: #362123;
+  --wallpaper-br: #2b1a1c;
+  --wallpaper-bl: #3b2527;
+}
+:root[data-theme="dark"] [data-wallpaper="slate"] {
+  --wallpaper-tl: #2b3038;
+  --wallpaper-tr: #242930;
+  --wallpaper-br: #1e2229;
+  --wallpaper-bl: #282d35;
+}
+:root[data-theme="dark"] [data-wallpaper="honey"] {
+  --wallpaper-tl: #40351d;
+  --wallpaper-tr: #362c18;
+  --wallpaper-br: #2b2313;
+  --wallpaper-bl: #3a301a;
+}
+:root[data-theme="dark"] [data-wallpaper="tide"] {
+  --wallpaper-tl: #1f2c3b;
+  --wallpaper-tr: #1a2532;
+  --wallpaper-br: #151f2a;
+  --wallpaper-bl: #1d2836;
+}
+:root[data-theme="dark"] [data-wallpaper="thicket"] {
+  --wallpaper-tl: #22321f;
+  --wallpaper-tr: #1c2a1a;
+  --wallpaper-br: #172316;
+  --wallpaper-bl: #1f2e1d;
+}
+:root[data-theme="dark"] [data-wallpaper="paper"] {
+  --wallpaper-tl: #2e2c28;
+  --wallpaper-tr: #282621;
+  --wallpaper-br: #221f1b;
+  --wallpaper-bl: #2b2925;
+}
+
+[data-wallpaper="honey"] {
+  --wallpaper-pattern: radial-gradient(circle, var(--wallpaper-ink) 3px, transparent 4px) 0 0 / 44px 44px;
+}
+[data-wallpaper="tide"] {
+  --wallpaper-pattern: radial-gradient(ellipse 20px 10px at bottom, transparent 95%, var(--wallpaper-ink) 100%, transparent 111%) 0 0 / 44px 24px;
+}
+[data-wallpaper="thicket"] {
+  --wallpaper-pattern: radial-gradient(ellipse 3px 6px, var(--wallpaper-ink) 90%, transparent) 0 0 / 44px 44px;
+}
+[data-wallpaper="paper"] {
+  --wallpaper-pattern:
+    linear-gradient(var(--wallpaper-ink) 1px, transparent 1px) 0 0 / 44px 44px,
+    linear-gradient(90deg, var(--wallpaper-ink) 1px, transparent 1px) 0 0 / 44px 44px;
+}
+.chat-wallpaper-dialog {
+  box-sizing: border-box;
+  width: min(27rem, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  padding: 16px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.chat-wallpaper-dialog::backdrop { background: var(--overlay); }
+.chat-wallpaper-dialog h2 { margin: 0 0 12px; font-size: 1.125rem; }
+.chat-wallpaper-dialog fieldset { min-width: 0; margin: 0 0 12px; border: 1px solid var(--border); }
+.chat-wallpaper-dialog .chat-wallpaper-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+}
+.chat-wallpaper-dialog .chat-wallpaper-choice {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+}
+.chat-wallpaper-dialog input[type="radio"] { width: auto; margin: 0; flex: none; }
+.chat-wallpaper-swatch { display: inline-block; flex: 0 0 25px; height: 22px; border-radius: 4px; }
+.chat-wallpaper-dialog .chat-wallpaper-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.chat-wallpaper-dialog .chat-wallpaper-actions button { min-height: 36px; }

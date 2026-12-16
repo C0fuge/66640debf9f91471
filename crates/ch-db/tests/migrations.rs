@@ -9,6 +9,7 @@ fn expected_tables() -> Vec<&'static str> {
         "category",
         "conversation",
         "conversation_clear_state",
+        "conversation_wallpaper",
         "draft",
         "folder",
         "folder_chat",

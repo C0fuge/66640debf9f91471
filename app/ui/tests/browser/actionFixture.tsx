@@ -1461,6 +1461,7 @@ Object.assign(window, { actionFixture: {
     publish("Alpha");
   },
   notificationExceptions() { notificationExceptions.enable(client); },
+  wallpaperWrites: notificationExceptions.wallpaperWrites, replaceWallpaperImage: notificationExceptions.replaceWallpaperImage,
   notificationModeWrites: notificationExceptions.writes, notificationExceptionLists: notificationExceptions.lists,
   notificationSoundWrites: notificationExceptions.soundWrites, cancelNotificationSound: notificationExceptions.cancelSound,
   holdNotificationMode: notificationExceptions.holdNext, releaseNotificationMode: notificationExceptions.release,

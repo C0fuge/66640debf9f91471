@@ -3,6 +3,23 @@ import type { MessageCatalog } from "./types";
 // Combined notices enumerate the controlled failure + recovery suffixes, so a
 // previously stored notice changes language without parsing native payloads.
 export const featureMessages = {
+  "Background for this chat": {en:"Background for this chat",ru:"Фон для этого чата"},
+  "Use global background": {en:"Use global background",ru:"Использовать общий фон"},
+  "Current picture": {en:"Current picture",ru:"Текущее изображение"},
+  "Choose a picture…": {en:"Choose a picture…",ru:"Выбрать изображение…"},
+  "Apply background": {en:"Apply background",ru:"Применить фон"},
+  "Loading chat background…": {en:"Loading chat background…",ru:"Загрузка фона чата…"},
+  "Reload the chat background before saving.": {en:"Reload the chat background before saving.",ru:"Обновите фон чата перед сохранением."},
+  "Dune": {en:"Dune",ru:"Дюны"},
+  "Lagoon": {en:"Lagoon",ru:"Лагуна"},
+  "Orchard": {en:"Orchard",ru:"Сад"},
+  "Dusk": {en:"Dusk",ru:"Сумерки"},
+  "Ember": {en:"Ember",ru:"Угли"},
+  "Slate": {en:"Slate",ru:"Сланец"},
+  "Honey": {en:"Honey",ru:"Мёд"},
+  "Tide": {en:"Tide",ru:"Прилив"},
+  "Thicket": {en:"Thicket",ru:"Заросли"},
+  "Paper": {en:"Paper",ru:"Бумага"},
   "Notify about mentions and replies in muted chats": {en:"Notify about mentions and replies in muted chats",ru:"Уведомлять об упоминаниях и ответах в заглушённых чатах"},
   "Quiet hours": {en:"Quiet hours",ru:"Тихие часы"},
   "Mute notification sounds during quiet hours. Times are local.": {en:"Mute notification sounds during quiet hours. Times are local.",ru:"В тихие часы уведомления приходят без звука. Время местное."},

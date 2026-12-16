@@ -12,6 +12,12 @@ use tokio_util::sync::CancellationToken;
 mod format;
 pub(crate) use format::matches_audio_extension;
 mod static_image;
+
+pub(crate) const STATIC_IMAGE_MAX_BYTES: usize = static_image::LIMIT;
+
+pub(crate) fn static_image_mime(bytes: &[u8]) -> Result<&'static str> {
+    Ok(static_image::recognize(bytes)?.mime)
+}
 mod sticker_webm;
 mod emoji_animation;
 mod ranges;

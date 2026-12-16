@@ -78,7 +78,7 @@ pub(crate) fn valid_sound_file(path: &Path) -> Option<&str> {
     crate::cached_media::matches_audio_extension(&extension, &header, size).then_some(name)
 }
 
-fn check_mutation(thread: &Thread, expected_revision: &str) -> Result<()> {
+pub(super) fn check_mutation(thread: &Thread, expected_revision: &str) -> Result<()> {
     validated(thread)?;
     if !valid_revision(expected_revision) {
         return Err(Failure::Invalid);
@@ -86,7 +86,7 @@ fn check_mutation(thread: &Thread, expected_revision: &str) -> Result<()> {
     Ok(())
 }
 
-async fn chooser_veto(changes: &mut broadcast::Receiver<Invalidation>) -> Failure {
+pub(super) async fn chooser_veto(changes: &mut broadcast::Receiver<Invalidation>) -> Failure {
     loop {
         match changes.recv().await {
             Ok(Invalidation::AppLockChanged) => return Failure::Locked,

@@ -65,6 +65,7 @@ pub fn create(source: &Path, output: &Path) -> Result<ImportReport, BackupError>
             report.skipped.insert(mapping.table, total - imported);
         }
         metadata::import(&read, &write, &mut report)?;
+        import_wallpaper_presets(&read, &write)?;
         import_message_actions(&read, &write)?;
         write.commit()?;
         read.commit()?;
@@ -305,6 +306,26 @@ macro_rules! message_scope {
             AND m.platform_message_id NOT LIKE 'local:%'
             AND unixepoch(m.sent_at, 'subsec') IS NOT NULL"
     };
+}
+
+// Preserve only exact built-in choices from databases that have the optional
+// legacy column. A legacy path grants no authority to copy or open a file.
+fn import_wallpaper_presets(read: &Connection, write: &Connection) -> Result<(), BackupError> {
+    if has_columns(read, "conversation", &["wallpaper"])? {
+        copy_rows(
+            read,
+            write,
+            concat!(
+                "SELECT c.id, substr(c.wallpaper,9) FROM conversation c WHERE ",
+                chat_scope!(),
+                " AND c.wallpaper COLLATE BINARY IN ('builtin:dune','builtin:lagoon','builtin:orchard',
+                    'builtin:dusk','builtin:ember','builtin:slate','builtin:honey','builtin:tide',
+                    'builtin:thicket','builtin:paper')"
+            ),
+            "INSERT INTO conversation_wallpaper (conversation_id, version, preset) VALUES (?1,1,?2)",
+        )?;
+    }
+    Ok(())
 }
 
 const MAPPINGS: &[Mapping] = &[

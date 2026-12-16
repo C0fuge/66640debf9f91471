@@ -463,6 +463,10 @@ impl App {
                     thread, expected_revision, caller, admission.import_origin.clone(),
                 ).await
             }
+            Request::ChooseChatWallpaper { thread, expected_revision } => {
+                drop(privacy);
+                self.choose_chat_wallpaper(thread, expected_revision, caller, admission.import_origin.clone()).await
+            }
             request => self.dispatch(request, caller, &admission).await,
         };
         match result {
@@ -585,7 +589,7 @@ impl App {
         }
         let mut admission=RequestAdmission::new();
         admission.transport_origin=Some(TransportAdmission {
-            authority_neutral:wire::retained_lookup_raw(raw)||wire::local_chat_notification_raw(raw)||wire::local_folders_raw(raw),
+            authority_neutral:wire::retained_lookup_raw(raw)||wire::local_chat_notification_raw(raw)||wire::local_chat_wallpaper_raw(raw)||wire::local_folders_raw(raw),
             sign_out_scope:wire::account_sign_out_raw_scope(raw),
             scope:wire::pinned_order_raw_scope(raw),
         });
@@ -640,6 +644,9 @@ impl App {
         {
             return Failure::Invalid.reply();
         }
+        if parsed.as_ref().is_ok_and(wire::chat_wallpaper_method) && !wire::local_chat_wallpaper_raw(&raw) {
+            return Failure::Invalid.reply();
+        }
         let admission=RequestAdmission::new().with_import_origin(origin);self.admit_account_sign_out_raw(&raw,&admission);self.admit_folder_rules_raw(&raw,&admission);self.admit_pinned_raw(&raw,&admission);self.admit_leave_raw(&raw,&admission);
         let value=match parsed {Ok(v)=>v,Err(e)=>{if !wire::leave_lookup_raw(&raw) {self.chat_flags.invalidate_clear_account(None);}return e.reply();}};
         if !value.is_object() {self.chat_flags.invalidate_leave_account(None,None,&admission,None);return Failure::Invalid.reply();}
@@ -657,6 +664,10 @@ impl App {
 #[doc(hidden)]
 pub fn valid_chat_notification_sound_transport_frame(raw: &str) -> bool {
     wire::local_chat_notification_raw(raw)
+}
+#[doc(hidden)]
+pub fn valid_chat_wallpaper_transport_frame(raw: &str) -> bool {
+    wire::local_chat_wallpaper_raw(raw)
 }
 #[doc(hidden)]
 pub fn valid_file_import_transport_frame(raw:&str)->bool {wire::valid_file_import_transport_frame(raw)}

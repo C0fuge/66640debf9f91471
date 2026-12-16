@@ -159,6 +159,11 @@ fn duplicate_target_chat_stops_import_before_publication() {
 }
 
 const LEGACY_EXTRA: &str = r#"
+    ALTER TABLE conversation ADD COLUMN wallpaper TEXT COLLATE NOCASE;
+    UPDATE conversation SET wallpaper='builtin:dune' WHERE id=1;
+    UPDATE conversation SET wallpaper='/fixture/old-wallpaper.png' WHERE id=2;
+    UPDATE conversation SET wallpaper='builtin:paper' WHERE id=3;
+
     DROP TABLE folder;
     CREATE TABLE folder(id INTEGER PRIMARY KEY,platform TEXT,platform_folder_id TEXT,title TEXT,
         emoticon TEXT,sort_order INTEGER,filter_kind TEXT,include_kinds TEXT,
@@ -182,6 +187,7 @@ const LEGACY_EXTRA: &str = r#"
     INSERT INTO conversation (id,platform,platform_chat_id,kind,title,handle_id) VALUES
         (4,'telegram2','42','dm','TG 2 thread',4),(5,'max3','42','dm','MAX 3 thread',5),
         (6,'max03','42','dm','Invalid slot',6),(7,'telegram1','42','dm','Invalid alias',NULL);
+    UPDATE conversation SET wallpaper='builtin:DUNE' WHERE id=4;
     INSERT INTO message (id,conversation_id,platform,platform_message_id,direction,sent_at,handle_id,text)
     VALUES (5,4,'telegram2','9','in','2026-01-02 03:04:05',4,'second account'),
            (6,5,'max3','9','in','2026-01-02 03:04:05',5,'third account');
@@ -263,6 +269,13 @@ fn import_preserves_slots_folders_presence_drafts_and_safe_attachment_metadata()
     assert_eq!(
         count("SELECT count(DISTINCT account_id) FROM conversation WHERE chat_id='42'"),
         4
+    );
+    assert_eq!(count("SELECT count(*) FROM conversation_wallpaper"), 1);
+    assert_eq!(
+        count("SELECT count(*) FROM conversation_wallpaper w JOIN conversation c ON c.id=w.conversation_id
+               WHERE c.account_id='legacy-archive-telegram' AND c.chat_id='42'
+                 AND w.preset='dune' AND w.image IS NULL AND c.wallpaper IS NULL"),
+        1
     );
     assert_eq!(count("SELECT count(*) FROM folder_chat WHERE folder_account_id='' AND folder_id='local-1' AND source='local'
             AND account_id IN ('legacy-archive-telegram2','legacy-archive-max3') AND chat_id='42'"), 2);

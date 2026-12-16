@@ -8,7 +8,7 @@ const { chromium } = createRequire(import.meta.url)("playwright-core");
 const server = await createServer({ server: { host: "127.0.0.1", port: 0, open: false } });
 let browser;
 try {
-  await server.listen();
+  await server.listen(process.env.CH_TEST_HTTP_PORT ? Number(process.env.CH_TEST_HTTP_PORT) : undefined);
   browser = await chromium.launch({ executablePath: process.env.CH_CHROMIUM, headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const errors = [];
@@ -41,6 +41,78 @@ try {
   await page.evaluate(() => window.actionFixture.notificationExceptions());
 
   await press(button(page, "Chat preferences for Alpha chat"));
+  const wallpaperDialog = page.getByRole("dialog", { name: "Chat background", exact: true });
+  const wallpaperOpener = button(pane, "Chat background");
+  const wallpaperWrites = () => page.evaluate(() => window.actionFixture.wallpaperWrites());
+  const wallpaperLayer = page.locator(".thread-stage .chat-wallpaper-layer");
+  await press(wallpaperOpener);
+  await wallpaperDialog.getByRole("radio", { name: "Dune", exact: true }).check();
+  assert.deepEqual(await wallpaperWrites(), []);
+  await page.keyboard.press("Escape");
+  await wallpaperDialog.waitFor({ state: "detached" });
+  assert.equal(await wallpaperOpener.evaluate(element => element === document.activeElement), true);
+  await press(wallpaperOpener);
+  await wallpaperDialog.getByRole("radio", { name: "Dune", exact: true }).check();
+  await press(button(wallpaperDialog, "Apply background"));
+  await wallpaperDialog.waitFor({ state: "detached" });
+  assert.deepEqual((await wallpaperWrites()).at(-1), {
+    thread: source("Alpha"), preset: "dune", expectedRevision: "0".repeat(64),
+  });
+  await press(button(pane, "Close"));
+  await page.getByRole("button").filter({ hasText: "Alpha chat" }).click();
+  const dune = wallpaperLayer.and(page.locator('[data-wallpaper="dune"]'));
+  await dune.waitFor();
+  const initialGradient = await dune.evaluate(element => getComputedStyle(element).backgroundImage);
+  const darkGradient = await dune.evaluate(element => {
+    const original = document.documentElement.dataset.theme;
+    document.documentElement.dataset.theme = original === "dark" ? "light" : "dark";
+    const opposite = getComputedStyle(element).backgroundImage;
+    document.documentElement.dataset.theme = original;
+    return opposite;
+  });
+  assert.notEqual(initialGradient, darkGradient);
+  await button(page, "Beta, Fixture, connected").click();
+  await page.getByRole("button").filter({ hasText: "Beta chat" }).click();
+  await page.getByRole("heading", { name: "Beta chat", exact: true }).waitFor();
+  await wallpaperLayer.waitFor({ state: "detached" });
+  await button(page, "Alpha, Fixture, connected").click();
+  await page.getByRole("button").filter({ hasText: "Alpha chat" }).click();
+  await dune.waitFor();
+  await page.setViewportSize({ width: 375, height: 650 });
+  await page.locator(".back-to-chats").click();
+  await button(page, "Chat preferences for Alpha chat").click();
+  await wallpaperOpener.click();
+  const reset = wallpaperDialog.getByRole("radio", { name: "Use global background", exact: true });
+  await reset.check();
+  assert.equal(await wallpaperDialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true);
+  assert.equal(await wallpaperDialog.locator(".chat-wallpaper-grid").evaluate(grid => {
+    const [first, second, third] = grid.children;
+    const one = first.getBoundingClientRect(), two = second.getBoundingClientRect(), three = third.getBoundingClientRect();
+    const swatch = first.querySelector(".chat-wallpaper-swatch");
+    return one.top === two.top && two.left > one.left && three.top > one.top
+      && getComputedStyle(swatch).backgroundImage !== "none";
+  }), true, "wallpaper swatches are visible in a two-column grid at 375px");
+  await capture("chat-background-mobile.png");
+  await button(wallpaperDialog, "Apply background").click();
+  await wallpaperDialog.waitFor({ state: "detached" });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await wallpaperLayer.waitFor({ state: "detached" });
+  assert.equal((await wallpaperWrites()).at(-1).preset, null);
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMIzKgEAAJAATOEe/eGAAAAAElFTkSuQmCC";
+  await page.evaluate(({ thread, png }) => window.actionFixture.replaceWallpaperImage(thread, { mime: "image/png", bytesBase64: png }),
+    { thread: source("Alpha"), png });
+  await wallpaperLayer.and(page.locator('img[data-loaded="true"]')).waitFor();
+  assert.equal(await wallpaperLayer.evaluate(element => element.naturalWidth), 1);
+  await page.evaluate(thread => new Promise(resolve => {
+    const failed = event => {
+      if (!(event.target instanceof HTMLImageElement) || !event.target.matches(".chat-wallpaper-image")) return;
+      document.removeEventListener("error", failed, true);
+      resolve();
+    };
+    document.addEventListener("error", failed, true);
+    window.actionFixture.replaceWallpaperImage(thread, { mime: "image/png", bytesBase64: "aW52YWxpZA==" });
+  }), source("Alpha"));
+  await wallpaperLayer.waitFor({ state: "detached" });
   await mode(pane).selectOption("never");
   assert.deepEqual(await writes(), [], "choosing a mode alone never saves");
   await press(save(pane));

@@ -1,7 +1,7 @@
 //! Full bounded static-container recognition, not codec validity or authenticity.
 use super::format::Format;
 use crate::wire::{Failure,Result};
-const LIMIT:usize=2*1024*1024;
+pub(super) const LIMIT:usize=2*1024*1024;
 const PIXELS:u64=32_000_000;
 fn be16(bytes:&[u8])->Option<u16> {Some(u16::from_be_bytes(bytes.get(..2)?.try_into().ok()?))}
 fn be32(bytes:&[u8])->Option<u32> {Some(u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?))}

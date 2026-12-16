@@ -34,6 +34,7 @@ ids are opaque `TEXT`, compared byte for byte, never parsed.
 | `platform_handle` | `(account_id, user_id)` | One `Contact` on one account plus identity: `person_id`, `link_source` (`auto_phone`/`auto_username`/`manual`/`created`), latest `OnlineStatus`. |
 | `settings` | `key` | Core/UI settings as JSON values. |
 | `conversation` | `(account_id, chat_id)` | `Conversation` columns + local state: `is_gone` (left/not in last `conversations.synced`), `notify_override`, `notify_sound`, `wallpaper`, `local_read_at`, `last_message_*` preview. |
+| `conversation_wallpaper` | `conversation_id` | Local preset, bounded raster image, or reset, with a monotonic revision. |
 | `folder` | `(account_id, folder_id)` | Platform folders; `account_id = ''` is a local hub folder. `rules_json` wholesale. |
 | `folder_chat` | `(folder_account_id, folder_id, account_id, chat_id, source)` | Membership by platform ids (survives any event order). `source` = `folder` (`Folder.chat_ids`), `chat` (`Conversation.folder_ids`) or `local` (hand-edited); each event replaces only its own source. `folder_account_id = ""` for local folders. Membership = union (`folder_members`). |
 | `topic` | `(conversation_id, topic_id)` | `Topic` columns + `is_gone` (after a complete `topics.upsert`), `read_outbox_max_id`. |

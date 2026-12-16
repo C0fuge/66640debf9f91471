@@ -38,6 +38,13 @@ impl Service {
     pub(crate) fn open_file_dialog(&self) -> Option<Arc<dyn OpenFileDialog>> {
         None
     }
+    pub(crate) async fn read_wallpaper_selection(
+        &self,
+        _: std::path::PathBuf,
+        _: tokio_util::sync::CancellationToken,
+    ) -> Result<(Vec<u8>, &'static str)> {
+        Err(Failure::Unsupported)
+    }
     pub(crate) fn close(&self) {}
     pub(crate) async fn drain(&self) {}
     pub(crate) fn inventory_changed(&self) {}

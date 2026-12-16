@@ -54,6 +54,7 @@ struct Chat {
     lineage: Lineage,
     mode: Mode,
     sound: Option<String>,
+    wallpaper: Option<String>,
 }
 
 pub(crate) fn validated(thread: &Thread) -> Result<()> {
@@ -84,12 +85,14 @@ fn read_chat(conn: &Connection, thread: &Thread, owner: &AccountStorageBinding) 
         },
         mode: Mode::from_stored(row.notify_override.as_deref()),
         sound: row.notify_sound,
+        wallpaper: row.wallpaper,
     })
 }
 
 enum RevisionScope<'a> {
     Mode,
     Sound(Option<&'a str>),
+    Wallpaper { legacy: Option<&'a str>, version: i64 },
 }
 
 fn scope_revision(
@@ -114,6 +117,10 @@ fn scope_revision(
         RevisionScope::Sound(sound) => {
             digest.update(b"chat-notification-sound-v1");
             digest.update(serde_json::to_vec(&sound).map_err(|_| Failure::Internal)?);
+        }
+        RevisionScope::Wallpaper { legacy, version } => {
+            digest.update(b"chat-wallpaper-v1");
+            digest.update(serde_json::to_vec(&(legacy, version)).map_err(|_| Failure::Internal)?);
         }
     }
     digest.update(identity);
@@ -375,6 +382,8 @@ fn exceptions(conn: &Connection, cursor: Option<Cursor>, now: i64) -> ch_db::Res
 
 #[path = "chat_notification_sound.rs"]
 mod sound;
+#[path = "chat_wallpaper.rs"]
+pub(crate) mod wallpaper;
 #[cfg(target_os = "linux")]
 pub(crate) use sound::valid_sound_file;
 

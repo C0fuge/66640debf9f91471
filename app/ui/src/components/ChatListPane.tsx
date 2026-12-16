@@ -61,7 +61,7 @@ interface Props extends ChatListPaneProps {
   platformName?: string;
   platformColor?: string;
   mediaAccess?: MediaAccess;
-  inventory?: Pick<Inventory, "accounts" | "plugins">;
+  inventory?: Pick<Inventory, "accounts" | "plugins" | "composerAccess">;
   localAvailable?: boolean;
 }
 
@@ -490,7 +490,8 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
     {rulesOpen&&account&&plugin&&<FolderRulesPanel client={client} account={account} candidates={folders.state.cacheStale?[]:definitions} available={canEditRules} close={()=>{setRulesOpen(false);rulesOpener.current?.focus();}}/>}
     {manualOpen&&account&&plugin&&<ManualFoldersPanel client={client} account={account} plugin={plugin} close={()=>{setManualOpen(false);manualOpener.current?.focus();}}/>}
     {target && targetOrigin?.plugin && targetOrigin.account && !error && <ChatFlagsPanel key={threadId(target.thread)} client={client} row={target}
-      account={targetOrigin.account} plugin={targetOrigin.plugin} localFolders={local.definitions} exportAvailable={mediaAccess?.saveCopy === true} close={() => {
+      account={targetOrigin.account} plugin={targetOrigin.plugin} localFolders={local.definitions} exportAvailable={mediaAccess?.saveCopy === true}
+      wallpaperFileAvailable={inventory?.composerAccess?.chooseFile === true} close={() => {
         setMenu(null);
         if (opener.current?.isConnected) opener.current.focus(); else searchInput.current?.focus();
       }} />}

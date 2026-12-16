@@ -59,6 +59,7 @@ import { senderSelection, type ProfileTarget } from "./profiles/profileRead";
 import { MessageRepliesPanel } from "./thread/MessageRepliesPanel";
 import { MessageExtrasPanel } from "./thread/MessageExtrasPanel";
 import { callbackButtons,messageExtraTarget,type MessageExtraTarget } from "./thread/messageExtras";
+import { ChatWallpaperLayer } from "./ChatWallpaper";
 import "./thread.css";
 
 function deliveryLabel(value: string, render: (value: string) => string) {
@@ -1355,6 +1356,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
       {reloadRequired && <button type="button" onClick={reloadActions} disabled={reads.busy || !reads.subscribed}>{t("Reload before another action")}</button>}
     </div>}
     <div className="thread-stage">
+      <ChatWallpaperLayer client={client} thread={thread}/>
       {floatingDate && <div className="thread-day thread-floating-date" aria-hidden="true">{floatingDate}</div>}
       <div ref={scroller} className="thread-scroll" tabIndex={0} aria-label={t("Message history")}
         aria-busy={reads.busy} onScroll={event => {

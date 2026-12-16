@@ -42,7 +42,7 @@ import { AppSettings } from "./preferences/AppSettings";
 import "./components/accounts/accounts.css";
 
 type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup" | "sessions" | "privacy" | "accountSignOut" | "pinnedOrder" | "stickers" | "packs" | "savedGifs" | "emojiMedia" | "stickerHistory"; id: string };
-const anyChange = (change: CoreChange) => change.kind !== "incomingReadTarget" && change.kind !== "preferences" && change.kind !== "ghostMode" && change.kind !== "profileInvalidated" && change.kind !== "chatInvalidated" && change.kind !== "pinnedOrderInvalidated" && change.kind !== "folderRulesInvalidated" && change.kind !== "accountSignOutInvalidated" && change.kind !== "relationshipCategories" && change.kind !== "localFolders" && change.kind !== "chatActivity" && change.kind !== "accountActivityReset" && change.kind !== "accountVoiceCaptureReset";
+const anyChange = (change: CoreChange) => change.kind !== "chatWallpaperChanged" && change.kind !== "incomingReadTarget" && change.kind !== "preferences" && change.kind !== "ghostMode" && change.kind !== "profileInvalidated" && change.kind !== "chatInvalidated" && change.kind !== "pinnedOrderInvalidated" && change.kind !== "folderRulesInvalidated" && change.kind !== "accountSignOutInvalidated" && change.kind !== "relationshipCategories" && change.kind !== "localFolders" && change.kind !== "chatActivity" && change.kind !== "accountActivityReset" && change.kind !== "accountVoiceCaptureReset";
 
 function accountStatus(account: AccountSummary) {
   if (!account.enabled) return "Disabled";

@@ -1,3 +1,4 @@
+import { chatWallpaperMethods, validChatWallpaper, validChatWallpaperParams, validWallpaperTarget, type ChatWallpaperMethod, type WallpaperThread } from "../chatWallpaper";
 import { validLocalFolders, validLocalFolderMembership, validLocalFolderPage } from "../localFolders";
 import { chatNotificationMethods, validChatNotificationParams, validChatNotificationSound, validChatNotificationView, validNotificationExceptions,
   type ChatNotificationMethod, type SetChatNotificationMode } from "../chatNotifications";
@@ -75,6 +76,8 @@ export function isChange(value: unknown): value is CoreChange {
   if(isObject(value)&&value.kind==="accountSignOutInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
   if(isObject(value)&&value.kind==="folderRulesInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
   if(isObject(value)&&value.kind==="pinnedOrderInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
+  if (isObject(value) && value.kind === "chatWallpaperChanged")
+    return closed(value, ["kind", "accountId", "chatId"]) && validWallpaperTarget(value.accountId, value.chatId);
   if (isObject(value) && value.kind === "chatNotificationModeChanged")
     return closed(value, ["kind", "accountId", "chatId"]) && pinnedAccount(value.accountId) && pinnedAccount(value.chatId);
   if(isObject(value)&&value.kind==="chatInvalidated")return closed(value,["kind","accountId","chatId"])&&typeof value.accountId==="string"&&value.accountId.length>0&&new TextEncoder().encode(value.accountId).length<=256&&typeof value.chatId==="string"&&value.chatId.length>0&&new TextEncoder().encode(value.chatId).length<=256;
@@ -299,6 +302,29 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         } else valid = validRelationshipCategories(value) && (method === "listRelationshipCategories"
           || matchesRelationshipSave(value, input as SaveRelationshipCategories));
         if (!valid) throw unavailable();
+        return value as Awaited<ReturnType<CoreOperations[K]>>;
+      }
+      if (chatWallpaperMethods.includes(name as ChatWallpaperMethod)) {
+        const method = name as ChatWallpaperMethod;
+        if (!validChatWallpaperParams(method, params)) throw failure("invalid_request");
+        const input = structuredClone(params);
+        const mutation = method !== "getChatWallpaper";
+        const unknown = () => ({ ...failure("unavailable"), ...(mutation ? { outcomeUnknown: true, retrySafe: false as const } : {}) });
+        let reply: unknown;
+        try { reply = await send({ method, params: input } as CoreRequest); }
+        catch { throw unknown(); }
+        let value: unknown;
+        try { value = unpack(reply, mutation); }
+        catch (cause) {
+          if (mutation && isObject(cause) && cause.outcomeUnknown === true) throw { ...cause, retrySafe: false };
+          throw cause;
+        }
+        if (!closed(reply, ["ok", "value"])) throw unknown();
+        if (method === "chooseChatWallpaper" && value === null) return value as Awaited<ReturnType<CoreOperations[K]>>;
+        const requested = input as { thread: WallpaperThread; preset?: unknown };
+        if (!validChatWallpaper(value, requested.thread)
+          || method === "setChatWallpaper" && (value.preset !== requested.preset || value.image !== null)
+          || method === "chooseChatWallpaper" && value.image === null) throw unknown();
         return value as Awaited<ReturnType<CoreOperations[K]>>;
       }
       if (chatNotificationMethods.includes(name as ChatNotificationMethod)) {
@@ -1000,6 +1026,9 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     readGroupMetadata: method("readGroupMetadata"),
     setGroupTitle: method("setGroupTitle"),
     setGroupAbout: method("setGroupAbout"),
+    getChatWallpaper: method("getChatWallpaper"),
+    setChatWallpaper: method("setChatWallpaper"),
+    chooseChatWallpaper: method("chooseChatWallpaper"),
     getChatNotificationMode: method("getChatNotificationMode"),
     setChatNotificationMode: method("setChatNotificationMode"),
     getChatNotificationSound: method("getChatNotificationSound"),

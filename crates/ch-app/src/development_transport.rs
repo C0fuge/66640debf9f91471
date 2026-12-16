@@ -2,7 +2,7 @@
 //! App regression tests. Cancellation vetoes creation/join adoption, never actual work.
 use super::{valid_file_import_transport_frame, valid_account_sign_out_transport_frame, valid_folder_rules_transport_frame, valid_pinned_order_transport_frame, valid_chat_leave_transport_frame, valid_own_profile_transport_frame, Invalidation, valid_clear_history_transport_frame, valid_group_create_transport_frame, valid_group_join_transport_frame, valid_group_photo_transport_frame};
 use super::{
-    FileImportOrigin, valid_channel_comment_transport_frame, valid_chat_notification_sound_transport_frame, valid_forward_batch_transport_frame,
+    FileImportOrigin, valid_channel_comment_transport_frame, valid_chat_notification_sound_transport_frame, valid_chat_wallpaper_transport_frame, valid_forward_batch_transport_frame,
     valid_scheduled_text_transport_frame, valid_service_pin_transport_frame, valid_unread_attention_transport_frame,
 };
 use futures_util::{SinkExt, StreamExt, stream::FuturesUnordered};
@@ -126,18 +126,23 @@ pub(crate) async fn dispatch_frames_admitted_with_import_origin<A: Clone, F: Fut
                         {
                             return Err(io::Error::other("Invalid chat notification sound request").into());
                         }
+                        let wallpaper_mutation = matches!(frame.request["method"].as_str(), Some("setChatWallpaper" | "chooseChatWallpaper"));
+                        let wallpaper = wallpaper_mutation || frame.request["method"] == "getChatWallpaper";
+                        if wallpaper && !valid_chat_wallpaper_transport_frame(&data) {
+                            return Err(io::Error::other("Invalid chat wallpaper request").into());
+                        }
                         if frame.id.is_empty() || frame.id.len()>128 || active.len()>=16 || !active.insert(frame.id.clone()){admit("",Some(&admission));break;}
-                        let mutation = sound_mutation || matches!(frame.request["method"].as_str(), Some("sendChannelComment" | "markUnreadAttentionRead" | "forwardMessage" | "forwardMessageToChats" | "setGhostMode" | "setAccountPrivacy" | "setAccountTwoFactor" | "signOutAccount" | "setChatFolderRules" | "reorderPinnedChats" | "leaveChat" | "updateOwnProfile" | "enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "startGroupPhotoSelection" | "cancelGroupPhotoSelection" | "discardGroupPhotoSelection" | "cancelFileSelection" | "enqueueFile" | "enqueueVoice" | "enqueueVideoNote" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
-                        let nonretryable = sound_mutation || matches!(frame.request["method"].as_str(), Some("sendChannelComment" | "markUnreadAttentionRead" | "forwardMessage" | "forwardMessageToChats" | "enqueueVoice" | "enqueueVideoNote" | "setAccountPrivacy" | "setAccountTwoFactor" | "signOutAccount" | "setChatFolderRules" | "reorderPinnedChats" | "leaveChat" | "updateOwnProfile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"))
+                        let mutation = sound_mutation || wallpaper_mutation || matches!(frame.request["method"].as_str(), Some("sendChannelComment" | "markUnreadAttentionRead" | "forwardMessage" | "forwardMessageToChats" | "setGhostMode" | "setAccountPrivacy" | "setAccountTwoFactor" | "signOutAccount" | "setChatFolderRules" | "reorderPinnedChats" | "leaveChat" | "updateOwnProfile" | "enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "startGroupPhotoSelection" | "cancelGroupPhotoSelection" | "discardGroupPhotoSelection" | "cancelFileSelection" | "enqueueFile" | "enqueueVoice" | "enqueueVideoNote" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
+                        let nonretryable = sound_mutation || wallpaper_mutation || matches!(frame.request["method"].as_str(), Some("sendChannelComment" | "markUnreadAttentionRead" | "forwardMessage" | "forwardMessageToChats" | "enqueueVoice" | "enqueueVideoNote" | "setAccountPrivacy" | "setAccountTwoFactor" | "signOutAccount" | "setChatFolderRules" | "reorderPinnedChats" | "leaveChat" | "updateOwnProfile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"))
                             || frame.request["method"] == "enqueueText"
                                 && frame.request["params"].get("scheduleAt").is_some();
                         let joining=frame.request["method"]=="joinGroupByLink";
                         let creation=frame.request["method"]=="createGroup";
-                        let import = (sound_mutation || matches!(frame.request["method"].as_str(),
+                        let import = (sound_mutation || wallpaper || matches!(frame.request["method"].as_str(),
                             Some("beginFileImport"|"appendFileImport"|"finishFileImport"|"cancelFileImport")))
                             .then(|| connection.import.clone());
                         let account_family=matches!(frame.request["method"].as_str(),Some("sendChannelComment"|"forwardMessageToChats"|"setAccountTwoFactor"|"reviewAccountSignOut"|"signOutAccount"|"reviewFolderRules"|"setChatFolderRules"|"reviewPinnedOrder"|"reorderPinnedChats"|"reviewChatLeave"|"leaveChat"|"readOwnProfileEdit"|"reviewOwnProfileUpdate"|"updateOwnProfile"|"openProfilePhoto"|"reviewClearHistory"|"clearHistory"|"clearHistoryStatus"|"readGroupCreateChoices"|"reviewGroupCreate"|"createGroup"|"openCreatedGroup"|"reviewGroupJoin"|"joinGroupByLink"|"openJoinedGroup"));
-                        let caller=if sound_mutation || account_family || frame.request["method"]=="openChatThumbnail" {connection.caller.child_token()}else{CancellationToken::new()};
+                        let caller=if sound_mutation || wallpaper || account_family || frame.request["method"]=="openChatThumbnail" {connection.caller.child_token()}else{CancellationToken::new()};
                         // Destructive requests retain a raw-string seam; the generic
                         // Value App entry explicitly refuses these operations.
                         let request=if matches!(frame.request["method"].as_str(),Some("reviewAccountSignOut"|"discardAccountSignOut"|"signOutAccount"|"accountSignOutStatus"|"reviewFolderRules"|"discardFolderRules"|"setChatFolderRules"|"folderRulesStatus"|"reviewPinnedOrder"|"discardPinnedOrder"|"reorderPinnedChats"|"pinnedOrderStatus"|"reviewChatLeave"|"discardChatLeave"|"leaveChat"|"chatLeaveStatus"|"readOwnProfileEdit"|"reviewOwnProfileUpdate"|"updateOwnProfile"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"reviewClearHistory"|"clearHistory"|"clearHistoryStatus")) {Value::String(serde_json::to_string(&frame.request)?)}else{frame.request};

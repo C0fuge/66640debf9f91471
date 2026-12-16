@@ -281,6 +281,28 @@ impl Ledger {
 #[cfg(test)]
 type TestCheckpoint = dyn Fn(&str) -> std::result::Result<(), fs::Error> + Send + Sync;
 
+fn decode_wallpaper(bytes: &[u8]) -> Result<&'static str> {
+    use image::{ImageFormat, ImageReader, Limits};
+    use std::io::Cursor;
+
+    // Check the whole static container and pixel count before opening a decoder.
+    let mime = crate::cached_media::static_image_mime(bytes).map_err(|_| Failure::Invalid)?;
+    let format = match mime {
+        "image/png" => ImageFormat::Png,
+        "image/jpeg" => ImageFormat::Jpeg,
+        "image/webp" => ImageFormat::WebP,
+        _ => return Err(Failure::Invalid),
+    };
+    let mut limits = Limits::no_limits();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    reader.limits(limits);
+    reader.decode().map_err(|_| Failure::Invalid)?;
+    Ok(mime)
+}
+
 pub(crate) struct Service {
     core: Arc<Core>,
     db: Arc<Mutex<Db>>,
@@ -335,6 +357,46 @@ impl Service {
     }
     pub(crate) fn open_file_dialog(&self) -> Option<Arc<dyn OpenFileDialog>> {
         lock(&self.provider).clone()
+    }
+    pub(crate) async fn read_wallpaper_selection(
+        &self,
+        path: PathBuf,
+        cancellation: CancellationToken,
+    ) -> Result<(Vec<u8>, &'static str)> {
+        use crate::cached_media::STATIC_IMAGE_MAX_BYTES;
+        use ch_core::managed_stage::CopyInput;
+        use std::io::Read;
+
+        let slot = self.scan.clone().try_acquire_owned().map_err(|_| Failure::Unavailable)?;
+        let drain = self.readers.clone().try_read_owned().map_err(|_| Failure::Unavailable)?;
+        let roots = self.private_roots();
+        let stop = self.stop.clone();
+        let mutations = self.core.stage_mutations();
+        blocking(move || {
+            // Keep the scanner and shutdown guards with the actual file reader.
+            let (_slot, _drain) = (slot, drain);
+            if cancellation.is_cancelled() || stop.is_cancelled() {
+                return Err(Failure::Unavailable);
+            }
+            let readers = mutations.read_scope().map_err(|_| Failure::Unavailable)?;
+            let mut source = fs::Source::open_counted(&path, &roots, STATIC_IMAGE_MAX_BYTES as u64, readers)
+                .map_err(|_| Failure::Invalid)?;
+            let len = source.len() as usize;
+            let mut bytes = Vec::with_capacity(len);
+            (&mut source).take(len as u64 + 1).read_to_end(&mut bytes).map_err(|_| Failure::Invalid)?;
+            if bytes.len() != len {
+                return Err(Failure::Invalid);
+            }
+            if cancellation.is_cancelled() || stop.is_cancelled() {
+                return Err(Failure::Unavailable);
+            }
+            let mime = decode_wallpaper(&bytes)?;
+            if cancellation.is_cancelled() || stop.is_cancelled() {
+                return Err(Failure::Unavailable);
+            }
+            source.publication_check().map_err(|_| Failure::Invalid)?;
+            Ok((bytes, mime))
+        }).await
     }
     pub(crate) fn close(&self) {
         let mut l = lock(&self.ledger);
