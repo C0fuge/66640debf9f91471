@@ -366,8 +366,9 @@ def test_bounded_max_rejects_unverified_native_size_before_opening_http(tmp_path
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("version", ["1.19.0", "1.20.0"])
 @pytest.mark.parametrize("variant", ["manual", "bounded", "header", "partial", "body"])
-def test_bounded_max_checks_headers_and_writes_only_the_exact_native_size(tmp_path, monkeypatch, variant):
+def test_bounded_max_checks_headers_and_writes_only_the_exact_native_size(tmp_path, monkeypatch, variant, version):
     async def exercise():
         calls, reads = [], []
 
@@ -403,7 +404,7 @@ def test_bounded_max_checks_headers_and_writes_only_the_exact_native_size(tmp_pa
                                   progress=AsyncMock(), media_ready=AsyncMock())
         params = T.MediaDownloadParams(account_id="max", chat_id="10", message_id="20", what="full",
                                       max_bytes=None if variant == "manual" else 3)
-        plugin = bounded_plugin()
+        plugin = bounded_plugin(version)
         if variant in ("manual", "bounded"):
             result = await plugin.download(account, params)
             assert result.bytes == 3 and Path(result.path).read_bytes() == b"abc"
@@ -420,6 +421,236 @@ def test_bounded_max_checks_headers_and_writes_only_the_exact_native_size(tmp_pa
 
     asyncio.run(exercise())
 
+
+@pytest.mark.parametrize("version,enabled", [
+    ("1.19.0", False), ("1.20.0", True), ("1.20.0+build", True),
+    ("1.20.0-rc.1", False), ("1.21.0", True), ("2.0.0", False),
+])
+def test_bounded_http_requires_stable_core_and_genuine_max(version, enabled):
+    plugin = bounded_plugin(version)
+    assert (plugin.get_capabilities().get(media.HTTP_BOUNDED_CAPABILITY) is True) == enabled
+    if enabled:
+        assert plugin.get_capabilities()[media.BOUNDED_CAPABILITY] is True
+    plugin.adapter_factory = lambda *args: None
+    assert media.HTTP_BOUNDED_CAPABILITY not in plugin.get_capabilities()
+    plugin.adapter_factory = PyMaxAdapter
+    plugin.manifest.id = "synthetic"
+    assert media.HTTP_BOUNDED_CAPABILITY not in plugin.get_capabilities()
+    plugin.manifest.id = "max"
+    plugin.api_version = plugin.manifest.api_version = "1.19.0"
+    assert media.HTTP_BOUNDED_CAPABILITY not in plugin.get_capabilities()
+
+
+AUDIO = {"_type": "AUDIO", "audioId": 45, "duration": 375, "token": "synthetic-audio"}
+
+
+def bounded_http_fixture(tmp_path, row, source_response=None, version="1.20.0"):
+    calls = []
+
+    async def invoke(opcode, payload):
+        calls.append((opcode, payload))
+        if opcode == Opcode.MSG_GET:
+            assert payload == {"chatId": 10, "messageIds": [20]}
+            return SimpleNamespace(payload={"messages": [row]})
+        assert source_response is not None
+        return SimpleNamespace(payload=source_response)
+
+    owner = adapter(invoke)
+    state = Runtime(owner.store, Settings(30, None), adapter=owner, ready=True)
+    account = SimpleNamespace(running=True, state="connected", data={"max": state}, cache_dir=tmp_path,
+                              progress=AsyncMock(), media_ready=AsyncMock())
+    return bounded_plugin(version), owner, account, calls
+
+
+def mock_http(monkeypatch, get):
+    @asynccontextmanager
+    async def opened():
+        yield SimpleNamespace(get=get)
+
+    monkeypatch.setattr(media, "session", opened)
+
+
+def bounded_request(*, attachment=None):
+    return T.MediaDownloadParams(account_id="max", chat_id="10", message_id="20", what="full",
+                                 max_bytes=3, attachment_id=attachment)
+
+
+@pytest.mark.parametrize("kind,album", [("photo", False), ("video", False), ("audio", False),
+                                       ("photo", True), ("video", True)])
+def test_bounded_http_download_uses_authenticated_source_and_exact_body(tmp_path, monkeypatch, kind, album):
+    async def exercise():
+        part = {"photo": PHOTO, "video": VIDEO, "audio": AUDIO}[kind]
+        row = dict(ROW, attaches=[PHOTO, VIDEO] if album else [part])
+        source_url = PHOTO["baseUrl"] if kind == "photo" else f"https://cdn.example.invalid/{kind}"
+        source_response = None if kind == "photo" else {
+            "chatId": 10, "messageId": 20,
+            **({"videoId": 44, "MP4_720": source_url} if kind == "video" else {"audioId": 45, "opus": source_url}),
+        }
+        plugin, _, account, calls = bounded_http_fixture(tmp_path, row, source_response)
+        visits = []
+        mime = {"photo": "image/jpeg", "video": "video/mp4", "audio": "audio/ogg"}[kind]
+        final = "https://redirect.example.invalid/full"
+
+        class Content:
+            async def iter_chunked(self, size):
+                assert size == media.CHUNK_BYTES
+                yield b"a"
+                yield b"bc"
+
+        @asynccontextmanager
+        async def get(url, allow_redirects, headers):
+            assert not allow_redirects and headers == {"Accept-Encoding": "identity"}
+            visits.append(url)
+            assert not list(tmp_path.iterdir())
+            if url == source_url:
+                yield SimpleNamespace(status=307, headers={"Location": final})
+            else:
+                assert url == final
+                yield SimpleNamespace(status=200, headers={}, content_type=mime, content_length=3,
+                                      raw_headers=((b"Content-Length", b"3"), (b"CoNtEnT-EnCoDiNg", b"IDENTITY")),
+                                      content=Content())
+
+        mock_http(monkeypatch, get)
+        selected = f"{kind}:44" if album else None
+        result = await plugin.download(account, bounded_request(attachment=selected))
+        assert result.attachment_id == selected and result.bytes == 3 and result.mime == mime
+        assert Path(result.path).read_bytes() == b"abc" and visits == [source_url, final]
+        assert list((tmp_path / "max-media").iterdir()) == [Path(result.path)]
+        assert calls[0] == (Opcode.MSG_GET, {"chatId": 10, "messageIds": [20]})
+        expected = {
+            "photo": [],
+            "video": [(Opcode.VIDEO_PLAY, {"chatId": 10, "messageId": 20, "videoId": 44, "token": VIDEO["token"]})],
+            "audio": [(Opcode.AUDIO_PLAY, {"chatId": 10, "messageId": 20, "audioId": 45, "token": AUDIO["token"]})],
+        }
+        assert calls[1:] == expected[kind]
+        assert [call.args for call in account.progress.await_args_list] == [(1, 3), (3, 3)]
+        account.media_ready.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("status,raw_headers,framed_length", [
+    (200, (), None),
+    (200, ((b"Content-Length", b"3"), (b"content-length", b"3")), 3),
+    (200, ((b"Content-Length", b"3,3"),), 3),
+    (200, ((b"Content-Length", b"03"),), 3),
+    (200, ((b"Content-Length", b"3 "),), 3),
+    (200, ((b"Content-Length", b"+3"),), 3),
+    (200, ((b"Content-Length", b"0"),), 0),
+    (200, ((b"Content-Length", b"4"),), 4),
+    (200, ((b"Content-Length", b"3"),), 2),
+    (200, ((b"Content-Length", b"3"), (b"CoNtEnT-RaNgE", b"bytes 0-2/9")), 3),
+    (200, ((b"Content-Length", b"3"), (b"Transfer-Encoding", b"identity")), 3),
+    (200, ((b"Content-Length", b"3"), (b"Content-Encoding", b"gzip")), 3),
+    (200, ((b"Content-Length", b"3"), (b"Content-Encoding", b"identity"), (b"content-encoding", b"identity")), 3),
+    (206, ((b"Content-Length", b"3"),), 3),
+])
+def test_bounded_http_rejects_bad_headers_before_cache(tmp_path, monkeypatch, status, raw_headers, framed_length):
+    async def exercise():
+        plugin, _, account, _ = bounded_http_fixture(tmp_path, dict(ROW, attaches=[PHOTO]))
+
+        @asynccontextmanager
+        async def get(url, allow_redirects, headers):
+            assert url == PHOTO["baseUrl"] and not allow_redirects and headers == {"Accept-Encoding": "identity"}
+            yield SimpleNamespace(status=status, headers={}, raw_headers=raw_headers,
+                                  content_type="image/jpeg", content_length=framed_length)
+
+        mock_http(monkeypatch, get)
+        with pytest.raises(PluginError):
+            await plugin.download(account, bounded_request())
+        assert not list(tmp_path.iterdir())
+        account.progress.assert_not_awaited()
+        account.media_ready.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("variant", ["truncated", "excess", "source-revoked", "abandoned", "https-redirect"])
+def test_bounded_http_never_publishes_partial_or_revoked_media(tmp_path, monkeypatch, variant):
+    async def exercise():
+        plugin, owner, account, _ = bounded_http_fixture(tmp_path, dict(ROW, attaches=[PHOTO]))
+        started = asyncio.Event()
+
+        class Content:
+            async def iter_chunked(self, size):
+                yield b"ab"
+                if variant == "abandoned":
+                    started.set()
+                    await asyncio.Event().wait()
+                elif variant == "source-revoked":
+                    owner._profile_epoch += 1
+                    yield b"c"
+                elif variant == "excess":
+                    yield b"cd"
+
+        @asynccontextmanager
+        async def get(url, allow_redirects, headers):
+            assert url == PHOTO["baseUrl"] and not allow_redirects
+            if variant == "https-redirect":
+                yield SimpleNamespace(status=302, headers={"Location": "http://cdn.example.invalid/full"})
+            else:
+                yield SimpleNamespace(status=200, headers={}, raw_headers=((b"Content-Length", b"3"),),
+                                      content_type="image/jpeg", content_length=3, content=Content())
+
+        mock_http(monkeypatch, get)
+        if variant == "abandoned":
+            task = asyncio.create_task(plugin.download(account, bounded_request()))
+            await asyncio.wait_for(started.wait(), 2)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            await asyncio.gather(*account.data["max"].media_tasks, return_exceptions=True)
+        else:
+            with pytest.raises(PluginError):
+                await plugin.download(account, bounded_request())
+        assert not list(tmp_path.glob("max-media/*"))
+        account.media_ready.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("variant", [
+    "wrong-message", "wrong-chat", "wrong-item", "duplicate-item", "unselected-album", "album-alias",
+    "coerced-photo-id", "coerced-file-size", "contradictory-video-source", "older-core",
+])
+def test_bounded_http_refuses_unconfirmed_native_source_before_opening_http(tmp_path, monkeypatch, variant):
+    async def exercise():
+        row = dict(ROW, attaches=[PHOTO])
+        attachment, response = None, None
+        if variant == "wrong-message":
+            row["id"] = 21
+        elif variant == "wrong-chat":
+            row["chatId"] = 11
+        elif variant in ("wrong-item", "duplicate-item", "unselected-album", "album-alias", "older-core"):
+            row["attaches"] = {
+                "duplicate-item": [PHOTO, PHOTO],
+                "album-alias": [dict(PHOTO, photo_id=45), VIDEO],
+            }.get(variant, [PHOTO, VIDEO])
+            if variant != "unselected-album":
+                attachment = "photo:999" if variant == "wrong-item" else "photo:44"
+        elif variant == "coerced-photo-id":
+            row["attaches"] = [dict(PHOTO, photoId=True)]
+        elif variant == "coerced-file-size":
+            row["attaches"] = [dict(FILE, size="3")]
+        else:
+            row["attaches"] = [VIDEO]
+            response = {"videoId": 45, "MP4_720": "https://cdn.example.invalid/video"}
+        version = "1.19.0" if variant == "older-core" else "1.20.0"
+        plugin, _, account, calls = bounded_http_fixture(tmp_path, row, response, version)
+
+        def unexpected_http():
+            pytest.fail("The bounded request opened HTTPS without the original scope")
+
+        monkeypatch.setattr(media, "session", unexpected_http)
+        with pytest.raises(PluginError):
+            await plugin.download(account, bounded_request(attachment=attachment))
+        opcodes = [] if variant == "older-core" else [Opcode.MSG_GET]
+        if variant == "contradictory-video-source":
+            opcodes.append(Opcode.VIDEO_PLAY)
+        assert [opcode for opcode, _ in calls] == opcodes
+        assert not list(tmp_path.iterdir())
+
+    asyncio.run(exercise())
 
 def test_media_targets_disallow_ambient_or_private_destinations():
     for url in ("http://cdn.example.invalid", "https://127.0.0.1/", "https://[::1]/", "https://user@cdn.example.invalid/",

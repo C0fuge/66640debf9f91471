@@ -91,6 +91,7 @@ def rust_view(text, name):
         text = text.replace('        HistorySampleBefore = "history.sample_before",\n', "")
         text = text.replace('        MediaAttachments = "media.attachments",\n', "")
         text = text.replace('        MediaDownloadBounded = "media.download_bounded",\n', "", 1)
+        text = text.replace('        MediaDownloadBoundedHttp = "media.download_bounded_http",\n', "", 1)
         text = text.replace(
             "    /// `single_message` sends all attachments in one native message.\n"
             + _OPTIONAL_FIELD + "    pub layout: Option<String>,\n",

@@ -702,6 +702,7 @@ name = "ch-db"
 version = "0.1.0"
 dependencies = [
  "ch-protocol",
+ "nix",
  "rusqlite",
  "rustix",
  "serde",

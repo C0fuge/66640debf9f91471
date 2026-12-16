@@ -182,6 +182,45 @@ mod platform {
     pub(crate) struct OwnedCacheDirectory(Vec<Directory>);
 
     #[cfg(target_os = "linux")]
+    struct DirectoryStream {
+        pointer: std::ptr::NonNull<libc::DIR>,
+        finished: bool,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Iterator for DirectoryStream {
+        type Item = Result<std::ffi::OsString>;
+
+        fn next(&mut self) -> Option<Self::Item> {
+            if self.finished {
+                return None;
+            }
+            // SAFETY: the iterator owns the stream. Copy the name before
+            // the next call invalidates it. A null result with no errno is EOF.
+            unsafe {
+                *libc::__errno_location() = 0;
+                let entry = libc::readdir(self.pointer.as_ptr());
+                if entry.is_null() {
+                    self.finished = true;
+                    return (*libc::__errno_location() != 0).then_some(Err(CacheFileError::Io));
+                }
+                let basename = CStr::from_ptr((*entry).d_name.as_ptr());
+                Some(Ok(OsStr::from_bytes(basename.to_bytes()).to_owned()))
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for DirectoryStream {
+        fn drop(&mut self) {
+            // SAFETY: fdopendir gave the stream sole ownership of its duplicate FD.
+            unsafe {
+                libc::closedir(self.pointer.as_ptr());
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
     impl OwnedCacheDirectory {
         pub(crate) fn open(data: &Path, root: &Path) -> Result<Self> {
             let data = components(data)?;
@@ -196,6 +235,73 @@ mod platform {
 
         pub(crate) fn check_current(&self) -> Result<()> {
             validate_directories(&self.0)
+        }
+
+        pub(crate) fn private_entries(
+            &self,
+        ) -> Result<impl Iterator<Item = Result<std::ffi::OsString>>> {
+            self.check_private()?;
+            let directory = self.0.last().ok_or(CacheFileError::InvalidPath)?;
+            // SAFETY: the original directory FD remains held by self.
+            let fd = unsafe { libc::fcntl(directory.file.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+            if fd < 0 {
+                return Err(CacheFileError::Io);
+            }
+            // SAFETY: fd is a valid, owned duplicate. The stream takes it only on success.
+            let Some(stream) = std::ptr::NonNull::new(unsafe { libc::fdopendir(fd) }) else {
+                // SAFETY: fdopendir failed, so fd is still owned here.
+                unsafe {
+                    libc::close(fd);
+                }
+                return Err(CacheFileError::Io);
+            };
+            Ok(DirectoryStream {
+                pointer: stream,
+                finished: false,
+            })
+        }
+
+        pub(crate) fn check_private(&self) -> Result<()> {
+            self.check_current()?;
+            let directory = self.0.last().ok_or(CacheFileError::InvalidPath)?;
+            let meta = directory.file.metadata().map_err(|_| CacheFileError::Io)?;
+            // SAFETY: geteuid has no arguments or memory preconditions.
+            if meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o7777 != 0o700 {
+                return Err(CacheFileError::UnsafeFile);
+            }
+            Ok(())
+        }
+
+        pub(crate) fn private_file_usage(&self, basename: &OsStr) -> Result<((u64, u64), u64)> {
+            let bytes = basename.as_bytes();
+            if bytes.is_empty() || bytes.contains(&b'/') || matches!(bytes, b"." | b"..") {
+                return Err(CacheFileError::InvalidPath);
+            }
+            let basename = name(basename)?;
+            let directory = self.0.last().ok_or(CacheFileError::InvalidPath)?;
+            let parent = directory.file.as_raw_fd();
+            let file = open_owned_at(
+                parent,
+                &basename,
+                libc::O_PATH | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+            )?;
+            let meta = file.metadata().map_err(|_| CacheFileError::Io)?;
+            let current = stat_at(parent, &basename)?;
+            // SAFETY: geteuid has no arguments or memory preconditions.
+            if !meta.is_file()
+                || meta.nlink() != 1
+                || meta.uid() != unsafe { libc::geteuid() }
+                || meta.mode() & 0o7777 != 0o600
+                || meta.len() > MAX_CACHE_FILE_BYTES
+                || identity(&current) != (meta.dev(), meta.ino())
+                || current.st_size as u64 != meta.len()
+                || current.st_nlink != 1
+                || current.st_mode != meta.mode()
+                || current.st_uid != meta.uid()
+            {
+                return Err(CacheFileError::UnsafeFile);
+            }
+            Ok(((meta.dev(), meta.ino()), meta.len()))
         }
     }
 

@@ -1,13 +1,39 @@
 import { clearHistoryMethods,type ClearHistoryMethod } from "../clearHistory";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { createClient, failure, isChange, isObject } from "./client";
+import { createClient, failure, isChange, isObject, unpack } from "./client";
 import type { CachedMediaDescriptor, CoreFailure, ThreadKey } from "../index";
+import { validCreatedDatabaseBackup, validRestoredDatabaseBackup, type DatabaseBackupReceipt, type NativeDatabaseBackup } from "../databaseBackup";
 import { closed } from "../groupCreate";
 import { nativeDropId, validNativeDropBounds, validNativeDropNotice, type NativeFileDrop } from "../nativeFileDrop";
 import { binaryMediaSource,nativeImageSource,validCachedMedia } from "../mediaSource";
 
 const dropErrors = new Set<CoreFailure["code"]>(["invalid_request", "unsupported", "conflict", "not_found", "unavailable", "internal"]);
+
+function nativeDatabaseBackup(invokeCore: (command: string, args: Record<string, unknown>) => Promise<unknown>): NativeDatabaseBackup {
+  async function run<T extends DatabaseBackupReceipt>(method: keyof NativeDatabaseBackup, params: Record<string, never>,
+    accepted: (value: unknown) => value is T): Promise<T> {
+    if (!closed(params, [])) throw failure("invalid_request");
+    const unknown = { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
+    let reply: unknown;
+    try { reply = await invokeCore("database_backup_request", { raw: JSON.stringify({ method, params: {} }) }); }
+    catch { throw unknown; }
+    if (!closed(reply, ["ok", "value"]) && !closed(reply, ["ok", "error"])) throw unknown;
+    let value: unknown;
+    try { value = unpack(reply, true); }
+    catch (cause) {
+      if (isObject(cause)) throw { ...cause, retrySafe: false };
+      throw unknown;
+    }
+    if (!accepted(value)) throw unknown;
+    return structuredClone(value);
+  }
+  return {
+    createDatabaseBackup: params => run("createDatabaseBackup", params, validCreatedDatabaseBackup),
+    restoreDatabaseBackup: params => run("restoreDatabaseBackup", params, validRestoredDatabaseBackup),
+  };
+}
+
 function nativeFileDropAdapter(invokeCore: (command: string, args: Record<string, unknown>) => Promise<unknown>, listenCore: typeof listen): NativeFileDrop {
   let sequence = 0;
   let pasteSequence = 0;
@@ -78,6 +104,7 @@ export function createNativeClient(invokeCore: (command: string, args: Record<st
   });
   return {...client,
     ...(typeof navigator !== "undefined" && navigator.platform.startsWith("Linux") ? {
+      ...nativeDatabaseBackup(invokeCore),
       async escapeToTray() { await invokeCore("escape_to_tray", {}); },
       async showAccountCacheFolder(accountId: string) {
         try {

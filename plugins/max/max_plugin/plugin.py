@@ -189,7 +189,7 @@ class Runtime:
 
 class MaxPlugin(Plugin):
     version = "0.1.0"
-    api_version = "1.19.0"
+    api_version = "1.20.0"
     # Required send/recent/auth have handlers. Full chat/history reconciliation
     # cannot be promised from timestamp-only library pages; those caps stay absent.
     capabilities: dict[str, Any] = {"auth.interactive": True, "delete": True, "delete.for_me": True,
@@ -229,6 +229,8 @@ class MaxPlugin(Plugin):
         capabilities = super().get_capabilities()
         if self._bounded_media_enabled():
             capabilities[media.BOUNDED_CAPABILITY] = True
+        if self._bounded_http_media_enabled():
+            capabilities[media.HTTP_BOUNDED_CAPABILITY] = True
         if self._scheduled_text_enabled():
             capabilities["send.schedule"] = True
         if self._voice_enabled():
@@ -270,6 +272,10 @@ class MaxPlugin(Plugin):
         own = stable_api(self.api_version)
         return (core is not None and own is not None and core == self.core_api_version
                 and core >= (1, 19, 0) and own >= (1, 19, 0))
+
+    def _bounded_http_media_enabled(self) -> bool:
+        return (self._bounded_media_enabled() and self.core_api_version >= (1, 20, 0)
+                and stable_api(self.api_version) >= (1, 20, 0))
 
     def _scheduled_text_enabled(self) -> bool:
         return self._native_adapter_enabled() and scheduled_text.supported()
@@ -710,9 +716,10 @@ class MaxPlugin(Plugin):
             if params.what != "full":
                 raise InvalidParams("A download size limit requires the full attachment", field="what")
         attachment = params.attachment_id
+        bounded_http = maximum is not None and self._bounded_http_media_enabled()
         if attachment is not None:
-            if maximum is not None:
-                raise NotSupported(capability=media.BOUNDED_CAPABILITY)
+            if maximum is not None and not bounded_http:
+                raise NotSupported(capability=media.HTTP_BOUNDED_CAPABILITY)
             kind, separator, ident = attachment.partition(":")
             if not separator or kind not in {"photo", "video"}:
                 raise InvalidParams("Select an original MAX album item", field="attachment_id")
@@ -723,7 +730,12 @@ class MaxPlugin(Plugin):
 
         async def transfer(adapter, current):
             current()
-            if maximum is not None:
+            if bounded_http:
+                if type(adapter) is not PyMaxAdapter:
+                    raise NotSupported(capability=media.HTTP_BOUNDED_CAPABILITY)
+                source = await adapter.media_source(chat, mid, params.what, attachment_id=attachment,
+                                                    max_bytes=maximum, bounded_http=True)
+            elif maximum is not None:
                 source = await adapter.media_source(chat, mid, params.what, max_bytes=maximum)
             elif attachment is None:
                 source = await adapter.media_source(chat, mid, params.what)

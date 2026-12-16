@@ -72,7 +72,7 @@ export function CacheSettings({ client, limit, edit }: {
   const openFolder = client.showAccountCacheFolder;
   return <section className="preferences-cache" aria-labelledby={heading} {...settingAnchor("storage-cache")}>
     <h3 id={heading}>{t("Storage usage")}</h3>
-    <p>{t("Includes indexed message thumbnails, downloads, and avatars. Gallery photos, stickers, stories, and other unindexed files are outside these totals.")}</p>
+    <p>{t("The total can also include other files in the managed Telegram cache folder. Clear and automatic cleanup apply only to eligible indexed files.")}</p>
     {!usage && !readFailed && <p role="status">{t("Checking cache sizes…")}</p>}
     {readFailed && <p role="status">{t("Could not read cache sizes.")}</p>}
     {usage && <dl className="preferences-cache-usage">

@@ -3,7 +3,7 @@
 //! Request subscription/response semantics follow the first-party portal specifications:
 //! https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Request.html
 //! https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.FileChooser.html
-use ch_app::{NativeDialogLocale, OpenFileDialog, SaveDialog, SaveDialogCallback, SaveDialogError};
+use ch_app::{FolderDialog, NativeDialogLocale, OpenFileDialog, SaveDialog, SaveDialogCallback, SaveDialogError};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -22,7 +22,7 @@ const DESKTOP: &str = "/org/freedesktop/portal/desktop";
 const REQUEST: &str = "org.freedesktop.portal.Request";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DialogKind { Save, Open }
+enum DialogKind { Save, Open, Folder }
 
 #[derive(Default)]
 pub(crate) struct PortalSaveDialog {
@@ -44,10 +44,12 @@ impl Completion {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take();
         if let Some(callback) = callback {
-            callback(result);
+            // The trusted terminal response already closed the original
+            // dialog. A callback can immediately begin another chooser.
             if settled {
                 self.busy.store(false, Ordering::Release);
             }
+            callback(result);
         }
     }
 }
@@ -61,6 +63,12 @@ impl SaveDialog for PortalSaveDialog {
 impl OpenFileDialog for PortalSaveDialog {
     fn choose_open(&self, callback: SaveDialogCallback) {
         self.start(DialogKind::Open, None, callback);
+    }
+}
+
+impl FolderDialog for PortalSaveDialog {
+    fn choose_folder(&self, callback: SaveDialogCallback) {
+        self.start(DialogKind::Folder, None, callback);
     }
 }
 
@@ -80,7 +88,11 @@ impl PortalSaveDialog {
             callback: Mutex::new(Some(callback)),
         });
         let worker = completion.clone();
-        let title = match kind { DialogKind::Save => self.locale.save_title(), DialogKind::Open => self.locale.open_title() };
+        let title = match kind {
+            DialogKind::Save => self.locale.save_title(),
+            DialogKind::Open => self.locale.open_title(),
+            DialogKind::Folder => self.locale.folder_title(),
+        };
         if std::thread::Builder::new()
             .name("file-portal".into())
             .spawn(move || {
@@ -150,9 +162,9 @@ fn choose_portal(
             options.insert("current_name", Value::from(name.as_str()));
             "SaveFile"
         }
-        DialogKind::Open => {
+        DialogKind::Open | DialogKind::Folder => {
             options.insert("multiple", Value::from(false));
-            options.insert("directory", Value::from(false));
+            options.insert("directory", Value::from(kind == DialogKind::Folder));
             "OpenFile"
         }
     };
@@ -196,7 +208,7 @@ fn decode_response(
             let uris = Vec::<String>::try_from(uris).map_err(|error| unavailable_at("response_uris", error))?;
             match kind {
                 DialogKind::Save => selected_path(&uris),
-                DialogKind::Open => selected_open_path(&uris),
+                DialogKind::Open | DialogKind::Folder => selected_open_path(&uris),
             }.map(Some)
         }
         1 => {
@@ -419,9 +431,13 @@ mod tests {
             let busy = Arc::new(AtomicBool::new(true));
             let calls = Arc::new(AtomicUsize::new(0));
             let count = calls.clone();
+            let during_callback = busy.clone();
             let completion = Completion {
                 busy: busy.clone(),
-                callback: Mutex::new(Some(Box::new(move |_| { count.fetch_add(1, Ordering::Relaxed); }))),
+                callback: Mutex::new(Some(Box::new(move |_| {
+                    assert_eq!(during_callback.load(Ordering::Acquire), !settled);
+                    count.fetch_add(1, Ordering::Relaxed);
+                }))),
             };
             completion.finish(Err(SaveDialogError::Unavailable), settled);
             completion.finish(Ok(None), true);

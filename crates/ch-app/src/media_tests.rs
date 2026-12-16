@@ -9,11 +9,13 @@ async fn fixture(mode:&str)->(App,Thread) {
 }
 async fn fixture_for(mode:&str, plugin: &str)->(App,Thread) {
     let album=mode=="album";
+    let builtin=mode=="automatic-max-http-builtin";
     let version=if album || mode.starts_with("automatic") {ch_protocol::API_VERSION} else {"1.0.0"};
-    let temp=tempfile::tempdir().unwrap();let dir=temp.path().join("plugins").join(plugin);std::fs::create_dir_all(&dir).unwrap();
+    let temp=tempfile::tempdir().unwrap();let dir=temp.path().join(if builtin {"bundled"} else {"plugins"}).join(plugin);std::fs::create_dir_all(&dir).unwrap();
     let script=Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/media_plugin.py");
     std::fs::write(dir.join("plugin.json"),json!({"id":plugin,"name":"Media fixture","version":"0.0.1","api_version":version,"entry":["python3","-B","-s",script,mode],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
     let mut config=CoreConfig::new(temp.path(),Arc::new(MemorySecretStore::new()));
+    if builtin { config.builtin_plugins_dir = Some(temp.path().join("bundled")); }
     if mode == "automatic-timeout" { config.host.timeout_scale = 0.01; }
     config.host.env.insert("CH_MEDIA_TRACE".into(),temp.path().join("trace.jsonl").to_string_lossy().into_owned());
     config.host.env.insert("CH_DATA_DIR".into(),temp.path().to_string_lossy().into_owned());
@@ -148,6 +150,82 @@ async fn auto_download_uses_live_cached_chat_kind_and_no_receipt_slots() {
         let page = page(&app, &Thread { chat_id: "-20".into(), ..thread.clone() }).await;
         assert_eq!(page["remainingRequestKeys"], MAX_KEYS);
         assert_eq!(page["jobs"], json!([]));
+        app.shutdown().await;
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn max_http_auto_download_requires_the_bundled_writer_and_an_exact_byte_receipt() {
+    let plugin = "max";
+    for (mode, bundled) in [("automatic-max-http-user", false), ("automatic-max-http-builtin", true)] {
+        let (app, thread) = fixture_for(mode, plugin).await;
+        automatic_rules(&app).await;
+        media_event(&app, &thread, plugin, "conversations.upsert", json!({
+            "conversations":[{"id":"0","kind":"dm"},{"id":"-20","kind":"group"}]
+        })).await;
+        for id in if bundled { vec!["151", "152", "153"] } else { vec!["151"] } {
+            media_event(&app, &thread, plugin, "messages.upsert", json!({
+                "live":true,"messages":[media_message(id, "0", json!({"kind":"photo"}))]
+            })).await;
+            if bundled {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while !auto_requests(&app).iter().any(|id_seen| id_seen == id)
+                        || !lock(&app.media.ledger).automatic.is_empty() {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                }).await.unwrap();
+                assert_eq!(auto_cached(&app, &thread, "0", id).await, id == "151");
+            }
+        }
+        media_event(&app, &thread, plugin, "messages.upsert", json!({
+            "live":true,"messages":[{"id":"154","chat_id":"0","direction":"in",
+                "sent_at":"2026-01-01T00:00:00.000Z","ext":{"max":{"attachments":[
+                    {"id":"photo:17","media":{"kind":"photo"}},
+                    {"id":"photo:19","media":{"kind":"photo"}}
+                ]}}}]
+        })).await;
+        if bundled {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let members = app.read(|db| {
+                        let count = db.conn().query_row("SELECT count(*) FROM media_file AS f
+                            JOIN message AS m ON m.id=f.message_id
+                            WHERE m.message_id='154' AND f.kind LIKE 'attachment:%'", [],
+                            |row| row.get::<_, i64>(0)).map_err(ch_db::Error::from)?;
+                        Ok(count)
+                    }).await.unwrap();
+                    if members == 2 { break; }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            }).await.unwrap();
+        }
+        media_event(&app, &thread, plugin, "messages.upsert", json!({
+            "live":true,"messages":[media_message("155", "-20", json!({"kind":"document","bytes":19}))]
+        })).await;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !auto_cached(&app, &thread, "-20", "155").await {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        let requests: Vec<_> = trace(&app).into_iter().filter(|row| row["method"] == "media.download")
+            .map(|row| (row["params"]["message_id"].clone(), row["params"]["attachment_id"].clone(),
+                row["params"]["max_bytes"].clone())).collect();
+        let mut expected = Vec::new();
+        if bundled {
+            expected.extend(["151", "152", "153"].map(|id| (json!(id), Value::Null, json!(1_048_576))));
+            expected.extend(["photo:17", "photo:19"].map(|id| (json!("154"), json!(id), json!(1_048_576))));
+        }
+        expected.push((json!("155"), Value::Null, json!(19)));
+        assert_eq!(requests, expected);
+        assert_eq!(auto_cached(&app, &thread, "0", "151").await, bundled);
+        let provenance = app.read(|db| {
+            let count = db.conn().query_row("SELECT count(*) FROM settings WHERE key LIKE ?1",
+                [format!("{}%", ch_db::CACHE_PROVENANCE_SETTING_PREFIX)], |row| row.get::<_, i64>(0))
+                .map_err(ch_db::Error::from)?;
+            Ok(count)
+        }).await.unwrap();
+        assert_eq!(provenance, if bundled { 4 } else { 0 });
         app.shutdown().await;
     }
 }
@@ -530,7 +608,7 @@ fn receipt(manager:&Arc<MediaJobs>,thread:Thread,seq:u64,state:State,kind:Kind)-
     let mut media:Media=serde_json::from_value(json!({"kind":"document"})).unwrap();media.path=None;
     Arc::new(Job{seq,plugin:"media_fixture".into(),conversation:0,row:0,fingerprint:Mutex::new(Some(media)),
         snapshot:Mutex::new(Snapshot{id:format!("{}-{seq}",manager.session),session_id:manager.session.clone(),request_key:format!("key-{seq}"),thread,message_id:"deleted-message".into(),attachment_id:None,kind,state,cancel_requested:false,done_bytes:None,total_bytes:None,error:None}),
-        cancel:manager.stop.child_token(),wire:Arc::new(OnceLock::new()),phase:AtomicU8::new(0),manager:Arc::downgrade(manager)})
+        choose_destination:false,cancel:manager.stop.child_token(),wire:Arc::new(OnceLock::new()),phase:AtomicU8::new(0),manager:Arc::downgrade(manager)})
 }
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
 async fn full_receipt_ledger_never_evicts_unknown_keys_and_pages_stay_scoped_and_bounded() {
@@ -785,4 +863,219 @@ async fn genuinely_held_foreign_directory_lock_cannot_open_this_cores_cached_fil
     let directory=(Arc::new(DataDirectoryLock::acquire(temp.path()).unwrap()),None);
     let source=CacheRead::open(&core,directory,&cache,&path).unwrap();assert_eq!(open_handles(),1);
     drop(source);assert_eq!(open_handles(),0);foreign.0.check_current().unwrap();core.shutdown().await;
+}
+
+#[cfg(target_os = "linux")]
+impl crate::FolderDialog for HeldDialog {
+    fn choose_folder(&self, callback: SaveDialogCallback) {
+        self.choose(String::new(), callback);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn default_destination_respects_prompt_override_and_replaced_folder() {
+    let (mut app, thread) = fixture("good").await;
+    let dialog = Arc::new(HeldDialog::default());
+    app.set_save_dialog(dialog.clone());
+    app.set_folder_dialog(dialog.clone());
+    let attrs = || json!({"askEveryTime":true,"folder":null,"chooseFolder":true});
+    assert_eq!(call(&app, "getDownloadDestination", json!({})).await["value"], attrs());
+    assert_eq!(call(&app, "chooseDownloadFolder", json!({"path":"/tmp/forged"})).await["error"]["code"], "invalid_request");
+
+    let external = tempfile::tempdir().unwrap();
+    let root = external.path().canonicalize().unwrap();
+    let selected = root.join("test-downloads");
+    std::fs::create_dir(&selected).unwrap();
+    let (chosen, ()) = tokio::join!(
+        call(&app, "chooseDownloadFolder", json!({})),
+        dialog.answer(Ok(Some(selected.clone()))),
+    );
+    let folder = json!({"name":"test-downloads","available":true});
+    assert_eq!(chosen["value"], json!({"askEveryTime":true,"folder":folder,"chooseFolder":true}));
+
+    assert_eq!(start(&app, &thread, "default-prompts", Kind::Save, "message").await["ok"], true);
+    wait_state(&app, &thread, "default-prompts", "choosing").await;
+    dialog.answer(Ok(None)).await;
+    wait_state(&app, &thread, "default-prompts", "cancelled").await;
+
+    let disabled = call(&app, "setAskDownloadPath", json!({"enabled":false})).await;
+    assert_eq!(disabled["value"], json!({"askEveryTime":false,"folder":folder,"chooseFolder":true}));
+    assert_eq!(start(&app, &thread, "use-default", Kind::Save, "message").await["ok"], true);
+    wait_state(&app, &thread, "use-default", "succeeded").await;
+    let original = selected.join("fixture.bin");
+    assert_eq!(std::fs::read(&original).unwrap(), b"isolated attachment");
+    assert_eq!(dialog.calls.load(Ordering::Acquire), 2);
+
+    start(&app, &thread, "no-overwrite-default", Kind::Save, "message").await;
+    assert_eq!(wait_state(&app, &thread, "no-overwrite-default", "failed").await["error"]["reason"], "destinationExists");
+    assert_eq!(dialog.calls.load(Ordering::Acquire), 2);
+
+    let force = json!({"thread":thread,"messageId":"message","sessionId":app.media.session,
+        "requestKey":"force-chooser","chooseDestination":true});
+    let mut invalid = force.clone();
+    invalid["chooseDestination"] = json!(false);
+    assert_eq!(call(&app, "startMediaSave", invalid).await["error"]["code"], "invalid_request");
+    assert_eq!(call(&app, "startMediaSave", force).await["ok"], true);
+    wait_state(&app, &thread, "force-chooser", "choosing").await;
+    assert_eq!(start(&app, &thread, "force-chooser", Kind::Save, "message").await["error"]["code"], "invalid_request");
+    let one_off = root.join("one-off.bin");
+    dialog.answer(Ok(Some(one_off.clone()))).await;
+    wait_state(&app, &thread, "force-chooser", "succeeded").await;
+    assert_eq!(std::fs::read(one_off).unwrap(), b"isolated attachment");
+
+    let moved = root.join("original-downloads");
+    std::fs::rename(&selected, &moved).unwrap();
+    std::fs::create_dir(&selected).unwrap();
+    let unavailable = call(&app, "getDownloadDestination", json!({})).await;
+    assert_eq!(unavailable["value"]["folder"], json!({"name":"test-downloads","available":false}));
+    start(&app, &thread, "replaced-folder", Kind::Save, "message").await;
+    wait_state(&app, &thread, "replaced-folder", "choosing").await;
+    dialog.answer(Ok(None)).await;
+    wait_state(&app, &thread, "replaced-folder", "cancelled").await;
+    assert!(!original.exists());
+    assert_eq!(std::fs::read(moved.join("fixture.bin")).unwrap(), b"isolated attachment");
+    app.shutdown().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn download_folder_choice_is_native_private_persisted_and_revocable() {
+    let data = tempfile::tempdir().unwrap();
+    let external = tempfile::tempdir().unwrap();
+    let folder = external.path().canonicalize().unwrap().join("valid-folder");
+    std::fs::create_dir(&folder).unwrap();
+    let app_config = || CoreConfig::new(data.path(), Arc::new(MemorySecretStore::new()));
+    let mut app = App::open(app_config(), None).await.unwrap();
+    let dialog = Arc::new(HeldDialog::default());
+    assert_eq!(call(&app, "getDownloadDestination", json!({})).await["value"]["chooseFolder"], false);
+    assert_eq!(call(&app, "chooseDownloadFolder", json!({})).await["error"]["code"], "unsupported");
+    app.set_folder_dialog(dialog.clone());
+
+    let (cancelled, ()) = tokio::join!(call(&app, "chooseDownloadFolder", json!({})), dialog.answer(Ok(None)));
+    assert_eq!(cancelled["value"], json!({"askEveryTime":true,"folder":null,"chooseFolder":true}));
+
+    let private = data.path().canonicalize().unwrap().join("accounts");
+    let (invalid, ()) = tokio::join!(
+        call(&app, "chooseDownloadFolder", json!({})),
+        dialog.answer(Ok(Some(private))),
+    );
+    assert_eq!(invalid["ok"], false);
+    assert_eq!(call(&app, "getDownloadDestination", json!({})).await["value"]["folder"], Value::Null);
+
+    let (obsolete, ()) = tokio::join!(call(&app, "chooseDownloadFolder", json!({})), async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while dialog.calls.load(Ordering::Acquire) != 3 { tokio::task::yield_now().await; }
+        }).await.unwrap();
+        assert_eq!(call(&app, "clearDownloadFolder", json!({})).await["ok"], true);
+        dialog.answer(Ok(Some(folder.clone()))).await;
+    });
+    assert_eq!(obsolete["error"]["code"], "conflict");
+
+    let origin = crate::FileImportOrigin::default();
+    let raw = json!({"method":"chooseDownloadFolder","params":{}}).to_string();
+    let (revoked, ()) = tokio::join!(
+        app.request_raw_with_import_origin(raw, CancellationToken::new(), origin.clone()),
+        async {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while dialog.calls.load(Ordering::Acquire) != 4 { tokio::task::yield_now().await; }
+            }).await.unwrap();
+            origin.close();
+            dialog.answer(Ok(Some(folder.clone()))).await;
+        },
+    );
+    assert_eq!(revoked["error"]["code"], "unavailable");
+    assert_eq!(call(&app, "getDownloadDestination", json!({})).await["value"]["folder"], Value::Null);
+
+    let (chosen, ()) = tokio::join!(call(&app, "chooseDownloadFolder", json!({})), dialog.answer(Ok(Some(folder))));
+    assert_eq!(chosen["ok"], true);
+    assert_eq!(call(&app, "setAskDownloadPath", json!({"enabled":false})).await["ok"], true);
+    app.shutdown().await;
+    drop(app);
+    let reopened = App::open(app_config(), None).await.unwrap();
+    assert_eq!(call(&reopened, "getDownloadDestination", json!({})).await["value"],
+        json!({"askEveryTime":false,"folder":{"name":"valid-folder","available":true},"chooseFolder":false}));
+    reopened.shutdown().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn default_selection_cannot_adopt_a_folder_replaced_after_the_native_handoff() {
+    let (mut app, _) = fixture("good").await;
+    let dialog = Arc::new(HeldDialog::default());
+    app.set_folder_dialog(dialog.clone());
+    let external = tempfile::tempdir().unwrap();
+    let root = external.path().canonicalize().unwrap();
+    let chosen = root.join("chosen");
+    std::fs::create_dir(&chosen).unwrap();
+
+    let (writer_started, entered) = oneshot::channel();
+    let (release, blocked) = std::sync::mpsc::channel();
+    let core = app.core.clone();
+    let hold_writer = tokio::spawn(async move {
+        core.ingest().with_ingest(move |_| {
+            writer_started.send(()).unwrap();
+            blocked.recv_timeout(Duration::from_secs(8)).unwrap();
+        }).await.unwrap();
+    });
+    entered.await.unwrap();
+    let (answer, ()) = tokio::join!(call(&app, "chooseDownloadFolder", json!({})), async {
+        dialog.answer(Ok(Some(chosen.clone()))).await;
+        // The provider callback already returned. The original held directory
+        // must survive the writer wait and the replacement cannot be adopted.
+        std::fs::rename(&chosen, root.join("previous")).unwrap();
+        std::fs::create_dir(&chosen).unwrap();
+        release.send(()).unwrap();
+    });
+    hold_writer.await.unwrap();
+    assert_eq!(answer["error"]["code"], "conflict");
+    assert_eq!(call(&app, "getDownloadDestination", json!({})).await["value"]["folder"], Value::Null);
+    app.shutdown().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn default_policy_changes_before_claim_return_to_one_off_chooser() {
+    let (mut app, thread) = fixture("good").await;
+    let dialog = Arc::new(HeldDialog::default());
+    app.set_folder_dialog(dialog.clone());
+    app.set_save_dialog(dialog.clone());
+    let external = tempfile::tempdir().unwrap();
+    let root = external.path().canonicalize().unwrap();
+    let folder = root.join("initial");
+    let other = root.join("other");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::create_dir(&other).unwrap();
+
+    for edit in ["ask", "clear", "switch"] {
+        let (stored, ()) = tokio::join!(call(&app, "chooseDownloadFolder", json!({})), dialog.answer(Ok(Some(folder.clone()))));
+        assert_eq!(stored["ok"], true);
+        assert_eq!(call(&app, "setAskDownloadPath", json!({"enabled":false})).await["ok"], true);
+
+        let (started, reached) = oneshot::channel();
+        let (continue_claim, paused) = std::sync::mpsc::channel();
+        *lock(&app.media.before_default_claim) = Some(Box::new(move || {
+            started.send(()).unwrap();
+            paused.recv_timeout(Duration::from_secs(8)).unwrap();
+        }));
+        assert_eq!(start(&app, &thread, edit, Kind::Save, "message").await["ok"], true);
+        tokio::time::timeout(Duration::from_secs(8), reached).await.unwrap().unwrap();
+        match edit {
+            "ask" => assert_eq!(call(&app, "setAskDownloadPath", json!({"enabled":true})).await["ok"], true),
+            "clear" => assert_eq!(call(&app, "clearDownloadFolder", json!({})).await["ok"], true),
+            _ => {
+                let (changed, ()) = tokio::join!(call(&app, "chooseDownloadFolder", json!({})), dialog.answer(Ok(Some(other.clone()))));
+                assert_eq!(changed["ok"], true);
+            }
+        }
+        continue_claim.send(()).unwrap();
+        wait_state(&app, &thread, edit, "choosing").await;
+        assert!(!folder.join("fixture.bin").exists());
+        assert!(!other.join("fixture.bin").exists());
+        let explicit = root.join(format!("{edit}.bin"));
+        dialog.answer(Ok(Some(explicit.clone()))).await;
+        wait_state(&app, &thread, edit, "succeeded").await;
+        assert_eq!(std::fs::read(explicit).unwrap(), b"isolated attachment");
+    }
+    app.shutdown().await;
 }

@@ -1,0 +1,24 @@
+import { closed } from "./groupCreate";
+
+type Cancelled = { status: "cancelled" };
+export type CreateDatabaseBackupReceipt = Cancelled | { status: "created"; directorySynced: boolean };
+export type RestoreDatabaseBackupReceipt = Cancelled | { status: "restored"; directoryName: string; directorySynced: boolean };
+export type DatabaseBackupReceipt = CreateDatabaseBackupReceipt | RestoreDatabaseBackupReceipt;
+
+export interface NativeDatabaseBackup {
+  createDatabaseBackup(params: Record<string, never>): Promise<CreateDatabaseBackupReceipt>;
+  restoreDatabaseBackup(params: Record<string, never>): Promise<RestoreDatabaseBackupReceipt>;
+}
+
+const cancelled = (value: unknown) => closed(value, ["status"]) && value.status === "cancelled";
+
+export function validCreatedDatabaseBackup(value: unknown): value is CreateDatabaseBackupReceipt {
+  return cancelled(value) || closed(value, ["status", "directorySynced"])
+    && value.status === "created" && typeof value.directorySynced === "boolean";
+}
+
+export function validRestoredDatabaseBackup(value: unknown): value is RestoreDatabaseBackupReceipt {
+  return cancelled(value) || closed(value, ["status", "directoryName", "directorySynced"])
+    && value.status === "restored" && typeof value.directorySynced === "boolean"
+    && typeof value.directoryName === "string" && /^contact-hub-restored-[0-9a-f]{16}$/u.test(value.directoryName);
+}

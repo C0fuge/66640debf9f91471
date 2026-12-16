@@ -178,6 +178,10 @@ to `messages.send_album` for exactly one grouped transfer to the scheduled
 queue. The existing `send.album` and `send.schedule` capabilities still apply.
 The desktop requires stable Core and plugin API at least 1.20 for this path.
 
+Bundled MAX at stable API 1.20 also provides `media.download_bounded_http`
+for selected attachments whose platform metadata has no size. It uses the
+original complete HTTP response to prove the exact size before cache writes.
+
 ## 1. Model and vocabulary
 
 - **Core / host**: the Contact Hub process. It spawns plugins, owns the database
@@ -1354,6 +1358,13 @@ starting its byte transfer, then enforces the limit throughout the transfer.
 A size refusal must leave no published cache file or ready event. An absent
 or null maximum retains the ordinary acquisition behavior.
 
+With `media.download_bounded_http: true`, a bundled MAX connector can apply
+the same hard limit to the exact original photo, video, audio or selected
+album member when its metadata has no size. The complete HTTPS response must
+declare one positive `Content-Length` within the limit. The result gives the
+actual byte count, and a count mismatch or incomplete object cannot publish a
+cache file. A bounded album member also requires `media.attachments`.
+
 **`media.search`** (`media.search`) — params: `account_id`, `chat_id`, `topic_id?`,
 `kind: photo | video | music | voice | document | link | gif | round`, `query?:
 string`, `limit`, `cursor?`. result: `messages: [Message]`, `next_cursor?`.
@@ -2461,6 +2472,7 @@ conformance suite calls each one.
 | `history.fill_gap` | `history.fill_gap` | |
 | `media.download` | `media.download` | |
 | `media.download_bounded` | `max_bytes` on `media.download` | Boolean 1.19 capability for a verified native transfer limit. |
+| `media.download_bounded_http` | `max_bytes` on `media.download` | Boolean 1.20 MAX capability for a bounded original object with an exact HTTP size. |
 | `media.search` | `media.search` | `{kinds: [photo, video, music, voice, document, link]}` |
 | `avatars` | `avatars.download` | |
 

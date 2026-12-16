@@ -136,7 +136,7 @@ impl FileAdmissionScope {
 }
 
 #[cfg(target_os = "linux")]
-fn stable_scheduling_api(raw: &str, minimum_minor: u64) -> bool {
+pub(super) fn stable_minor_api(raw: &str, minimum_minor: u64) -> bool {
     ch_protocol::ApiVersion::parse(raw).is_ok_and(|version| {
         version.major == 1 && version.minor >= minimum_minor
             && (version.rest.is_empty() || version.rest.strip_prefix('+').is_some_and(|build| {
@@ -496,13 +496,14 @@ impl HostHandle {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn with_auto_download_commit<T>(&self, commit: impl FnOnce() -> Option<T>) -> Option<T> {
+    pub(crate) fn with_auto_download_commit<T>(&self, plugin: &str, commit: impl FnOnce(bool) -> Option<T>) -> Option<T> {
         // The metadata worker already owns the ingest connection. The writer
         // takes these guards first, so never wait for them from this side.
         let ghost = self.0.registry.ghost.try_lock().ok()?;
         if *ghost == Some(true) { return None; }
-        let _accounts = self.0.registry.plugins.try_lock().ok()?;
-        commit()
+        let accounts = self.0.registry.plugins.try_lock().ok()?;
+        let bundled = accounts.get(plugin).is_some_and(|entry| entry.launch_builtin && entry.info.builtin);
+        commit(bundled)
     }
 
     /// Set the host veto immediately and update every eligible original running
@@ -611,7 +612,7 @@ impl HostHandle {
 
     #[cfg(target_os = "linux")]
     fn supports_telegram_schedule(&self, plugin: &str, account: &str, minimum_minor: u64, capability: &str) -> bool {
-        if plugin != "telegram" || !stable_scheduling_api(ch_protocol::API_VERSION, minimum_minor)
+        if plugin != "telegram" || !stable_minor_api(ch_protocol::API_VERSION, minimum_minor)
             || self.connected_account_token(plugin, account).is_none()
         {
             return false;
@@ -619,7 +620,7 @@ impl HostHandle {
         let registry = self.0.registry.lock();
         let Some(entry) = registry.get(plugin) else { return false; };
         let PluginState::Running { api_version, capabilities, .. } = &entry.state else { return false; };
-        stable_scheduling_api(api_version, minimum_minor)
+        stable_minor_api(api_version, minimum_minor)
             && entry.info.manifest.as_ref().is_some_and(|manifest| manifest.api_version.as_str() == api_version.as_str())
             && ["send.schedule", capability].iter().all(|cap| {
                 matches!(capabilities.get(cap), Some(ch_protocol::Flag::Bool(true)))
@@ -1284,12 +1285,12 @@ mod directory_tests;
 #[cfg(all(test, target_os = "linux"))]
 #[test]
 fn scheduling_requires_the_feature_stable_api_version() {
-    assert!(!stable_scheduling_api("1.19.9", 20));
-    assert!(stable_scheduling_api("1.20.0", 20));
+    assert!(!stable_minor_api("1.19.9", 20));
+    assert!(stable_minor_api("1.20.0", 20));
     for version in ["1.19.0", "1.19.1+build.2", "1.20.0"] {
-        assert!(stable_scheduling_api(version, 19), "{version}");
+        assert!(stable_minor_api(version, 19), "{version}");
     }
     for version in ["1.18.9", "2.0.0", "1.19.0-rc.1", "1.20.0-dev+build", "1.19.0+", "1.19.0+bad..metadata"] {
-        assert!(!stable_scheduling_api(version, 19), "{version}");
+        assert!(!stable_minor_api(version, 19), "{version}");
     }
 }

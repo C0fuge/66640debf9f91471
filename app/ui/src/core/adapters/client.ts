@@ -12,6 +12,7 @@ import { validChatThumbnailDescriptor, validChatThumbnailParams } from "../chatT
 import { servicePinTarget, validServiceAction } from "../serviceActions";
 import { validChannelCommentRequest, validChannelCommentReceipt } from "../channelComments";
 import { validConversationRead, validReadScopeToken } from "../conversationRead";
+import { downloadDestinationMethods, validDownloadDestination, validDownloadDestinationParams, type DownloadDestinationMethod } from "../downloadDestination";
 import { validUnreadAttentionList, validUnreadAttentionParams } from "../unreadAttention";
 import { scheduledTime, validTextAcceptance } from "../textSchedule";
 import { validForwardBatchRequest, validForwardBatchResult, validForwardReview, validForwardSelectionReviewRequest, type ForwardBatchRequest, type ForwardReviewRequest } from "../messageForward";
@@ -64,16 +65,18 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 
 function validCacheUsage(value: unknown): boolean {
   const sizeKeys = ["thumbnailsBytes", "downloadsBytes", "profilePhotosBytes", "totalBytes"] as const;
+  const maxBytes = 18446744073709551615n;
   if (!closed(value, [...sizeKeys, "folders", "remaining"])
     || typeof value.remaining !== "number" || !Number.isSafeInteger(value.remaining) || value.remaining < 0
     || !Array.isArray(value.folders)) return false;
   const sizes: bigint[] = [];
   for (const key of sizeKeys) {
     const bytes = value[key];
-    if (typeof bytes !== "string" || !/^(0|[1-9]\d{0,19})$/.test(bytes) || BigInt(bytes) > 18446744073709551615n) return false;
+    if (typeof bytes !== "string" || !/^(0|[1-9]\d{0,19})$/.test(bytes) || BigInt(bytes) > maxBytes) return false;
     sizes.push(BigInt(bytes));
   }
-  return sizes[0] + sizes[1] + sizes[2] === sizes[3] && value.folders.every(folder =>
+  const indexed = sizes[0] + sizes[1] + sizes[2];
+  return sizes[3] >= (indexed > maxBytes ? maxBytes : indexed) && value.folders.every(folder =>
     closed(folder, ["accountId", "name"]) && pinnedAccount(folder.accountId) && typeof folder.name === "string")
     && new Set(value.folders.map(folder => folder.accountId)).size === value.folders.length;
 }
@@ -127,7 +130,7 @@ export function validInviteResult(value:unknown,pluginId?:string):value is {link
 export function validMemberInviteResult(value:unknown):value is {added:boolean} {
   return isObject(value)&&Object.keys(value).length===1&&Object.hasOwn(value,"added")&&typeof value.added==="boolean";
 }
-function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite = false, memberInvite = false, photoUpload = false): unknown {
+export function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite = false, memberInvite = false, photoUpload = false): unknown {
   if (isObject(reply)) {
     if (reply.ok === true && Object.hasOwn(reply, "value")) {
       if (memberInvite ? !validMemberInviteResult(reply.value) : invite ? !validInviteResult(reply.value) : nonreplayable && reply.value !== null) throw { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
@@ -192,6 +195,19 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   authorityAdmissions.add("setMaxChatFolderRules");
   function method<K extends keyof CoreOperations>(name: K) {
     const call=async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
+      if (downloadDestinationMethods.includes(name as DownloadDestinationMethod)) {
+        const method = name as DownloadDestinationMethod;
+        const writing = method !== "getDownloadDestination";
+        if (!validDownloadDestinationParams(method, params)) throw failure("invalid_request");
+        const unavailable = { ...failure("unavailable"), ...(writing ? { outcomeUnknown: true, retrySafe: false } : {}) };
+        let reply: unknown;
+        try { reply = await send({ method, params: structuredClone(params) } as CoreRequest); }
+        catch { throw unavailable; }
+        if (!closed(reply, ["ok", "value"]) && !closed(reply, ["ok", "error"])) throw unavailable;
+        const value = unpack(reply, writing);
+        if (!validDownloadDestination(value)) throw unavailable;
+        return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
+      }
       if (name === "sendChannelComment") {
         if (!validChannelCommentRequest(params)) throw { ...failure("invalid_request"), retrySafe: false };
         const input = structuredClone(params);
@@ -1001,6 +1017,10 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     saveAppPreferences: method("saveAppPreferences"),
     getCacheUsage: method("getCacheUsage"),
     clearMediaCache: method("clearMediaCache"),
+    getDownloadDestination: method("getDownloadDestination"),
+    chooseDownloadFolder: method("chooseDownloadFolder"),
+    clearDownloadFolder: method("clearDownloadFolder"),
+    setAskDownloadPath: method("setAskDownloadPath"),
     listRelationshipCategories: method("listRelationshipCategories"),
     saveRelationshipCategories: method("saveRelationshipCategories"),
     listPersonCategories: method("listPersonCategories"),

@@ -392,6 +392,21 @@ impl Registry {
         record.run.as_ref().map(CancellationToken::child_token)
     }
 
+    #[cfg(target_os = "linux")]
+    fn supports_bounded_max_http(&self, plugin: &str, observed: &Arc<ch_protocol::Capabilities>) -> bool {
+        if plugin != "max" || !super::handle::stable_minor_api(ch_protocol::API_VERSION, 20)
+            || !matches!(observed.get("media.download_bounded_http"), Some(ch_protocol::Flag::Bool(true)))
+        {
+            return false;
+        }
+        let state = self.lock();
+        let Some(entry) = state.get(plugin) else { return false; };
+        let PluginState::Running { api_version, capabilities, .. } = &entry.state else { return false; };
+        entry.launch_builtin && entry.info.builtin && Arc::ptr_eq(observed, capabilities)
+            && super::handle::stable_minor_api(api_version, 20)
+            && entry.info.manifest.as_ref().is_some_and(|manifest| manifest.api_version.as_str() == api_version.as_str())
+    }
+
     pub fn revoke_account_run(&self, plugin_id: &str, account_id: &str) {
         if let Some(record) = self
             .lock()
@@ -3578,6 +3593,7 @@ async fn handle_incoming(
                             let can_download = matches!(pid.as_str(), "telegram" | "max")
                                 && caps.has("media.download")
                                 && matches!(caps.get("media.download_bounded"), Some(ch_protocol::Flag::Bool(true)));
+                            let http_size = can_download && registry.supports_bounded_max_http(pid, &caps);
                             if !can_read && !can_download { return source; }
                             let ghost = registry.ghost.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                             let can_download = can_download && !registry.suppresses_activity(*ghost, pid, Some(account_id));
@@ -3593,7 +3609,7 @@ async fn handle_incoming(
                             source.read = storage.as_ref().filter(|_| can_read).map(|storage|
                                 crate::runtime::IncomingReadSource::capture(connected.clone(), storage.clone()));
                             source.media = storage.filter(|_| can_download).map(|storage| crate::runtime::auto_download::MediaDownloadSource {
-                                storage, connected, accepted_at: Instant::now(),
+                                storage, connected, accepted_at: Instant::now(), http_size,
                                 ghost: registry.auto_download_epoch.lock().unwrap_or_else(std::sync::PoisonError::into_inner).child_token(),
                             });
                         }

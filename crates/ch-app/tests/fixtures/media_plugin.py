@@ -1,4 +1,5 @@
 """Isolated stdlib media fixture: no SDK, platform network, sessions or credentials."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -41,11 +42,20 @@ def finish(frame):
     attachment = params.get("attachment_id")
     suffix = "-" + attachment.replace(":", "-") if attachment else ""
     path = (state if mode == "state-path" else cache) / (params["message_id"] + suffix + ".bin")
+    if mode.startswith("automatic-max-http"):
+        token = hashlib.sha256((params["message_id"] + suffix).encode()).hexdigest()[:32]
+        path = cache / "max-media" / f"{token}.bin"
+        path.parent.mkdir(exist_ok=True, mode=0o700)
     path.write_bytes(b"isolated attachment")
     ready = {"account_id": params["account_id"], "chat_id": params["chat_id"], "message_id": params["message_id"], "path": str(path)}
     if mode in ("before", "automatic", "automatic-held"):
         event("media.ready", ready)
     result = {"path": str(path), "bytes": 19}
+    if mode.startswith("automatic-max-http"):
+        if params["message_id"] == "152":
+            del result["bytes"]
+        elif params["message_id"] == "153":
+            result["bytes"] = 18
     if attachment:
         result["attachment_id"] = "photo:17" if attachment == "photo:18" else attachment
     write({"id": key, "result": {"path": 42} if mode == "malformed" else result})
@@ -74,6 +84,10 @@ def handle(frame):
         if mode.startswith("automatic"):
             api_version = "1.19.0"
             capabilities["media.download_bounded"] = True
+        if mode.startswith("automatic-max-http"):
+            api_version = "1.20.0"
+            capabilities["media.download_bounded_http"] = True
+            capabilities["media.attachments"] = True
         if mode == "album":
             capabilities["media.attachments"] = True
             api_version = "1.18.0"

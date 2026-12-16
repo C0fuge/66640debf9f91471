@@ -6,7 +6,7 @@ use ch_core::{
 };
 use ch_db::types::{ConversationRow, MediaFileRow, MessageRow};
 use std::fs::{self, File, FileTimes};
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::time::SystemTime;
 
 async fn fixture() -> App {
@@ -410,6 +410,76 @@ async fn read_waits_for_maintenance_and_honors_cancellation() {
     ));
     drop(slot);
     assert_eq!(read.await.unwrap()["totalBytes"], "0");
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn telegram_extra_usage_counts_only_private_cache_files_once() {
+    let app = fixture().await;
+    let root = app
+        .core
+        .host()
+        .config()
+        .cache_dir("owner")
+        .join("telegram-media");
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let shaped = |id, suffix| root.join(format!("000000000000400080000000{id:08x}.{suffix}"));
+    let gallery = shaped(1, "jpg");
+    let sticker = shaped(2, "webm");
+    let indexed = shaped(3, "jpg");
+    let wrong_suffix = shaped(4, "txt");
+    let unsafe_permissions = shaped(5, "png");
+    let unsupported_index_kind = shaped(6, "webp");
+    let outside = root.parent().unwrap().join("unrelated");
+    let unknown = root.join("notes.jpg");
+    for (path, size) in [
+        (&gallery, 19),
+        (&sticker, 23),
+        (&indexed, 31),
+        (&wrong_suffix, 41),
+        (&unsafe_permissions, 43),
+        (&unsupported_index_kind, 47),
+        (&outside, 53),
+        (&unknown, 59),
+    ] {
+        make_file(path, size, 1);
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    fs::set_permissions(&unsafe_permissions, fs::Permissions::from_mode(0o644)).unwrap();
+    let symlinked = shaped(7, "jpg");
+    let hardlinked = shaped(8, "jpg");
+    symlink(&outside, &symlinked).unwrap();
+    fs::hard_link(&outside, &hardlinked).unwrap();
+    let indexed_path = indexed.clone();
+    app.core
+        .ingest()
+        .with_ingest(move |ingest| {
+            let conn = ingest.db().conn();
+            index(conn, &indexed_path, "owner", "thumb", None);
+            index(conn, &unsupported_index_kind, "owner", "unknown", None);
+        })
+        .await
+        .unwrap();
+
+    let usage = get_usage(&app).await;
+    assert_eq!(usage["thumbnailsBytes"], "31");
+    assert_eq!(usage["totalBytes"], "73");
+    let cleared = clear(&app, "thumbnails").await;
+    assert_eq!(cleared["thumbnailsBytes"], "0");
+    assert_eq!(cleared["totalBytes"], "42");
+    assert!(!indexed.exists());
+    for path in [
+        gallery,
+        sticker,
+        wrong_suffix,
+        unsafe_permissions,
+        outside,
+        unknown,
+        symlinked,
+        hardlinked,
+    ] {
+        assert!(path.exists());
+    }
     app.shutdown().await;
 }
 

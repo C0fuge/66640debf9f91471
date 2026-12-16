@@ -9,6 +9,8 @@ use tokio_util::sync::CancellationToken;
 mod save_dialog;
 #[cfg(target_os = "linux")]
 mod cached_media;
+#[cfg(target_os = "linux")]
+mod database_backup;
 mod launch;
 #[cfg(target_os = "linux")]
 mod tray;
@@ -84,6 +86,7 @@ fn main() {
     let builder=builder.invoke_handler(tauri::generate_handler![
         core_request, clear_history_request, take_notification_open, tray::escape_to_tray, cached_media::cached_media_bytes, cached_media::copy_cached_image,
         cached_media::show_cached_media_folder, cached_media::show_account_cache_folder,
+        database_backup::database_backup_request,
         native_file_drop::native_file_drop_document, native_file_drop::arm_native_file_drop, native_file_drop::disarm_native_file_drop,
         native_file_drop::stage_native_file_drop, native_file_drop::discard_native_file_drop_batch,
         native_file_drop::set_native_file_paste_focus,
@@ -120,7 +123,8 @@ fn main() {
             if !is_demo {
                 let provider = Arc::new(save_dialog::PortalSaveDialog::with_locale(app.dialog_locale()));
                 app.set_save_dialog(provider.clone());
-                app.set_open_file_dialog(provider);
+                app.set_open_file_dialog(provider.clone());
+                app.set_folder_dialog(provider);
             }
             let mut rx=app.subscribe_renderer();
             let stop=app.shutdown_signal();

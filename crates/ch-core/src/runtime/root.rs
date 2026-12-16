@@ -26,6 +26,8 @@ pub const DB_FILE: &str = "hub.db";
 // SQLite descriptors. Fields close in order; directory ownership drops last.
 struct StartupDatabase {
     ingest:Db,accounts:Db,proof:Option<Db>,
+    #[cfg(target_os = "linux")]
+    backup_source: Option<Arc<ch_db::backup::LiveDatabase>>,
     #[cfg(target_os="linux")]
     _directory:Option<Arc<super::DataDirectoryLock>>,
 }
@@ -146,6 +148,8 @@ pub struct Core {
     accounts: Accounts,
     bus: ChangeBus,
     sink: Arc<IngestSink>,
+    #[cfg(target_os = "linux")]
+    backup_source: Option<Arc<ch_db::backup::LiveDatabase>>,
     managed_proofs: ManagedProofWriter,
     #[cfg(target_os = "linux")]
     logical_owners: super::LogicalOwners,
@@ -208,6 +212,7 @@ impl Core {
         #[cfg(target_os="linux")]
         let startup_directory=directory.clone();
         let StartupDatabase {ingest:ingest_db,accounts:accounts_db,proof:proof_db,
+            #[cfg(target_os = "linux")] backup_source,
             #[cfg(target_os="linux")] _directory:_database_directory} =
             tokio::task::spawn_blocking(move || -> Result<StartupDatabase> {
                 // The actual worker retains genuine ownership through all its
@@ -216,8 +221,18 @@ impl Core {
                 if let Some(directory)=&startup_directory {directory.check_for(&startup_config.data_dir)?;}
                 std::fs::create_dir_all(&startup_config.data_dir)?;
                 std::fs::create_dir_all(&startup_config.user_plugins_dir)?;
+                #[cfg(target_os = "linux")]
+                let backup_source = (|| {
+                    let directory = startup_directory.as_ref()?;
+                    let root = startup_config.data_dir.canonicalize().ok()?;
+                    directory.check_for(&root).ok()?;
+                    ch_db::backup::LiveDatabase::open_or_create(&root.join(DB_FILE)).ok()
+                })();
                 // The first open migrates; the second finds the schema current.
                 let a = Db::open(&p)?;
+                #[cfg(target_os = "linux")]
+                let backup_source = backup_source
+                    .filter(|source| source.check_connection(a.conn()).is_ok());
                 // Before constructing Host/Accounts or spawning any background task.
                 #[cfg(not(target_os = "linux"))]
                 require_unmanaged_startup(&a)?;
@@ -249,7 +264,12 @@ impl Core {
                     }
                     directory.check_for(&startup_config.data_dir)?;
                 }
+                #[cfg(target_os = "linux")]
+                let backup_source = backup_source
+                    .filter(|source| source.check_connection(a.conn()).is_ok())
+                    .map(Arc::new);
                 Ok(StartupDatabase {ingest:a,accounts:b,proof:c,
+                    #[cfg(target_os = "linux")] backup_source,
                     #[cfg(target_os="linux")] _directory:startup_directory})
             })
             .await??;
@@ -334,6 +354,8 @@ impl Core {
             accounts,
             bus,
             sink,
+            #[cfg(target_os = "linux")]
+            backup_source,
             managed_proofs,
             #[cfg(target_os = "linux")]
             logical_owners,
@@ -408,6 +430,13 @@ impl Core {
     /// The ingest sink: the main writer, for core-initiated effects.
     pub fn ingest(&self) -> &Arc<IngestSink> {
         &self.sink
+    }
+
+    /// The named database identity captured when the bound Core opened ingest.
+    /// A snapshot must use the existing connection in `ingest().with_ingest`.
+    #[cfg(target_os = "linux")]
+    pub fn backup_source(&self) -> Option<Arc<ch_db::backup::LiveDatabase>> {
+        self.backup_source.clone()
     }
 
     /// Native, bounded FULL transaction writer. This grants no file or send authority.

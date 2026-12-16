@@ -3,13 +3,13 @@ use super::{
     App, Chat, Failure, Invalidation, Result, RevisionScope, SOUND_WHITESPACE, Thread,
     check_binding, read_chat, scope_revision, valid_revision, validated,
 };
-use crate::FileImportOrigin;
+use crate::{FileImportOrigin, file_dialog::chooser_veto};
 use ch_core::runtime::{AccountStorageBinding, AccountStorageObservation};
 use ch_db::rusqlite::params;
 use futures_util::FutureExt;
 use serde_json::{Value, json};
 use std::{fs::OpenOptions, io::Read, path::Path, time::Duration};
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 struct SoundState {
@@ -84,17 +84,6 @@ pub(super) fn check_mutation(thread: &Thread, expected_revision: &str) -> Result
         return Err(Failure::Invalid);
     }
     Ok(())
-}
-
-pub(super) async fn chooser_veto(changes: &mut broadcast::Receiver<Invalidation>) -> Failure {
-    loop {
-        match changes.recv().await {
-            Ok(Invalidation::AppLockChanged) => return Failure::Locked,
-            Ok(Invalidation::StorageUnavailable) => return Failure::StorageUnavailable,
-            Err(_) => return Failure::Unavailable,
-            Ok(_) => {}
-        }
-    }
 }
 
 impl App {

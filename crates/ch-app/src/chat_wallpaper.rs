@@ -2,12 +2,13 @@
 use super::{
     App, Chat, Failure, Invalidation, Result, RevisionScope, Thread, check_binding, read_chat,
     scope_revision,
-    sound::{check_mutation, chooser_veto},
+    sound::check_mutation,
     validated,
 };
 use crate::{
     FileImportOrigin,
     cached_media::{STATIC_IMAGE_MAX_BYTES, static_image_mime},
+    file_dialog::chooser_veto,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ch_core::runtime::{AccountStorageBinding, AccountStorageObservation};

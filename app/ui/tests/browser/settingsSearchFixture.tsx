@@ -1,6 +1,9 @@
 import { createRoot } from "react-dom/client";
 import { createClient } from "../../src/core/adapters/client";
+import { createNativeClient } from "../../src/core/adapters/native";
 import type { AppPreferences, CacheCategory, CacheUsage, CoreChange, CoreClient, CoreRequest, Inventory } from "../../src/core";
+import type { DownloadDestination } from "../../src/core/downloadDestination";
+import type { NativeDatabaseBackup } from "../../src/core/databaseBackup";
 import { useLocale } from "../../src/i18n";
 import { AppSettings } from "../../src/preferences/AppSettings";
 import { PreferencesProvider, useAppPreferences } from "../../src/preferences/PreferencesProvider";
@@ -18,14 +21,22 @@ const inventory: Inventory = {
   composerAccess: { chooseFile: false },
 };
 let preferences = defaultPreferencesView();
+const storageOptions = new URLSearchParams(location.search);
+if (storageOptions.has("ru")) preferences.preferences.locale = "ru";
+let download: DownloadDestination = { askEveryTime: true, folder: null, chooseFolder: !storageOptions.has("browserStorage") };
+let chooseDownloadOutcome: "choose" | "cancel" | "fail" = "choose";
+let backupOutcome: "success" | "cancel" | "fail" | "unsynced" | "lost" = "success";
+const backupCalls: { method: keyof NativeDatabaseBackup; params: Record<string, never> }[] = [];
 const cacheColumns = { thumbnails: "thumbnailsBytes", downloads: "downloadsBytes", profilePhotos: "profilePhotosBytes" } as const;
+const extraCacheBytes = 512 * 1024;
 const cacheUsage: CacheUsage = {
   thumbnailsBytes: "1024", downloadsBytes: "2097152", profilePhotosBytes: "32",
-  totalBytes: "2098208", folders: [{ accountId: "private-alpha", name: "Synthetic account" }], remaining: 0,
+  totalBytes: String(1024 + 2097152 + 32 + extraCacheBytes),
+  folders: [{ accountId: "private-alpha", name: "Synthetic account" }], remaining: 0,
 };
 function clearCache(category: CacheCategory) {
   cacheUsage[cacheColumns[category]] = "0";
-  cacheUsage.totalBytes = String(Object.values(cacheColumns).reduce((total, key) => total + Number(cacheUsage[key]), 0));
+  cacheUsage.totalBytes = String(Object.values(cacheColumns).reduce((total, key) => total + Number(cacheUsage[key]), extraCacheBytes));
   return cacheUsage;
 }
 function publish(change: Partial<AppPreferences>) {
@@ -33,12 +44,35 @@ function publish(change: Partial<AppPreferences>) {
   listeners.forEach(listener => listener({ kind: "preferences" }));
 }
 const ok = (value: unknown) => ({ ok: true, value: structuredClone(value) });
+const nativeBackup = createNativeClient(async (command, args) => {
+  if (command !== "database_backup_request" || Object.keys(args).length !== 1 || typeof args.raw !== "string") throw Error("Unexpected native backup command");
+  const call = JSON.parse(args.raw) as (typeof backupCalls)[number];
+  backupCalls.push(call);
+  if (backupOutcome === "lost") throw Error("Synthetic lost acknowledgement");
+  if (backupOutcome === "fail") return { ok: false, error: { code: "unavailable" } };
+  if (backupOutcome === "cancel") return ok({ status: "cancelled" });
+  const directorySynced = backupOutcome !== "unsynced";
+  return call.method === "createDatabaseBackup" ? ok({ status: "created", directorySynced })
+    : ok({ status: "restored", directoryName: "contact-hub-restored-0123456789abcdef", directorySynced });
+});
 const adapted = createClient(async request => {
   calls.push(request);
   switch (request.method) {
     case "inventory": return ok(inventory);
     case "getCacheUsage": return ok(cacheUsage);
     case "clearMediaCache": return ok(clearCache(request.params.category));
+    case "getDownloadDestination": return ok(download);
+    case "chooseDownloadFolder": {
+      if (chooseDownloadOutcome === "fail") return { ok: false, error: { code: "unavailable" } };
+      if (chooseDownloadOutcome === "choose") download = { ...download, folder: { name: "Fixture <downloads>", available: true } };
+      return ok(download);
+    }
+    case "clearDownloadFolder":
+      download = { ...download, folder: null };
+      return ok(download);
+    case "setAskDownloadPath":
+      download = { ...download, askEveryTime: request.params.enabled };
+      return ok(download);
     case "getAppPreferences": return ok(preferences);
     case "saveAppPreferences": {
       if (request.params.expectedRevision !== preferences.revision) return { ok: false, error: { code: "conflict" } };
@@ -51,18 +85,31 @@ const adapted = createClient(async request => {
     default: return { ok: false, error: { code: "unsupported" } };
   }
 }, async listener => { listeners.add(listener); return () => { listeners.delete(listener); }; });
-const withoutExtras = new URLSearchParams(location.search).has("withoutExtras");
+const withoutExtras = storageOptions.has("withoutExtras");
 const folderOpens: string[] = [];
+const destinationOps = storageOptions.has("desktopStorage") ? adapted : {
+  ...adapted, getDownloadDestination: undefined, chooseDownloadFolder: undefined, clearDownloadFolder: undefined, setAskDownloadPath: undefined,
+};
+const backupOps = storageOptions.has("desktopStorage") && !storageOptions.has("browserStorage") ? {
+  createDatabaseBackup: nativeBackup.createDatabaseBackup, restoreDatabaseBackup: nativeBackup.restoreDatabaseBackup,
+} : {};
 const client: CoreClient = withoutExtras ? {
-  ...adapted, getGhostMode: undefined, setGhostMode: undefined,
+  ...destinationOps, getGhostMode: undefined, setGhostMode: undefined,
   listRelationshipCategories: undefined, saveRelationshipCategories: undefined,
   getCacheUsage: undefined, clearMediaCache: undefined,
-} : { ...adapted, async showAccountCacheFolder(accountId) { folderOpens.push(accountId); } };
+} : { ...destinationOps, ...backupOps, async showAccountCacheFolder(accountId) { folderOpens.push(accountId); } };
 Object.assign(window, { settingsSearchFixture: {
   calls: () => structuredClone(calls),
   folderOpens: () => [...folderOpens],
   preferences: () => structuredClone(preferences),
   externalPreferences: publish,
+  chooseDownloadOutcome: (outcome: typeof chooseDownloadOutcome) => { chooseDownloadOutcome = outcome; },
+  backupOutcome: (outcome: typeof backupOutcome) => { backupOutcome = outcome; },
+  backupCalls: () => structuredClone(backupCalls),
+  markDownloadUnavailable: () => {
+    if (download.folder) download = { ...download, folder: { ...download.folder, available: false } };
+    listeners.forEach(listener => listener({ kind: "preferences" }));
+  },
 } });
 
 function Harness() {

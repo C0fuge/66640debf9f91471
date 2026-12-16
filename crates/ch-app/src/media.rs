@@ -31,6 +31,11 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all="camelCase")]
 pub(crate) enum Kind { Download, Save }
+
+pub(crate) enum StartKind {
+    Download,
+    Save { choose_destination: bool },
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all="camelCase")]
 enum State { Queued, Running, Choosing, Committing, Cancelling, Succeeded, Failed, Cancelled, Unknown }
@@ -60,6 +65,7 @@ struct Target { owner:AccountRow, row:MessageRow, media:Media, attachment_kind:O
 struct Job {
     seq:u64, plugin:String, conversation:i64, row:i64, fingerprint:Mutex<Option<Media>>,
     snapshot:Mutex<Snapshot>, cancel:CancellationToken, wire:Arc<OnceLock<i64>>,
+    choose_destination: bool,
     // 0=precommit, 1=cancel won, 2=commit won. No lock is held over filesystem IO.
     phase:AtomicU8, manager:Weak<MediaJobs>,
 }
@@ -74,6 +80,11 @@ pub(crate) struct MediaJobs {
     pub(crate) cache_dirty: Arc<tokio::sync::Notify>,
     #[cfg(target_os = "linux")]
     preferences: Arc<crate::preferences::Service>,
+    // Serializes persisted destination edits with the exact default-file link.
+    #[cfg(target_os = "linux")]
+    pub(crate) destination_policy: Arc<Mutex<()>>,
+    #[cfg(all(test, target_os = "linux"))]
+    before_default_claim: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 #[cfg(target_os = "linux")]
 pub(crate) struct ExportDestination {
@@ -175,7 +186,9 @@ impl MediaJobs {
             #[cfg(target_os = "linux")] automatic: automatic::Downloads::default(),
             #[cfg(target_os = "linux")]
             cache_dirty: Arc::new(tokio::sync::Notify::new()),
-            #[cfg(target_os = "linux")] preferences }))
+            #[cfg(target_os = "linux")] preferences,
+            #[cfg(target_os = "linux")] destination_policy: Arc::default(),
+            #[cfg(all(test, target_os = "linux"))] before_default_claim: Mutex::default() }))
     }
     pub(crate) fn save_available(&self)->bool { lock(&self.provider).is_some() && !self.closed.load(Ordering::Acquire) }
     #[cfg(target_os = "linux")]
@@ -190,6 +203,10 @@ impl MediaJobs {
         }))
     }
     pub(crate) fn install(&self,provider:Arc<dyn SaveDialog>) { *lock(&self.provider)=Some(provider); }
+    #[cfg(target_os = "linux")]
+    pub(crate) fn save_dialog(&self) -> Option<Arc<dyn SaveDialog>> {
+        lock(&self.provider).clone()
+    }
     fn target(db:&Db,thread:&Thread,id:&str,attachment_id:Option<&str>)->Result<Target> {
         let owner=ch_db::get_account(db.conn(),&thread.account_id)?.ok_or(Failure::Missing)?;
         if !owner.enabled { return Err(Failure::Unavailable); }
@@ -268,13 +285,17 @@ impl MediaJobs {
 impl App {
     /// Setup-only native injection. Never exposed as an application operation.
     pub fn set_save_dialog(&mut self,provider:Arc<dyn SaveDialog>) { self.media.install(provider); }
-    pub(crate) async fn start_media(&self,thread:Thread,message_id:String,attachment_id:Option<String>,session_id:String,request_key:String,kind:Kind)->Result<Value> {
+    pub(crate) async fn start_media(&self,thread:Thread,message_id:String,attachment_id:Option<String>,session_id:String,request_key:String,start:StartKind)->Result<Value> {
+        let (kind, choose_destination) = match start {
+            StartKind::Download => (Kind::Download, false),
+            StartKind::Save { choose_destination } => (Kind::Save, choose_destination),
+        };
         if !valid_thread(&thread)||!is_valid_id(&message_id)||!valid_key(&request_key)||session_id!=self.media.session
             || attachment_id.as_deref().is_some_and(|id| !album::valid_id(id)) { return Err(Failure::Invalid); }
         let owner=self.account(&thread.account_id).await?;
         { let l=lock(&self.media.ledger); if let Some(seq)=l.keys.get(&request_key) {
             let job=l.entries.get(seq).ok_or(Failure::Internal)?; let s=job.snapshot();
-            if s.thread!=thread||s.message_id!=message_id||s.attachment_id!=attachment_id||s.kind!=kind||job.plugin!=owner.plugin_id { return Err(Failure::Invalid); }
+            if s.thread!=thread||s.message_id!=message_id||s.attachment_id!=attachment_id||s.kind!=kind||job.choose_destination!=choose_destination||job.plugin!=owner.plugin_id { return Err(Failure::Invalid); }
             return Ok(json!(s));
         } }
         let t=thread.clone(); let id=message_id.clone(); let selected=attachment_id.clone();
@@ -288,7 +309,7 @@ impl App {
         let (automatic_handoff, handoff_run, initially_uncached);
         let job={ let mut l=lock(&self.media.ledger);
             // A duplicate may have arrived during the asynchronous DB read.
-            if let Some(seq)=l.keys.get(&request_key) { let j=l.entries.get(seq).ok_or(Failure::Internal)?; let s=j.snapshot(); if s.thread!=thread||s.message_id!=message_id||s.attachment_id!=attachment_id||s.kind!=kind||j.plugin!=owner.plugin_id { return Err(Failure::Invalid); } return Ok(json!(s)); }
+            if let Some(seq)=l.keys.get(&request_key) { let j=l.entries.get(seq).ok_or(Failure::Internal)?; let s=j.snapshot(); if s.thread!=thread||s.message_id!=message_id||s.attachment_id!=attachment_id||s.kind!=kind||j.choose_destination!=choose_destination||j.plugin!=owner.plugin_id { return Err(Failure::Invalid); } return Ok(json!(s)); }
             let target=target?;
             if self.media.closed.load(Ordering::Acquire) { return Err(Failure::Unavailable); }
             if l.keys.len()>=MAX_KEYS || l.active.len()>=MAX_ACTIVE || kind==Kind::Save&&l.native_busy { return Err(Failure::Conflict); }
@@ -307,7 +328,7 @@ impl App {
                 initially_uncached = target.media.path.is_none();
             }
             let seq=l.entries.len() as u64+1; let snapshot=Snapshot {id:format!("{}-{seq}",self.media.session),session_id:session_id.clone(),request_key:request_key.clone(),thread,message_id,attachment_id,kind,state:State::Queued,cancel_requested:false,done_bytes:None,total_bytes:None,error:None};
-            let job=Arc::new(Job {seq,plugin:target.owner.plugin_id,conversation:target.row.conversation_id,row:target.row.id,fingerprint:Mutex::new(Some(fingerprint(target.media))),snapshot:Mutex::new(snapshot),cancel:self.media.stop.child_token(),wire:Arc::new(OnceLock::new()),phase:AtomicU8::new(0),manager:Arc::downgrade(&self.media)});
+            let job=Arc::new(Job {seq,plugin:target.owner.plugin_id,conversation:target.row.conversation_id,row:target.row.id,fingerprint:Mutex::new(Some(fingerprint(target.media))),snapshot:Mutex::new(snapshot),choose_destination,cancel:self.media.stop.child_token(),wire:Arc::new(OnceLock::new()),phase:AtomicU8::new(0),manager:Arc::downgrade(&self.media)});
             l.keys.insert(request_key,seq); l.entries.insert(seq,job.clone()); l.active.insert(seq); if kind==Kind::Save { l.native_busy=true; } job
         };
         let answer=json!(job.snapshot()); job.notify();
@@ -435,11 +456,13 @@ impl Worker {
         }
         let j=job.clone();
         let applied=self.core.ingest().with_ingest(move|ing|->Result<Option<Applied>> {
+            #[cfg(target_os = "linux")]
+            let bundled = bundled.as_ref().filter(|_| bundle_host.bundled_cache_writer(&j.plugin));
             let tx = ing.db().transaction()?;
             let original = MediaJobs::checked(ing.db(),&j)?;
             if original.attachment_kind.is_some() && j.cancel.is_cancelled() { return Err(Failure::Conflict); }
             let applied = adopt_download(ing, &tx, original, &s.thread, result.path, &file,
-                #[cfg(target_os = "linux")] bundled.as_ref().map(|run| (&bundle_host, run)))?;
+                #[cfg(target_os = "linux")] bundled)?;
             tx.commit().map_err(ch_db::Error::from)?;
             drop(file);
             Ok(applied)
@@ -469,7 +492,18 @@ impl Worker {
         let opened=tokio::task::spawn_blocking(move||CacheRead::open(&core,directory,&root,&PathBuf::from(path))).await;
         let source=match opened {Ok(Ok(f))=>f,Ok(Err(e))=>{job.finish(State::Failed,Some(cache_error(e)),true);return;},Err(_)=>{job.finish(State::Failed,Some(JobError::new("internal","internal")),true);return;}};
         if job.cancel.is_cancelled() {job.finish(State::Cancelled,None,true);return;}
-        let Some(provider)=self.provider else {job.finish(State::Failed,Some(JobError::new("unsupported","unavailable")),true);return;};
+        #[cfg(target_os="linux")]
+        let source = if let Some(folder) = self.default_folder(&job).await {
+            if !job.set_state(State::Running) { job.finish(State::Cancelled, None, true); return; }
+            job.notify();
+            match self.copy_to(&job, source, SaveDestination::Default(folder, name.clone())).await {
+                Ok((source, Err(SaveFileError::DefaultUnavailable))) => source,
+                result => { finish_save(&job, result); return; }
+            }
+        } else {
+            source
+        };
+        let Some(provider)=self.provider.as_ref() else {job.finish(State::Failed,Some(JobError::new("unsupported","unavailable")),true);return;};
         if !job.set_state(State::Choosing){job.finish(State::Cancelled,None,true);return;}job.notify();
         let (tx,mut rx)=oneshot::channel();
         provider.choose(name,Box::new(move|result|{let _=tx.send(result);}));
@@ -483,61 +517,131 @@ impl Worker {
         if job.cancel.is_cancelled()||self.closed.load(Ordering::Acquire){job.finish(State::Cancelled,None,true);return;}
         let destination=match answer {Ok(Some(p))=>p,Ok(None)=>{job.finish(State::Cancelled,None,true);return;},Err(_)=>{job.finish(State::Failed,Some(JobError::new("unavailable","unavailable")),true);return;}};
         if !job.set_state(State::Running){job.finish(State::Cancelled,None,true);return;}job.notify();
-        let j=job.clone();let closed=self.closed;let weak=job.manager.clone();
-        #[cfg(target_os="linux")]
-        let mutations=self.core.stage_mutations();
-        let copied=tokio::task::spawn_blocking(move||{
-            // Capture the entire wrapper, not just its file field: precise
-            // closure capture must not leave its scope in the async waiter.
-            let mut source=source;
-            let directory=source._directory.clone();
-            #[cfg(target_os="linux")]
-            directory.0.check_for(&source.owner_root).map_err(|_|SaveFileError::SourceChanged)?;
-            #[cfg(target_os="linux")]
-            let owner_root=source.owner_root.clone();
-            // A native destination may be anywhere, including the configured
-            // accounts tree. Invalidate before the first destination probe and
-            // retain through actual destination handles closing in publish().
-            #[cfg(target_os="linux")]
-            let _mutation=mutations.begin().map_err(|_|SaveFileError::Unavailable)?;
-            let cancel_job=j.clone();let progress_job=j.clone();let commit_job=j.clone();
-            save_file::publish(&mut source.file,&destination,MAX_CACHE_FILE_BYTES,
-                move||cancel_job.cancel.is_cancelled()||closed.load(Ordering::Acquire),
-                move|done,total|{let mut s=lock(&progress_job.snapshot);s.done_bytes=Some(done.to_string());s.total_bytes=Some(total.to_string());let account=s.thread.account_id.clone();drop(s);if let Some(m)=progress_job.manager.upgrade(){lock(&m.ledger).progress_dirty.insert(account);}},
-                move||{
-                    // Recheck before the separate publication decision. No DB
-                    // mutex is held during this real filesystem observation.
-                    #[cfg(target_os="linux")]
-                    if directory.0.check_for(&owner_root).is_err() {return false;}
-                    #[cfg(not(target_os="linux"))]
-                    let _directory=directory;
-                    let Some(manager)=weak.upgrade()else{return false;};commit_job.begin_commit(&manager)
-                })
-        }).await;
-        match copied {
-            Ok(Ok(_))=>job.finish(State::Succeeded,None,true),
-            Ok(Err(SaveFileError::Cancelled))=>{if job.cancel.is_cancelled(){job.finish(State::Cancelled,None,true);}else{job.finish(State::Failed,Some(JobError::new("conflict","changed")),true);}},
-            Ok(Err(SaveFileError::OutcomeUnknown))|Err(_)=>job.finish(State::Unknown,Some(JobError::unknown()),true),
-            Ok(Err(error))=>job.finish(State::Failed,Some(match error {
-                SaveFileError::Conflict=>JobError::new("conflict","destinationExists"),SaveFileError::SourceChanged=>JobError::new("conflict","changed"),SaveFileError::TooLarge=>JobError::new("conflict","tooLarge"),SaveFileError::Unavailable=>JobError::new("unsupported","unsupportedDestination"),_=>JobError::new("internal","internal")}),true),
-        }
+        let result = self.copy_to(&job, source, SaveDestination::Native(destination)).await;
+        finish_save(&job, result);
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn default_folder(&self, job: &Job) -> Option<crate::download_destination::DefaultFolder> {
+        if job.choose_destination { return None; }
+        let db = self.db.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::download_destination::Stored::read(lock(&db).conn()).ok()?.default_folder()
+        }).await.ok().flatten()
+    }
+
+    async fn copy_to(
+        &self, job: &Arc<Job>, source: CacheRead, destination: SaveDestination,
+    ) -> CopyResult {
+        let job = job.clone();
+        let closed = self.closed.clone();
+        #[cfg(target_os = "linux")]
+        let (mutations, private) = (self.core.stage_mutations(), crate::download_destination::private_roots(&self.core));
+        #[cfg(target_os = "linux")]
+        let (policy, db) = (job.manager.upgrade().map(|manager| manager.destination_policy.clone()), self.db.clone());
+        tokio::task::spawn_blocking(move || {
+            // The held cache scope and directory remain on the actual worker.
+            let mut source = source;
+            let directory = source._directory.clone();
+            let result = (|| {
+                #[cfg(target_os = "linux")]
+                directory.0.check_for(&source.owner_root).map_err(|_| SaveFileError::SourceChanged)?;
+                #[cfg(target_os = "linux")]
+                let owner_root = source.owner_root.clone();
+                // One-off native destinations can be in the accounts tree.
+                // Keep the existing mutation fence through destination close.
+                #[cfg(target_os = "linux")]
+                let _mutation = mutations.begin().map_err(|_| SaveFileError::Unavailable)?;
+                let cancelled = || job.cancel.is_cancelled() || closed.load(Ordering::Acquire);
+                let progress = |done: u64, total: u64| {
+                    let mut snapshot = lock(&job.snapshot);
+                    snapshot.done_bytes = Some(done.to_string());
+                    snapshot.total_bytes = Some(total.to_string());
+                    let account = snapshot.thread.account_id.clone();
+                    drop(snapshot);
+                    if let Some(manager) = job.manager.upgrade() {
+                        lock(&manager.ledger).progress_dirty.insert(account);
+                    }
+                };
+                let begin_commit = || {
+                    #[cfg(target_os = "linux")]
+                    if directory.0.check_for(&owner_root).is_err() { return false; }
+                    #[cfg(not(target_os = "linux"))]
+                    let _directory = directory;
+                    let Some(manager) = job.manager.upgrade() else { return false; };
+                    job.begin_commit(&manager)
+                };
+                match destination {
+                    SaveDestination::Native(path) => save_file::publish(
+                        &mut source.file, &path, MAX_CACHE_FILE_BYTES, cancelled, progress, begin_commit,
+                    ),
+                    #[cfg(target_os = "linux")]
+                    SaveDestination::Default(folder, name) => save_file::publish_in_folder(
+                        &mut source.file, &folder.selection, &name, &private, cancelled, progress, || {
+                            #[cfg(test)]
+                            if let Some(manager) = job.manager.upgrade() {
+                                let checkpoint = lock(&manager.before_default_claim).take();
+                                if let Some(checkpoint) = checkpoint { checkpoint(); }
+                            }
+                            let policy = policy.as_ref().ok_or(SaveFileError::Cancelled)?;
+                            let claim = lock(policy);
+                            if cancelled() { return Err(SaveFileError::Cancelled); }
+                            if !folder.is_current(lock(&db).conn()).map_err(|_| SaveFileError::Unavailable)? {
+                                return Err(SaveFileError::DefaultUnavailable);
+                            }
+                            begin_commit().then_some(claim).ok_or(SaveFileError::Cancelled)
+                        },
+                    ),
+                }
+            })();
+            (source, result)
+        }).await
     }
 }
+
+enum SaveDestination {
+    Native(PathBuf),
+    #[cfg(target_os = "linux")]
+    Default(crate::download_destination::DefaultFolder, String),
+}
+
+type CopyResult = std::result::Result<(CacheRead, std::result::Result<u64, SaveFileError>), tokio::task::JoinError>;
+
+fn finish_save(job: &Job, copied: CopyResult) {
+    match copied.map(|(_, result)| result) {
+        Ok(Ok(_)) => job.finish(State::Succeeded, None, true),
+        Ok(Err(SaveFileError::Cancelled)) => {
+            if job.cancel.is_cancelled() { job.finish(State::Cancelled, None, true); }
+            else { job.finish(State::Failed, Some(JobError::new("conflict", "changed")), true); }
+        }
+        Ok(Err(SaveFileError::OutcomeUnknown)) | Err(_) => job.finish(State::Unknown, Some(JobError::unknown()), true),
+        Ok(Err(error)) => job.finish(State::Failed, Some(match error {
+            SaveFileError::Conflict => JobError::new("conflict", "destinationExists"),
+            SaveFileError::SourceChanged => JobError::new("conflict", "changed"),
+            SaveFileError::TooLarge => JobError::new("conflict", "tooLarge"),
+            SaveFileError::Unavailable => JobError::new("unsupported", "unsupportedDestination"),
+            _ => JobError::new("internal", "internal"),
+        }), true),
+    }
+}
+
 fn cache_error(error:CacheFileError)->JobError { match error {CacheFileError::TooLarge=>JobError::new("conflict","tooLarge"),CacheFileError::Changed=>JobError::new("conflict","changed"),CacheFileError::Unsupported=>JobError::new("unsupported","unsafeCache"),CacheFileError::Cancelled=>JobError::new("unavailable","unavailable"),_=>JobError::new("not_found","unsafeCache")} }
 fn suggested_name(name:Option<&str>)->String {
     let clean:String=name.unwrap_or("").chars().filter(|c|!c.is_control()&&!matches!(*c,'/'|'\\'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')).take(100).collect();
-    let clean=clean.trim_matches(|c:char|c=='.'||c.is_whitespace());if clean.is_empty(){"attachment".into()}else{clean.into()}
+    let clean = clean.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    let end = clean.floor_char_boundary(240.min(clean.len()));
+    if clean.is_empty() { "attachment".into() } else { clean[..end].into() }
 }
 
 fn adopt_download(
     ingest: &ch_core::ingest::Ingest, tx: &ch_db::Transaction<'_>, target: Target, thread: &Thread,
     path: String, file: &CacheRead,
-    #[cfg(target_os = "linux")] bundled: Option<(&ch_core::host::HostHandle, &CancellationToken)>,
+    #[cfg(target_os = "linux")] bundled: Option<&CancellationToken>,
 ) -> Result<Option<Applied>> {
     #[cfg(target_os = "linux")]
-    let proof = bundled.and_then(|(host, run)| {
+    let proof = bundled.and_then(|run| {
         crate::cache_storage::BundledDownload::capture(
-            host, run, &target.owner, target.attachment_kind.as_deref().unwrap_or("full"),
+            &file.owner_root, run, &target.owner, target.attachment_kind.as_deref().unwrap_or("full"),
             target.row.id, &path, &file.file,
         ).map(|proof| (proof, run))
     });

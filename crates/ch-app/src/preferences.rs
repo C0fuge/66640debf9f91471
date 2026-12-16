@@ -328,6 +328,7 @@ pub struct NativeDialogLocale(Arc<AtomicBool>);
 impl NativeDialogLocale {
     pub fn save_title(&self)->&'static str {if self.0.load(Ordering::Acquire) {"Сохранить новую копию"} else {"Save a new copy"}}
     pub fn open_title(&self)->&'static str {if self.0.load(Ordering::Acquire) {"Выбрать файл"} else {"Choose a file"}}
+    pub fn folder_title(&self)->&'static str {if self.0.load(Ordering::Acquire) {"Выбрать папку"} else {"Choose a folder"}}
     fn set(&self,locale:Locale) {self.0.store(locale==Locale::Ru,Ordering::Release);}
 }
 struct Lifetime {_slot:OwnedSemaphorePermit,_directory:DirectoryLifetime}

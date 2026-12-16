@@ -6,6 +6,7 @@ import os
 import re
 import socket
 import uuid
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +17,7 @@ from contact_hub_sdk import types as T, to_wire
 
 MAX_DOWNLOAD_BYTES = 2 * 1024**3
 BOUNDED_CAPABILITY = "media.download_bounded"
+HTTP_BOUNDED_CAPABILITY = "media.download_bounded_http"
 MAX_IMAGE_BYTES = 16 * 1024**2
 MAX_ALBUM_ITEMS = 10
 ALBUM_FIELDS = {"PHOTO": ("photo_id", "photoId"), "VIDEO": ("video_id", "videoId")}
@@ -29,6 +31,9 @@ class Source:
     url: str
     kind: str
     expected: int | None = None
+    # The original authenticated message/attachment connection, available only
+    # for Native media with no integer wire size.
+    http_check: Callable[[], None] | None = None
 
 
 def selected_attachment(message):
@@ -78,7 +83,7 @@ def project_album(message):
             for key, attachment in album_items(message)]
 
 
-def raw_album_ids(parts, read_id):
+def raw_album_ids(parts, read_id, *, strict=False):
     if not isinstance(parts, list) or not 2 <= len(parts) <= MAX_ALBUM_ITEMS:
         raise PluginError("MAX did not return a bounded attachment album")
     keys = []
@@ -87,6 +92,8 @@ def raw_album_ids(parts, read_id):
         fields = ALBUM_FIELDS.get(kind) if isinstance(kind, str) else None
         if fields is None or kind == "VIDEO" and (type(part.get("videoType")) is not int or part["videoType"] != 0):
             raise PluginError("MAX returned an unsupported album item")
+        if strict and any(key in part for key in ("photo_id", "video_id", "video_type", "audio_id", "audioId")):
+            raise PluginError("MAX returned a contradictory album item identity")
         ident = read_id(part.get(fields[1]))
         if ident == 0:
             raise PluginError("MAX returned an invalid album item ID")
@@ -233,19 +240,53 @@ def require_bounded_size(expected, limit):
                            capability=BOUNDED_CAPABILITY)
 
 
+def bounded_http_size(response, limit):
+    lengths = []
+    encodings = []
+    for name, value in response.raw_headers:
+        name = name.lower()
+        if name == b"content-length":
+            lengths.append(value)
+        elif name == b"content-encoding":
+            encodings.append(value.lower())
+        elif name in (b"content-range", b"transfer-encoding"):
+            raise PluginError("MAX did not return a complete media object")
+    if len(lengths) != 1 or not re.fullmatch(rb"[1-9][0-9]{0,9}", lengths[0]) or encodings not in ([], [b"identity"]):
+        raise PluginError("MAX did not return one exact media size")
+    total = int(lengths[0])
+    if type(response.content_length) is not int or response.content_length != total:
+        raise PluginError("MAX returned conflicting media sizes")
+    if total > limit:
+        raise NotSupported("The MAX attachment exceeds the download size limit",
+                           capability=HTTP_BOUNDED_CAPABILITY)
+    return total
+
+
 async def download(cache, source, check, progress=None, *, max_bytes=None):
     limit = MAX_IMAGE_BYTES if source.kind == "image" else MAX_DOWNLOAD_BYTES
+    native_check = source.http_check if (max_bytes is not None and source.expected is None
+                                         and source.kind in {"image", "video", "audio"}) else None
+    http_bound = native_check is not None
     if max_bytes is not None:
         limit = min(limit, max_bytes)
-        require_bounded_size(source.expected, limit)
+        if not http_bound:
+            require_bounded_size(source.expected, limit)
     elif source.expected is not None and not 0 <= source.expected <= limit:
         raise NotSupported("The MAX attachment exceeds the download size limit")
+
+    def current():
+        check()
+        if native_check is not None:
+            native_check()
+
+    request = {"headers": {"Accept-Encoding": "identity"}} if http_bound else {}
     url = source.url
+    current()
     async with session() as http:
         for _ in range(5):
-            check()
-            async with http.get(https_url(url), allow_redirects=False) as response:
-                check()
+            current()
+            async with http.get(https_url(url), allow_redirects=False, **request) as response:
+                current()
                 if response.status in {301, 302, 303, 307, 308} and response.headers.get("Location"):
                     url = urljoin(url, response.headers["Location"])
                     continue
@@ -254,8 +295,8 @@ async def download(cache, source, check, progress=None, *, max_bytes=None):
                 if response.status != 200 or response.headers.get("Content-Encoding", "identity").lower() != "identity":
                     raise PluginError("MAX did not return a complete media object")
                 mime, suffix = media_type(source.kind, response.content_type)
-                total = response.content_length
-                if max_bytes is not None and (response.headers.get("Content-Range") is not None
+                total = bounded_http_size(response, limit) if http_bound else response.content_length
+                if max_bytes is not None and not http_bound and (response.headers.get("Content-Range") is not None
                         or total is not None and (type(total) is not int or total <= 0)):
                     raise PluginError("MAX did not return a complete media object")
                 if total is not None and total > limit:
@@ -267,7 +308,7 @@ async def download(cache, source, check, progress=None, *, max_bytes=None):
                 received = 0
                 with cache_file(cache, suffix) as (handle, publish):
                     async for chunk in response.content.iter_chunked(CHUNK_BYTES):
-                        check()
+                        current()
                         received += len(chunk)
                         if received > limit or total is not None and received > total:
                             raise PluginError("MAX attachment exceeded its declared size")
@@ -276,5 +317,5 @@ async def download(cache, source, check, progress=None, *, max_bytes=None):
                             await progress(received, total)
                     if (total is not None and received != total) or received == 0 and total != 0:
                         raise PluginError("MAX returned an incomplete attachment")
-                    return T.MediaDownloadResult(path=publish(check), mime=mime, bytes=received)
+                    return T.MediaDownloadResult(path=publish(current), mime=mime, bytes=received)
     raise PluginError("MAX media redirected too many times")

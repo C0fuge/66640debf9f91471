@@ -334,6 +334,14 @@ pub(crate) enum Request {
     ClearHistoryStatus {attempt:String},
     Inventory {},
     GetAppPreferences {},
+    #[cfg(target_os = "linux")]
+    GetDownloadDestination {},
+    #[cfg(target_os = "linux")]
+    ChooseDownloadFolder {},
+    #[cfg(target_os = "linux")]
+    ClearDownloadFolder {},
+    #[cfg(target_os = "linux")]
+    SetAskDownloadPath { enabled: bool },
     GetLocalActivity {thread:Thread},
     ClearLocalActivity {thread:Thread,user_id:String,incarnation:String},
     #[cfg(target_os = "linux")]
@@ -601,7 +609,11 @@ pub(crate) enum Request {
         schedule_at: Option<ch_protocol::common::Timestamp>,
     },
     StartMediaDownload { thread: Thread, message_id: String, session_id: String, request_key: String, attachment_id: Option<String> },
-    StartMediaSave { thread: Thread, message_id: String, session_id: String, request_key: String, attachment_id: Option<String> },
+    StartMediaSave {
+        thread: Thread, message_id: String, session_id: String, request_key: String, attachment_id: Option<String>,
+        #[serde(default, deserialize_with = "only_true")]
+        choose_destination: bool,
+    },
     ListMediaJobs { thread: Thread, #[serde(deserialize_with = "Option::deserialize")] cursor: Option<String>, #[serde(deserialize_with = "Option::deserialize")] request_key: Option<String> },
     CancelMediaJob { thread: Thread, session_id: String, job_id: String },
     CreatePoll { thread: Thread, question: String, options: Vec<String>, #[serde(default)] settings: crate::polls::PollSettings },

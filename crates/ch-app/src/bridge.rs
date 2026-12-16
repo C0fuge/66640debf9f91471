@@ -121,6 +121,14 @@ impl App {
             }
             Request::Inventory {} => self.inventory().await,
             Request::GetAppPreferences {} => self.preferences.get().await,
+            #[cfg(target_os = "linux")]
+            Request::GetDownloadDestination {} => self.download_destination().await,
+            #[cfg(target_os = "linux")]
+            Request::SetAskDownloadPath { enabled } => self.set_ask_download_path(enabled, caller, admission.import_origin.clone()).await,
+            #[cfg(target_os = "linux")]
+            Request::ClearDownloadFolder {} => self.clear_download_folder(caller, admission.import_origin.clone()).await,
+            #[cfg(target_os = "linux")]
+            Request::ChooseDownloadFolder {} => Err(Failure::Invalid),
             Request::GetLocalActivity {thread} => self.get_local_activity(thread).await,
             Request::ClearLocalActivity {thread,user_id,incarnation} => self.clear_local_activity(thread,user_id,incarnation).await,
             #[cfg(target_os = "linux")]
@@ -202,8 +210,8 @@ impl App {
             Request::RefreshMessageReactions { thread, message_id } => self.reaction_operation(thread,message_id,crate::reactions::Operation::Refresh).await,
             Request::SetMessageReactions { thread, message_id, session_id, context_token, keys } => self.reaction_operation(thread,message_id,crate::reactions::Operation::Set{session:session_id,context:context_token,keys}).await,
             Request::ListMessageReactors { thread, message_id, session_id, context_token, key, cursor } => self.reaction_operation(thread,message_id,crate::reactions::Operation::Who{session:session_id,context:context_token,key,cursor}).await,
-            Request::StartMediaDownload { thread, message_id, session_id, request_key, attachment_id } => self.start_media(thread,message_id,attachment_id,session_id,request_key,crate::media::Kind::Download).await,
-            Request::StartMediaSave { thread, message_id, session_id, request_key, attachment_id } => self.start_media(thread,message_id,attachment_id,session_id,request_key,crate::media::Kind::Save).await,
+            Request::StartMediaDownload { thread, message_id, session_id, request_key, attachment_id } => self.start_media(thread,message_id,attachment_id,session_id,request_key,crate::media::StartKind::Download).await,
+            Request::StartMediaSave { thread, message_id, session_id, request_key, attachment_id, choose_destination } => self.start_media(thread,message_id,attachment_id,session_id,request_key,crate::media::StartKind::Save {choose_destination}).await,
             Request::ListMediaJobs { thread, cursor, request_key } => self.list_media(thread,cursor,request_key).await,
             Request::CancelMediaJob { thread, session_id, job_id } => self.cancel_media(thread,session_id,job_id).await,
             Request::CreatePoll { thread, question, options, settings } => self.create_poll(thread, question, options, settings).await,

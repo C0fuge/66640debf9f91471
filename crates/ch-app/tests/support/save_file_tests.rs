@@ -201,3 +201,92 @@ fn source_mutation_during_temp_sync_is_rejected_before_visibility() {
     assert!(!committed.get());
     assert_eq!(fs::read_dir(destination.parent().unwrap()).unwrap().count(), 0);
 }
+
+#[test]
+fn configured_folder_identity_is_checked_twice_before_visibility() {
+    let (temporary, _, destination, mut source) = fixture();
+    let folder_path = destination.parent().unwrap();
+    let selection = HeldFolder::capture(folder_path, &[]).unwrap().selection().clone();
+    let moved = temporary.path().join("moved-folder");
+    let changed = Cell::new(false);
+    let result = publish_in_folder(&mut source, &selection, "new-copy", &[], || false, |done, _| {
+        if done > 0 && !changed.replace(true) {
+            fs::rename(folder_path, &moved).unwrap();
+            fs::create_dir(folder_path).unwrap();
+        }
+    }, || -> Result<()> { panic!("invalidated default must never claim publication") });
+    assert_eq!(result, Err(SaveFileError::DefaultUnavailable));
+    assert!(!selection.available(&[]));
+    assert!(!destination.exists());
+    assert!(!moved.join("new-copy").exists());
+
+    let selection = HeldFolder::capture(folder_path, &[]).unwrap().selection().clone();
+    let result = publish_in_folder(&mut source, &selection, "new-copy", &[], || false, |_, _| {}, || {
+        fs::rename(folder_path, temporary.path().join("another-folder")).unwrap();
+        fs::rename(&moved, folder_path).unwrap();
+        Ok(())
+    });
+    assert_eq!(result, Err(SaveFileError::Unavailable));
+    assert!(!destination.exists());
+}
+
+#[test]
+fn configured_folder_cannot_name_private_storage_symlinks_or_arbitrary_basenames() {
+    let (temporary, source_path, destination, mut source) = fixture();
+    let folder = destination.parent().unwrap();
+    let private = source_path.parent().unwrap().to_path_buf();
+    let nested = private.join("account");
+    fs::create_dir(&nested).unwrap();
+    let alias = temporary.path().canonicalize().unwrap().join("outside-alias");
+    symlink(&nested, &alias).unwrap();
+    for prohibited in [&private, &nested, &alias] {
+        assert!(HeldFolder::capture(prohibited, std::slice::from_ref(&private)).is_err());
+    }
+    let selection = HeldFolder::capture(folder, &[private]).unwrap().selection().clone();
+    for name in ["", ".", "..", "a/b", "/absolute"] {
+        assert_eq!(publish_in_folder(&mut source, &selection, name, &[], || false, |_, _| {}, || Ok(())),
+            Err(SaveFileError::Unavailable));
+    }
+    assert!(folder.read_dir().unwrap().next().is_none());
+}
+
+#[test]
+fn revoked_default_policy_never_links_and_the_held_source_can_feed_the_native_choice() {
+    let (_temporary, _, path, mut source) = fixture();
+    let folder = path.parent().unwrap();
+    let selection = HeldFolder::capture(folder, &[]).unwrap().selection().clone();
+    let result = publish_in_folder(&mut source, &selection, "new-copy", &[], || false, |_, _| {},
+        || Err::<(), _>(SaveFileError::DefaultUnavailable));
+    assert_eq!(result, Err(SaveFileError::DefaultUnavailable));
+    assert!(!path.exists());
+    assert!(publish(&mut source, &path, 1024, || false, |_, _| {}, || true).is_ok());
+    assert_eq!(fs::read(path).unwrap(), b"synthetic native save bytes");
+}
+
+#[test]
+fn default_claim_holds_policy_through_link_and_keeps_late_cancellation_semantics() {
+    struct Claim<'a> {
+        path: &'a Path,
+        released: &'a Cell<bool>,
+    }
+    impl Drop for Claim<'_> {
+        fn drop(&mut self) {
+            assert!(self.path.exists());
+            self.released.set(true);
+        }
+    }
+
+    let (_temporary, _, path, mut source) = fixture();
+    let folder = path.parent().unwrap();
+    let selection = HeldFolder::capture(folder, &[]).unwrap().selection().clone();
+    let cancelled = Cell::new(false);
+    let released = Cell::new(false);
+    let result = publish_in_folder(&mut source, &selection, "new-copy", &[], || cancelled.get(), |_, _| {}, || {
+        assert!(!path.exists());
+        cancelled.set(true);
+        Ok(Claim { path: &path, released: &released })
+    });
+    assert!(result.is_ok());
+    assert!(released.get());
+    assert_eq!(fs::read(path).unwrap(), b"synthetic native save bytes");
+}

@@ -55,6 +55,11 @@ const settings = {
   "storage-cache": { label: "Storage usage", aliases: ["Thumbnails", "Downloaded media", "Profile photos"],
     keywords: { en: "clear folder cache", ru: "кэш очистить папка" } },
   "cache-limit": { label: "Download cache limit (MiB)", keywords: { en: "size", ru: "размер" } },
+  "download-folder": { label: "Download folder", aliases: ["Choose download folder", "Clear download folder"],
+    keywords: { en: "save files destination directory", ru: "сохранять файл каталог место загрузки" } },
+  "ask-download-path": { label: "Ask where to save each file", keywords: { en: "prompt for download location", ru: "спрашивать папка путь загрузки" } },
+  "database-backup": { label: "Database backup", aliases: ["Create database backup", "Restore database backup"],
+    keywords: { en: "snapshot database restore recovery profile", ru: "снимок копия резервирование восстановление профиль база данных" } },
   "auto-download": { label: "Automatic media download", keywords: {
     en: "auto download auto-download autodownload downloads limit size", ru: "автозагрузка загрузка скачивание хранение автоматически лимит размер",
   }, aliases: ["Data and storage", "Private chats", "Groups", "Channels", "Photos", "Videos", "Files", "Voice messages and music"] },

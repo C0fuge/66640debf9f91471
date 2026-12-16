@@ -43,6 +43,8 @@ pub use cached_media::{CachedMediaRequest,CachedMediaResponse};
 #[cfg(all(target_os="linux",feature="native-media-smoke"))]
 pub use cached_media::CachedMediaSmokeAsset;
 mod save_file;
+#[cfg(target_os = "linux")]
+mod download_destination;
 mod media;
 mod album;
 pub use media::{SaveDialog, SaveDialogCallback, SaveDialogError};
@@ -58,7 +60,9 @@ mod native_file_drop;
 #[cfg(target_os = "linux")]
 pub use native_file_drop::{NativeDropBounds, NativeDropNotice, NativePasteActivation, NativePasteContext, NativePastePoint};
 mod file_dialog;
-pub use file_dialog::OpenFileDialog;
+pub use file_dialog::{FolderDialog, OpenFileDialog};
+#[cfg(target_os = "linux")]
+mod database_backup;
 mod file_import_origin;
 pub use file_import_origin::FileImportOrigin;
 mod events;
@@ -144,6 +148,8 @@ pub struct App {
     #[cfg(target_os = "linux")]
     cache_storage: Arc<cache_storage::Service>,
     ingress: Arc<ingress::Service>,
+    #[cfg(target_os = "linux")]
+    folder_dialog: Option<Arc<dyn FolderDialog>>,
     reactions: Arc<reactions::Service>,
     chat_flags: Arc<chat_flags::Service>,
     text_admissions: Arc<text_admission::Service>,
@@ -157,6 +163,8 @@ pub struct App {
     #[cfg(target_os="linux")]
     notification_open:Mutex<Option<notifications::PendingNotificationOpen>>,
     app_lock:Arc<app_lock::Service>,
+    #[cfg(target_os = "linux")]
+    database_backup_slot: Arc<tokio::sync::Semaphore>,
     #[cfg(target_os = "linux")]
     native_file_drop: Arc<native_file_drop::NativeDrops>,
     renderer_changes:broadcast::Sender<Invalidation>,
@@ -369,9 +377,13 @@ impl App {
             notification_open:Mutex::default(),
             app_lock,
             #[cfg(target_os = "linux")]
+            database_backup_slot: Arc::new(tokio::sync::Semaphore::new(1)),
+            #[cfg(target_os = "linux")]
             native_file_drop,
             renderer_changes,
             ingress,
+            #[cfg(target_os = "linux")]
+            folder_dialog: None,
             media,
             cached_media,
             #[cfg(target_os = "linux")]
@@ -397,6 +409,17 @@ impl App {
     /// Install the native open chooser before sharing the application with clients.
     pub fn set_open_file_dialog(&mut self, provider: Arc<dyn OpenFileDialog>) {
         self.ingress.install(provider);
+    }
+
+    /// Install the shared native folder chooser before handing the App to clients.
+    #[cfg(target_os = "linux")]
+    pub fn set_folder_dialog(&mut self, provider: Arc<dyn FolderDialog>) {
+        self.folder_dialog = Some(provider);
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn folder_dialog(&self) -> Option<Arc<dyn FolderDialog>> {
+        self.folder_dialog.clone()
     }
 
     pub fn shutdown_signal(&self) -> CancellationToken {
@@ -490,6 +513,11 @@ impl App {
             Request::ChooseChatWallpaper { thread, expected_revision } => {
                 drop(privacy);
                 self.choose_chat_wallpaper(thread, expected_revision, caller, admission.import_origin.clone()).await
+            }
+            #[cfg(target_os = "linux")]
+            Request::ChooseDownloadFolder {} => {
+                drop(privacy);
+                self.choose_download_folder(caller, admission.import_origin.clone()).await
             }
             request => self.dispatch(request, caller, &admission).await,
         };

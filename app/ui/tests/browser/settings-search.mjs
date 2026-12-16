@@ -196,6 +196,7 @@ try {
   await row("Thumbnails").getByText("1 KiB", { exact: true }).waitFor();
   await row("Downloaded media").getByText("2 MiB", { exact: true }).waitFor();
   await row("Profile photos").getByText("32 B", { exact: true }).waitFor();
+  await row("Cache total").getByText("2.5 MiB", { exact: true }).waitFor();
   const cap = storage.getByLabel("Download cache limit (MiB)", { exact: true });
   assert.equal(await cap.inputValue(), "512");
   await cap.fill("0");
@@ -204,6 +205,7 @@ try {
   await row("Thumbnails").getByText("0 B", { exact: true }).waitFor();
   assert.equal(await row("Downloaded media").getByText("2 MiB", { exact: true }).count(), 1);
   assert.equal(await row("Profile photos").getByText("32 B", { exact: true }).count(), 1);
+  assert.equal(await row("Cache total").getByText("2.5 MiB", { exact: true }).count(), 1);
   assert.deepEqual((await calls()).filter(call => call.method === "clearMediaCache"),
     [{ method: "clearMediaCache", params: { category: "thumbnails" } }]);
   await button("Open cache folder").click();

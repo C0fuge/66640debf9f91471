@@ -174,6 +174,14 @@ impl Service {
         }
         Ok(guard)
     }
+    #[cfg(target_os = "linux")]
+    pub(crate) fn try_access(&self) -> Result<RwLockReadGuard<'_, ()>> {
+        let guard = self.gate.try_read().map_err(|_| Failure::Locked)?;
+        if self.is_locked() || self.expired() {
+            return Err(Failure::Locked);
+        }
+        Ok(guard)
+    }
     async fn lock(&self) {
         let configured = self
             .state

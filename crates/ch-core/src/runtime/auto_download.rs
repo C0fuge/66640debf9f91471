@@ -32,6 +32,7 @@ pub(crate) struct MediaDownloadSource {
     pub(crate) connected: CancellationToken,
     pub(crate) ghost: CancellationToken,
     pub(crate) accepted_at: Instant,
+    pub(crate) http_size: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,7 +42,7 @@ enum MediaIdentity {
 }
 
 impl MediaIdentity {
-    fn for_row(row: &MessageRow, plugin: &str) -> Option<Self> {
+    fn for_row(row: &MessageRow, plugin: &str, http_size: bool) -> Option<Self> {
         if row.deleted_at.is_some()
             || row.is_scheduled
             || row.action.is_some()
@@ -59,7 +60,16 @@ impl MediaIdentity {
                     | MediaKind::Document
                     | MediaKind::Voice
                     | MediaKind::Music
-            ) || !media.bytes.is_some_and(|bytes| bytes > 0)
+            ) || !(media.bytes.is_some_and(|bytes| bytes > 0)
+                || http_size
+                    && media.bytes.is_none()
+                    && matches!(
+                        media.kind,
+                        MediaKind::Photo
+                            | MediaKind::Video
+                            | MediaKind::VideoNote
+                            | MediaKind::Voice
+                    ))
                 || media.path.is_some()
             {
                 return None;
@@ -77,16 +87,23 @@ impl MediaIdentity {
             .then(|| Self::Album(attachments.clone()))
     }
 
-    fn known_bytes(&self, attachment: Option<&str>) -> Option<u64> {
+    fn bytes(&self, attachment: Option<&str>) -> Option<Option<u64>> {
         match self {
-            Self::Single(media) if attachment.is_none() => media.bytes,
+            Self::Single(media) if attachment.is_none() => Some(media.bytes),
             Self::Album(members) => {
                 let id = attachment?;
                 let member = members
                     .as_array()?
                     .iter()
                     .find(|member| member["id"].as_str() == Some(id))?;
-                member["media"]["bytes"].as_u64()
+                let media = &member["media"];
+                if !matches!(media["kind"].as_str(), Some("photo" | "video")) {
+                    return None;
+                }
+                match &media["bytes"] {
+                    Value::Null => Some(None),
+                    length => Some(Some(length.as_u64()?)),
+                }
             }
             _ => None,
         }
@@ -137,6 +154,19 @@ impl AutoDownloadTarget {
     /// Time of acceptance on the original connection.
     pub fn accepted_at(&self) -> Instant {
         self.source.accepted_at
+    }
+    /// Exact observed object size, or the user's limit for the original MAX
+    /// source whose pinned native downloader must prove its HTTPS object size.
+    pub fn download_bound(&self, attachment: Option<&str>, limit: u64) -> Option<u64> {
+        match self.media.bytes(attachment)? {
+            Some(bytes) if (1..=limit).contains(&bytes) => Some(bytes),
+            None if self.source.http_size && limit != 0 => Some(limit),
+            _ => None,
+        }
+    }
+    /// Whether a transfer needs a definite byte count from the HTTP receipt.
+    pub fn requires_http_size(&self, attachment: Option<&str>) -> bool {
+        self.source.http_size && self.media.bytes(attachment) == Some(None)
     }
     /// End of the original admission window, independent of transfer lifetime.
     pub fn admission_deadline(&self) -> Instant {
@@ -192,7 +222,8 @@ impl AutoDownloadTarget {
                     && row.message_id == self.message_id
                     && row.conversation_id == chat.id
                     && row.topic_id == self.thread.topic_id
-                    && MediaIdentity::for_row(&row, self.owner.plugin_id()).as_ref()
+                    && MediaIdentity::for_row(&row, self.owner.plugin_id(), self.source.http_size)
+                        .as_ref()
                         == Some(&self.media)
             }),
         )
@@ -281,7 +312,7 @@ pub(super) fn committed_targets(
         let Some(row) = ch_db::get_message(conn, chat.id, message_id)? else {
             continue;
         };
-        let Some(media) = MediaIdentity::for_row(&row, owner.plugin_id()) else {
+        let Some(media) = MediaIdentity::for_row(&row, owner.plugin_id(), source.http_size) else {
             continue;
         };
         if row
@@ -392,7 +423,8 @@ impl Core {
         if self.storage_failed()
             || !target.pending()
             || !(1..=2 * 1024 * 1024 * 1024).contains(&dispatch.max_bytes)
-            || target.media.known_bytes(attachment_id.as_deref()) != Some(dispatch.max_bytes)
+            || target.download_bound(attachment_id.as_deref(), dispatch.max_bytes)
+                != Some(dispatch.max_bytes)
             || !target
                 .attempted
                 .lock()
@@ -438,23 +470,24 @@ impl Core {
 
     /// Adopt a verified file while its original live media source still matches.
     /// The callback checks App policy and writes the cache index in this same
-    /// transaction. An absent result rolls back any writes.
+    /// transaction. The last argument observes the currently bundled writer
+    /// under the existing Host guard. An absent result rolls back any writes.
     pub async fn commit_observed_media<T: Send + 'static>(
         &self,
         target: Arc<AutoDownloadTarget>,
         cancel: CancellationToken,
-        adopt: impl Fn(&Ingest, &Transaction<'_>) -> Option<T> + Send + 'static,
+        adopt: impl Fn(&Ingest, &Transaction<'_>, bool) -> Option<T> + Send + 'static,
     ) -> Result<Option<T>, super::RuntimeError> {
         let host = self.host().clone();
         let failed = self.managed_proofs().failure_signal();
         self.ingest()
             .with_ingest(move |ingest| {
-                host.with_auto_download_commit(|| {
+                host.with_auto_download_commit(target.owner.plugin_id(), |bundled| {
                     let tx = try_write_reservation(ingest.db().conn()).ok()?;
                     if cancel.is_cancelled() || failed.is_cancelled() || !target.current_in(&tx) {
                         return None;
                     }
-                    let result = adopt(ingest, &tx)?;
+                    let result = adopt(ingest, &tx, bundled)?;
                     if cancel.is_cancelled() || failed.is_cancelled() || !target.live() {
                         return None;
                     }

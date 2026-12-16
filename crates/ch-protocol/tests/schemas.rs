@@ -587,6 +587,7 @@ fn capability_keys_match_schema() {
         "group.join_by_link.preview",
         "join_requests.preview",
         "media.download_bounded",
+        "media.download_bounded_http",
         "members.admin.preview",
         "members.ban.preview",
         "members.invite.preview",

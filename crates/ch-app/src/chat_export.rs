@@ -257,7 +257,7 @@ fn file_failure(error: SaveFileError) -> Failure {
             Failure::Conflict
         }
         SaveFileError::TooLarge => Failure::Unsupported,
-        SaveFileError::Io | SaveFileError::Unavailable => Failure::Unavailable,
+        SaveFileError::Io | SaveFileError::Unavailable | SaveFileError::DefaultUnavailable => Failure::Unavailable,
         SaveFileError::OutcomeUnknown => Failure::OutcomeUnknown,
     }
 }

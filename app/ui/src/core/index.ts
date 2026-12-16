@@ -6,6 +6,8 @@ import type { ChatNotificationMethod, NotificationExceptionsPage, NotificationEx
 import type { NativeFileDrop } from "./nativeFileDrop";
 import type { AppendFileImport, BeginFileImport, FileImportMethod, FileImportTarget, RecordingEnqueue } from "./fileImport";
 import type { ConversationRead } from "./conversationRead";
+import type { DownloadDestination, DownloadDestinationMethod } from "./downloadDestination";
+import type { NativeDatabaseBackup } from "./databaseBackup";
 import type { ForwardBatchRequest, ForwardBatchResult, ForwardReview, ForwardReviewRequest } from "./messageForward";
 import type { AppPreferences, PreferencesView } from "../preferences/model";
 import type { GifSearch, GifSearchPage, GifSend, SavedGifSelection, SavedGifs } from "./savedGifs";
@@ -620,6 +622,10 @@ export interface CoreOperations {
   clearLocalActivity(params: ClearLocalActivity): Promise<null>;
   getCacheUsage(params: Record<string, never>): Promise<CacheUsage>;
   clearMediaCache(params: { category: CacheCategory }): Promise<CacheUsage>;
+  getDownloadDestination(params: Record<string, never>): Promise<DownloadDestination>;
+  chooseDownloadFolder(params: Record<string, never>): Promise<DownloadDestination>;
+  clearDownloadFolder(params: Record<string, never>): Promise<DownloadDestination>;
+  setAskDownloadPath(params: { enabled: boolean }): Promise<DownloadDestination>;
   saveAppPreferences(params: { expectedRevision: string; preferences: AppPreferences }): Promise<PreferencesView>;
   readGroupInviteChoices(params:InThread):Promise<GroupInviteChoices>;
   readGroupJoinRequests(params:InThread&{limit:32;cursor:string|null}):Promise<GroupJoinRequestsPage>;
@@ -817,9 +823,9 @@ export type ProfileStoriesView = {
   accountId:string; userId:string;
   items:{storyId:string;kind:"photo"|"video";caption:string|null;postedAt:number;expiresAt:number}[];
 };
-type OptionalOperation = "getCacheUsage" | "clearMediaCache" | LocalActivityMethod | LocalFolderMethod | "getMentionProfile" | "openChatThumbnail" | "openServicePin" | "sendChannelComment" | UnreadAttentionMethod | ChatNotificationMethod | ChatWallpaperMethod | FileImportMethod | "enqueueVoice" | "enqueueVideoNote" | RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
+type OptionalOperation = DownloadDestinationMethod | "getCacheUsage" | "clearMediaCache" | LocalActivityMethod | LocalFolderMethod | "getMentionProfile" | "openChatThumbnail" | "openServicePin" | "sendChannelComment" | UnreadAttentionMethod | ChatNotificationMethod | ChatWallpaperMethod | FileImportMethod | "enqueueVoice" | "enqueueVideoNote" | RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
 export interface CoreClient extends Omit<CoreOperations, OptionalOperation>,
-  Partial<Pick<CoreOperations, OptionalOperation>> {
+  Partial<Pick<CoreOperations, OptionalOperation>>, Partial<NativeDatabaseBackup> {
   cachedMediaSource?(descriptor:CachedMediaDescriptor):Promise<CachedMediaSource>;
   copyCachedImage?(descriptor: CachedMediaDescriptor): Promise<void>;
   showCachedMediaFolder?(descriptor: CachedMediaDescriptor): Promise<void>;

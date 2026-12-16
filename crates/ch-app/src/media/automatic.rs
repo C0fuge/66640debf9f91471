@@ -256,7 +256,7 @@ impl MediaJobs {
         let Some(Ok(Ok((target, limit)))) = candidate else {
             return;
         };
-        let Some(max_bytes) = target.media.bytes else {
+        let Some(max_bytes) = source.download_bound(attachment.as_deref(), limit) else {
             return;
         };
         if self.live(&target).is_err() {
@@ -420,6 +420,7 @@ impl MediaJobs {
         };
         if cancel.is_cancelled()
             || result.attachment_id != attachment
+            || (source.requires_http_size(attachment.as_deref()) && result.bytes.is_none())
             || result
                 .bytes
                 .is_some_and(|bytes| bytes == 0 || bytes > limit)
@@ -466,10 +467,9 @@ impl MediaJobs {
         let account_id = thread.account_id.clone();
         let preferences = self.preferences.clone();
         let checked_source = source.clone();
-        let bundle_host = self.core.host().clone();
         let applied = self
             .core
-            .commit_observed_media(source, cancel, move |ingest, tx| {
+            .commit_observed_media(source, cancel, move |ingest, tx, current_bundled| {
                 let (target, current_limit) = eligible(
                     ingest.db(),
                     &preferences,
@@ -480,7 +480,7 @@ impl MediaJobs {
                 .ok()?;
                 if binding.is_revoked()
                     || bytes > current_limit
-                    || target.media.bytes != Some(bytes)
+                    || target.media.bytes.is_some_and(|expected| bytes != expected)
                     || file.file.check_unchanged().is_err()
                 {
                     return None;
@@ -490,7 +490,7 @@ impl MediaJobs {
                     checkpoint("before_index");
                 }
                 adopt_download(ingest, tx, target, &thread, result.path.clone(), &file,
-                    bundled.as_ref().map(|run| (&bundle_host, run))).ok()
+                    bundled.as_ref().filter(|_| current_bundled)).ok()
             })
             .await;
         match applied {
@@ -546,12 +546,7 @@ fn eligible(
     }
     let target = MediaJobs::target(db, thread, source.message_id(), attachment)?;
     let limit = active.limit_bytes(source.chat_kind(), &target.media.kind);
-    if target.media.path.is_some()
-        || !target
-            .media
-            .bytes
-            .is_some_and(|bytes| bytes > 0 && bytes <= limit)
-    {
+    if target.media.path.is_some() || source.download_bound(attachment, limit).is_none() {
         return Err(Failure::Conflict);
     }
     Ok((target, limit))

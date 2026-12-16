@@ -679,7 +679,7 @@ class PyMaxAdapter:
         return messages
 
     async def _one_message(self, invoke, check, chat_id: int, message_id: int, *, album=False, view_service=False,
-                           media_limit=None):
+                           media_limit=None, media_http=False):
         from pymax.api.messages.payloads import GetMessagesPayload
         from pymax.api.response import require_payload_dict
         from pymax.protocol import Opcode
@@ -692,15 +692,24 @@ class PyMaxAdapter:
         raw = native_message(rows[0], chat_id, view_service=view_service)
         if raw.id != message_id:
             raise PluginError("MAX returned another message")
-        if media_limit is not None and raw.status != "REMOVED":
-            # The attachment model can coerce a bool or string into an integer.
-            # The scoped wire row must itself declare a positive integer size.
+        if media_limit is not None and raw.status != "REMOVED" and not (media_http and album):
             attachments = rows[0].get("attaches")
             part = attachments[0] if type(attachments) is list and len(attachments) == 1 else None
-            expected = part.get("size") if type(part) is dict and part.get("_type") == "FILE" else None
-            media.require_bounded_size(expected, media_limit)
+            kind = part.get("_type") if type(part) is dict else None
+            if media_http and kind in ("PHOTO", "VIDEO", "AUDIO"):
+                field = {"PHOTO": "photoId", "VIDEO": "videoId", "AUDIO": "audioId"}[kind]
+                native_field = kind.lower() + "_id"
+                native = media.selected_attachment(raw)
+                ident = response_id(part.get(field))
+                if (native_field in part or native is None or native.type != kind
+                        or ident == 0 or ident != getattr(native, native_field)):
+                    raise PluginError("MAX did not confirm the requested attachment")
+            else:
+                # The attachment model can coerce a bool or string into an integer.
+                # A FILE must retain its positive integer size from the scoped wire row.
+                media.require_bounded_size(part.get("size") if kind == "FILE" else None, media_limit)
         if album and raw.status != "REMOVED":
-            expected = media.raw_album_ids(rows[0].get("attaches"), response_id)
+            expected = media.raw_album_ids(rows[0].get("attaches"), response_id, strict=media_http)
             if [key for key, _ in media.album_items(raw)] != expected:
                 raise PluginError("MAX did not confirm the requested album membership")
         return None if raw.status == "REMOVED" else raw
@@ -720,7 +729,7 @@ class PyMaxAdapter:
         return item
 
     async def media_source(self, chat_id: int, message_id: int, what: str, *, attachment_id=None,
-                           max_bytes=None) -> media.Source:
+                           max_bytes=None, bounded_http=False) -> media.Source:
         from pymax.api.messages.payloads import GetFilePayload, GetVideoPayload
         from pymax.api.response import require_payload_dict
         from pymax.protocol import Opcode
@@ -728,7 +737,7 @@ class PyMaxAdapter:
 
         invoke, _, check = self._session()
         raw = await self._one_message(invoke, check, chat_id, message_id, album=attachment_id is not None,
-                                      media_limit=max_bytes)
+                                      media_limit=max_bytes, media_http=bounded_http)
         if raw is None:
             raise NotFound(kind="message")
         if attachment_id is None:
@@ -746,8 +755,9 @@ class PyMaxAdapter:
                 url = urlsplit(media.https_url(att.base_url))
                 return media.Source(urlunsplit(url._replace(query=(url.query + "&" if url.query else "") + "fn=w_320")), "image")
             raise NotFound(kind="thumbnail")
+        http_check = check if bounded_http and max_bytes is not None else None
         if att.type == "PHOTO" and att.base_url:
-            return media.Source(att.base_url, "image")
+            return media.Source(att.base_url, "image", http_check=http_check)
         if att.type == "FILE":
             request = GetFilePayload(chat_id=chat_id, message_id=message_id, file_id=att.file_id).to_payload()
             response = await invoke(Opcode.FILE_DOWNLOAD, {**request, "itemType": "REGULAR"})
@@ -761,10 +771,12 @@ class PyMaxAdapter:
             response = await invoke(Opcode.VIDEO_PLAY, {**request, "token": att.token})
             check()
             payload = require_payload_dict(response)
+            if http_check is not None:
+                exact_media_reply(payload, chat_id, message_id, "videoId", att.video_id)
             for quality in (1080, 720, 480, 360, 240, 144):
                 url = payload.get(f"MP4_{quality}")
                 if isinstance(url, str) and url:
-                    return media.Source(url, "video")
+                    return media.Source(url, "video", http_check=http_check)
             raise NotSupported("MAX did not return a directly downloadable video")
         if att.type == "AUDIO" and att.audio_id is not None:
             request = {"chatId": chat_id, "messageId": message_id, "audioId": att.audio_id}
@@ -773,10 +785,12 @@ class PyMaxAdapter:
             response = await invoke(Opcode.AUDIO_PLAY, request)
             check()
             payload = require_payload_dict(response)
+            if http_check is not None:
+                exact_media_reply(payload, chat_id, message_id, "audioId", att.audio_id)
             for name in ("opus", "m4a", "mp3"):
                 url = payload.get(name)
                 if isinstance(url, str) and url:
-                    return media.Source(url, "audio")
+                    return media.Source(url, "audio", http_check=http_check)
         raise NotFound(kind="media")
 
     async def _one_chat(self, invoke, check, chat_id: int):
@@ -1275,6 +1289,15 @@ class PyMaxAdapter:
                 or not isinstance(rows, list) or not rows or len(rows) > 200
                 or {response_id(value) for value in rows} != set(message_ids)):
             raise PluginError("MAX deletion acknowledgment did not confirm the selected messages")
+
+
+def exact_media_reply(payload, chat_id, message_id, field, attachment):
+    other = "audioId" if field == "videoId" else "videoId"
+    if any(key in payload for key in ("chat_id", "message_id", "postId", "post_id", "video_id", "audio_id", other)):
+        raise PluginError("MAX returned a contradictory media source")
+    for key, expected in (("chatId", chat_id), ("messageId", message_id), (field, attachment)):
+        if key in payload and response_id(payload[key]) != expected:
+            raise PluginError("MAX returned a contradictory media source")
 
 
 def scoped_rows(envelope, chat_id, limit):

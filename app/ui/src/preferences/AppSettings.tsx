@@ -6,6 +6,8 @@ import { settingAnchor, type SettingTarget } from "./settingsSearch";
 import { AppearanceFields } from "./AppearanceFields";
 import { AutoDownloadSettings } from "./AutoDownloadSettings";
 import { CacheSettings } from "./CacheSettings";
+import { DownloadDestinationSettings } from "./DownloadDestinationSettings";
+import { DatabaseBackupSettings } from "./DatabaseBackupSettings";
 import { defaultChatAppearance } from "./appearance";
 import type { CoreClient } from "../core";
 import { GhostModeControl, hasGhostMode } from "./GhostModeControl";
@@ -47,7 +49,11 @@ function PreferencesDialog({client}: {client?: CoreClient}){
   const categoryAvailable = !!(client?.listRelationshipCategories && client.saveRelationshipCategories);
   const unavailable: SettingTarget[] = [];
   const cacheAvailable = !!(client?.getCacheUsage && client.clearMediaCache);
+  const downloadDestinationAvailable = !!(client?.getDownloadDestination && client.clearDownloadFolder && client.setAskDownloadPath);
+  const databaseBackupAvailable = !!(client?.createDatabaseBackup && client.restoreDatabaseBackup);
   if (!cacheAvailable) unavailable.push("storage-cache", "cache-limit");
+  if (!downloadDestinationAvailable) unavailable.push("download-folder", "ask-download-path");
+  if (!databaseBackupAvailable) unavailable.push("database-backup");
   if (!localeSelectionReady) unavailable.push("language");
   if (!categoryAvailable) unavailable.push("relationships");
   if (!exceptionsAvailable) unavailable.push("notification-exceptions");
@@ -110,6 +116,8 @@ function PreferencesDialog({client}: {client?: CoreClient}){
     </fieldset>
     <AutoDownloadSettings value={preferences.autoDownload} disabled={state.saving} edit={autoDownload => store.edit({ autoDownload })}>
       {cacheAvailable && client && <CacheSettings client={client} limit={preferences.mediaCacheMiB} edit={mediaCacheMiB => store.edit({ mediaCacheMiB })}/>}
+      {downloadDestinationAvailable && client && <DownloadDestinationSettings client={client}/>}
+      {databaseBackupAvailable && client && <DatabaseBackupSettings client={client}/>}
     </AutoDownloadSettings>
     <fieldset className="preferences-notifications" disabled={state.saving}>
       <legend>{t("Privacy")}</legend>

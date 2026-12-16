@@ -26,7 +26,7 @@ struct FakePortal {
 }
 
 impl FakePortal {
-    fn new(scenario: Scenario) -> Self {
+    fn new(scenario: Scenario, kind: DialogKind) -> Self {
         let connection = Connection::session().unwrap();
         let bus = Proxy::new(
             &connection, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
@@ -61,7 +61,7 @@ impl FakePortal {
                 assert!(!bool::try_from(options.remove("modal").unwrap()).unwrap());
                 if method == "OpenFile" {
                     assert!(!bool::try_from(options.remove("multiple").unwrap()).unwrap());
-                    assert!(!bool::try_from(options.remove("directory").unwrap()).unwrap());
+                    assert_eq!(bool::try_from(options.remove("directory").unwrap()).unwrap(), kind == DialogKind::Folder);
                     assert!(!options.contains_key("current_name"));
                 } else {
                     assert!(!String::try_from(options.remove("current_name").unwrap()).unwrap().is_empty());
@@ -152,6 +152,7 @@ fn begin(provider: &PortalSaveDialog, kind: DialogKind) -> mpsc::Receiver<Result
     match kind {
         DialogKind::Save => provider.choose("synthetic-copy".into(), callback),
         DialogKind::Open => provider.choose_open(callback),
+        DialogKind::Folder => provider.choose_folder(callback),
     }
     receiver
 }
@@ -169,11 +170,11 @@ fn wait_settled(provider: &PortalSaveDialog) {
 fn native_portal_private_bus_transport() {
     assert_eq!(std::env::var("CH_NATIVE_PORTAL_TEST_BUS").as_deref(), Ok("1"),
         "run only in an explicitly isolated dbus-run-session");
-    for kind in [DialogKind::Save, DialogKind::Open] {
+    for kind in [DialogKind::Save, DialogKind::Open, DialogKind::Folder] {
         for scenario in [Scenario::EarlyResponse(0), Scenario::EarlyResponse(1), Scenario::EarlyResponse(2),
             Scenario::ForgedSender, Scenario::WrongHandle, Scenario::LostReply, Scenario::MultipleFiles, Scenario::Traversal] {
             if kind == DialogKind::Save && matches!(scenario, Scenario::Traversal) { continue; }
-            let portal = FakePortal::new(scenario);
+            let portal = FakePortal::new(scenario, kind);
             let provider = PortalSaveDialog::default();
             let receiver = begin(&provider, kind);
             let result = receiver.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| {
@@ -197,14 +198,14 @@ fn native_portal_private_bus_transport() {
             assert!(matches!(receiver.recv_timeout(Duration::from_secs(1)),
                 Err(mpsc::RecvTimeoutError::Disconnected)));
             if uncertain {
-                for blocked in [DialogKind::Save, DialogKind::Open] {
+                for blocked in [DialogKind::Save, DialogKind::Open, DialogKind::Folder] {
                     assert!(matches!(begin(&provider, blocked).recv_timeout(Duration::from_secs(1)).unwrap(), Err(SaveDialogError::Unavailable)));
                 }
             }
             assert_eq!(portal.calls.load(Ordering::Relaxed), 1);
         }
-        // A still-live request reserves both methods, not just its own trait object.
-        let portal = FakePortal::new(Scenario::Hold);
+        // A still-live request reserves all chooser modes.
+        let portal = FakePortal::new(Scenario::Hold, kind);
         let provider = PortalSaveDialog::default();
         let receiver = begin(&provider, kind);
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -212,8 +213,9 @@ fn native_portal_private_bus_transport() {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(portal.calls.load(Ordering::Relaxed), 1);
-        let other = if kind == DialogKind::Save { DialogKind::Open } else { DialogKind::Save };
-        assert!(matches!(begin(&provider, other).recv_timeout(Duration::from_secs(1)).unwrap(), Err(SaveDialogError::Unavailable)));
+        for other in [DialogKind::Save, DialogKind::Open, DialogKind::Folder] {
+            assert!(matches!(begin(&provider, other).recv_timeout(Duration::from_secs(1)).unwrap(), Err(SaveDialogError::Unavailable)));
+        }
         assert_eq!(portal.calls.load(Ordering::Relaxed), 1);
         portal.release.send(()).unwrap();
         assert!(matches!(receiver.recv_timeout(Duration::from_secs(5)).unwrap(), Ok(None)));

@@ -6,10 +6,7 @@ use crate::{
     preferences,
     wire::{Failure, Result},
 };
-use ch_core::{
-    host::HostHandle,
-    runtime::{AccountStorageBinding, Core},
-};
+use ch_core::runtime::{AccountStorageBinding, Core};
 use ch_db::{
     CACHE_EVICTION_SETTING_PREFIX as EVICTION_KEY_PREFIX, CACHE_PROVENANCE_SETTING_PREFIX, Db,
     rusqlite::{Connection, params},
@@ -29,6 +26,7 @@ use tokio_util::sync::CancellationToken;
 const MIB: u64 = 1024 * 1024;
 const PAGE_SIZE: usize = 128;
 const DOWNLOAD_SLOTS: u32 = 2;
+const MAX_EXTRA_ENTRIES: usize = 16_384;
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -90,6 +88,23 @@ fn owned_path(root: &Path, plugin: &str, path: &Path) -> bool {
         && token.len() == 32
         && hex(token)
         && path.as_os_str() == root.join(directory).join(name).as_os_str()
+}
+
+// Telegram's atomic_file uses uuid4().hex. The suffixes are shared by
+// downloads, avatars, stickers, gallery photos, and stories. This is a
+// usage measurement of the private cache, not provenance for removal.
+fn telegram_cache_name(name: &str) -> bool {
+    let Some((token, suffix)) = name.split_once('.') else {
+        return false;
+    };
+    token.len() == 32
+        && token.as_bytes()[12] == b'4'
+        && matches!(token.as_bytes()[16], b'8' | b'9' | b'a' | b'b')
+        && hex(token)
+        && matches!(
+            suffix,
+            "jpg" | "png" | "webp" | "bin" | "tgs" | "webm" | "mp4"
+        )
 }
 
 struct Entry {
@@ -181,7 +196,7 @@ pub(crate) struct BundledDownload {
 
 impl BundledDownload {
     pub(crate) fn capture(
-        host: &HostHandle,
+        root: &Path,
         run: &CancellationToken,
         owner: &AccountRow,
         kind: &str,
@@ -189,10 +204,8 @@ impl BundledDownload {
         path: &str,
         file: &CacheFile,
     ) -> Option<Self> {
-        let root = host.config().cache_dir(&owner.account_id);
         if run.is_cancelled()
-            || !host.bundled_cache_writer(&owner.plugin_id)
-            || !owned_path(&root, &owner.plugin_id, Path::new(path))
+            || !owned_path(root, &owner.plugin_id, Path::new(path))
             || file.check_unchanged().is_err()
         {
             return None;
@@ -256,6 +269,7 @@ struct Usage {
     thumbnails: u64,
     downloads: u64,
     profile_photos: u64,
+    extra: u64,
 }
 
 impl Usage {
@@ -272,7 +286,7 @@ impl Usage {
             "thumbnailsBytes": self.thumbnails.to_string(),
             "downloadsBytes": self.downloads.to_string(),
             "profilePhotosBytes": self.profile_photos.to_string(),
-            "totalBytes": self.thumbnails.saturating_add(self.downloads).saturating_add(self.profile_photos).to_string(),
+            "totalBytes": self.thumbnails.saturating_add(self.downloads).saturating_add(self.profile_photos).saturating_add(self.extra).to_string(),
             "folders": folders,
             "remaining": remaining,
         })
@@ -675,6 +689,10 @@ impl Service {
         caller: Option<&CancellationToken>,
     ) -> Result<(Usage, Vec<FolderChoice>)> {
         let data = self.core.data_dir();
+        // Use the same index snapshot for the category totals and the exact
+        // path exclusion. A newly indexed file can only enter one total.
+        let snapshot = conn.unchecked_transaction().map_err(ch_db::Error::from)?;
+        let conn = &snapshot;
         let mut pages = CachePages::new(data, owners, None);
         let mut usage = Usage::default();
         while let Some(entries) = pages.next(conn)? {
@@ -687,6 +705,7 @@ impl Service {
                 *total = total.saturating_add(entry.bytes());
             }
         }
+        usage.extra = self.extra_usage(conn, owners, caller)?;
         let folders = owners
             .values()
             .filter_map(|owner| {
@@ -703,6 +722,85 @@ impl Service {
             })
             .collect();
         Ok((usage, folders))
+    }
+
+    fn extra_usage(
+        &self,
+        conn: &Connection,
+        owners: &BTreeMap<String, CacheAccount>,
+        caller: Option<&CancellationToken>,
+    ) -> Result<u64> {
+        let mut indexed = conn
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM media_file WHERE path=?1)")
+            .map_err(ch_db::Error::from)?;
+        let mut remaining = MAX_EXTRA_ENTRIES;
+        let mut total = 0u64;
+        for owner in owners.values() {
+            if owner.binding.owner().plugin_id != "telegram" || !self.bundled(owner) {
+                continue;
+            }
+            self.check()?;
+            if caller.is_some_and(CancellationToken::is_cancelled) {
+                return Err(Failure::Unavailable);
+            }
+            if !owner.valid(conn)? {
+                return Err(Failure::Conflict);
+            }
+            let producer = owner.root.join("telegram-media");
+            let Ok(directory) = OwnedCacheDirectory::open(self.core.data_dir(), &producer) else {
+                continue;
+            };
+            let Ok(entries) = directory.private_entries() else {
+                continue;
+            };
+            let mut account_bytes = 0u64;
+            let mut seen = BTreeSet::new();
+            let mut complete = true;
+            for entry in entries {
+                if self.stop.is_cancelled() || caller.is_some_and(CancellationToken::is_cancelled) {
+                    return Err(Failure::Unavailable);
+                }
+                if owner.binding.is_revoked() {
+                    return Err(Failure::Conflict);
+                }
+                let Some(next) = remaining.checked_sub(1) else {
+                    // Keep the indexed totals when the optional scan cannot finish.
+                    return Ok(0);
+                };
+                remaining = next;
+                let Ok(basename) = entry else {
+                    complete = false;
+                    break;
+                };
+                if !basename.to_str().is_some_and(telegram_cache_name) {
+                    continue;
+                }
+                let path = producer.join(&basename);
+                let Some(path) = path.to_str() else { continue };
+                if indexed
+                    .query_row([path], |row| row.get::<_, bool>(0))
+                    .map_err(ch_db::Error::from)?
+                {
+                    continue;
+                }
+                if let Ok((identity, bytes)) = directory.private_file_usage(&basename)
+                    && seen.insert(identity)
+                {
+                    account_bytes = account_bytes.saturating_add(bytes);
+                }
+            }
+            if !owner.valid(conn)? {
+                return Err(Failure::Conflict);
+            }
+            if complete && directory.check_private().is_ok() && self.bundled(owner) {
+                total = total.saturating_add(account_bytes);
+            }
+        }
+        self.check()?;
+        if caller.is_some_and(CancellationToken::is_cancelled) {
+            return Err(Failure::Unavailable);
+        }
+        Ok(total)
     }
 
     fn apply(

@@ -309,6 +309,13 @@ against its original message revision. Avatar downloads have a plugin method and
 viewer uses the latest photo returned by command 39 for the observed user. The
 chat list still draws initials.
 
+On stable API 1.20 or newer, the Native MAX adapter also advertises
+`media.download_bounded_http`. A bounded download of a selected photo, video,
+voice clip, or supported album item requires an identity-encoded HTTPS response
+with one positive `Content-Length` within the requested cap. The final body has
+to match it before the cache file is published. Documents retain their exact
+integer size from the native message.
+
 The first-party upload flows use commands 80/82/87 and the optional failure in
 notification 136 before a single command 64 sends the prepared attachment. A
 photo uses the returned token and photo identity, and a document/video uses the
