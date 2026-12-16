@@ -40,10 +40,11 @@ function offeredFiles(data: DataTransfer): ArrayLike<File> {
   return files;
 }
 
-function SelectedComposer({ client, chat, account, plugin, silentText, importFile, voiceUpload, videoNoteUpload, scheduleText, historyDropSurface }: {
+function SelectedComposer({ client, chat, account, plugin, silentText, importFile, voiceUpload, videoNoteUpload, scheduleText, historyDropSurface, focusFromNotification }: {
   client: CoreClient; chat: ChatSummary; account?: AccountSummary | null; plugin?: PluginSummary | null;
   silentText?: boolean; importFile?: boolean; voiceUpload?: boolean; videoNoteUpload?: boolean; scheduleText?: boolean;
   historyDropSurface?: RefObject<HTMLDivElement | null>;
+  focusFromNotification?: () => void;
 }) {
   const { t, renderNotice, locale, formatNumber } = useLocale();
   const { thread } = chat;
@@ -159,6 +160,13 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
     && (draft.replyMessageId === null || draft.reply !== null);
   const supportedStyles = supportedDraftFormatting(plugin?.capabilities?.["send.entities"]);
   const canEdit = !restricted && !recordingBusy && !draft.pending && !scheduleUnknown && draft.uncertain === null && draft.storage !== "loading";
+  useLayoutEffect(() => {
+    const editor = textarea.current;
+    if (!focusFromNotification || !canEdit || !editor || !editor.getClientRects().length
+      || editor.ownerDocument.querySelector("dialog[open]")) return;
+    editor.focus({ preventScroll: true });
+    if (editor.ownerDocument.activeElement === editor) focusFromNotification();
+  }, [canEdit, focusFromNotification]);
   const dragOverFiles = useCallback((event: DragEvent) => {
     const data = event.dataTransfer;
     if (!event.isTrusted || !data || event.defaultPrevented) return;
@@ -417,11 +425,11 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
   </section>;
 }
 
-export function Composer({ client, chat, account, plugin, silentText, importFile, voiceUpload, videoNoteUpload, scheduleText, historyDropSurface }:
-  ComposerProps & { historyDropSurface?: RefObject<HTMLDivElement | null> }) {
+export function Composer({ client, chat, account, plugin, silentText, importFile, voiceUpload, videoNoteUpload, scheduleText, historyDropSurface, focusFromNotification }:
+  ComposerProps & { historyDropSurface?: RefObject<HTMLDivElement | null>; focusFromNotification?: () => void }) {
 
   if (!chat) return null;
   return <SelectedComposer key={threadId(chat.thread)} client={client} chat={chat} account={account} plugin={plugin}
     silentText={silentText} importFile={importFile} voiceUpload={voiceUpload} videoNoteUpload={videoNoteUpload}
-    scheduleText={scheduleText} historyDropSurface={historyDropSurface} />;
+    scheduleText={scheduleText} historyDropSurface={historyDropSurface} focusFromNotification={focusFromNotification} />;
 }

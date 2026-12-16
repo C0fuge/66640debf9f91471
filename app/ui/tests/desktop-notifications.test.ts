@@ -16,10 +16,15 @@ test("native navigation subscribes before consuming pending click and cleans up"
   let callback:(()=>void)|undefined,unsubscribed=false,reads=0;
   const client=createNativeClient(async(command,args)=>{
     assert.equal(command,"take_notification_open");assert.deepEqual(args,{});assert(callback);
-    reads++;return reads===1?target:{...target,accountId:"other",topicId:null};
+    reads++;
+    if (reads === 1) return target;
+    if (reads === 2) return { thread: { ...target, accountId: "other", topicId: null }, compose: true };
+    return { thread: target, compose: true, extra: true };
   },(async(name:string,listener:()=>void)=>{assert.equal(name,"desktop-notification-open");callback=listener;return()=>{unsubscribed=true;};}) as unknown as typeof listen);
-  const selected:unknown[]=[];const stop=await client.onNotificationOpen(value=>selected.push(value));
-  await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(selected,[target]);
+  const selected:unknown[]=[];const stop=await client.onNotificationOpen((thread, compose)=>selected.push({ thread, compose }));
+  await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(selected,[{ thread: target, compose: undefined }]);
+  callback!();await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(selected[1], { thread: { ...target, accountId: "other", topicId: null }, compose: true });
   callback!();await new Promise(resolve=>setImmediate(resolve));assert.equal(selected.length,2);
   stop();assert(unsubscribed);callback!();await new Promise(resolve=>setImmediate(resolve));assert.equal(selected.length,2);
 });

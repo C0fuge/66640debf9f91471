@@ -798,7 +798,7 @@ export interface CoreClient extends Omit<CoreOperations, OptionalOperation>,
   showCachedMediaFolder?(descriptor: CachedMediaDescriptor): Promise<void>;
   nativeFileDrop?: NativeFileDrop;
   subscribe(onChange: (change: CoreChange) => void): Promise<() => void>;
-  onNotificationOpen?(listener: (thread: ThreadKey) => void): Promise<() => void>;
+  onNotificationOpen?(listener: (thread: ThreadKey, compose?: boolean) => void): Promise<() => void>;
 }
 
 export type CoreRequest = {

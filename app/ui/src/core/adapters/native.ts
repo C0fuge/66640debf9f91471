@@ -76,12 +76,16 @@ export function createNativeClient(invokeCore: (command: string, args: Record<st
       throw failure("unavailable");
     }
   });
-  return {...client,nativeFileDrop:nativeFileDropAdapter(invokeCore,listenCore),async onNotificationOpen(listener:(thread:ThreadKey)=>void){
+  return {...client,nativeFileDrop:nativeFileDropAdapter(invokeCore,listenCore),async onNotificationOpen(listener:(thread:ThreadKey,compose?:boolean)=>void){
     let active=true;
     const take=async()=>{
       try {
-        const thread=await invokeCore("take_notification_open",{});
-        if(active&&validNotificationThread(thread))listener(thread);
+        const target = await invokeCore("take_notification_open", {});
+        if (!active) return;
+        if (validNotificationThread(target)) listener(target);
+        else if (closed(target, ["thread", "compose"]) && target.compose === true && validNotificationThread(target.thread)) {
+          listener(target.thread, true);
+        }
       } catch {}
     };
     const stop=await listenCore("desktop-notification-open",()=>{void take();});

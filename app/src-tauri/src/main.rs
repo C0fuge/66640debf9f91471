@@ -25,7 +25,9 @@ mod window_clipboard;
 
 #[cfg(target_os = "linux")]
 #[tauri::command]
-async fn take_notification_open(app: tauri::State<'_, Arc<App>>) -> Result<Option<ch_app::NotificationThread>, ()> {
+async fn take_notification_open(
+    app: tauri::State<'_, Arc<App>>,
+) -> Result<Option<ch_app::NotificationOpen>, ()> {
     Ok(app.take_notification_open().await)
 }
 

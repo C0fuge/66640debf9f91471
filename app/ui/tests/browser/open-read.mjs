@@ -185,6 +185,14 @@ try {
   await page.getByRole("heading", { name: "Fixture topic 42", exact: true }).waitFor();
   await ready();
   assert.deepEqual(await requests(), [], "deferred notification targets do not arm an automatic read");
+  const notificationEditor = page.locator(".composer-form textarea");
+  assert.equal(await notificationEditor.evaluate(editor => document.activeElement === editor), false);
+  await change("notificationReply", scope("forum", "42"));
+  await page.waitForFunction(() => document.activeElement === document.querySelector(".composer-form textarea"));
+  await page.getByRole("heading", { name: "Fixture topic 42", exact: true }).waitFor();
+  assert.equal(await notificationEditor.inputValue(), "");
+  assert.deepEqual(await requests(), [], "an explicit notification reply only opens the composer");
+  assert.deepEqual(await change("enqueues"), []);
 
   await page.goto(new URL("?enabled", base).href);
   await change("hold", { method: "history", chatId: "first" });

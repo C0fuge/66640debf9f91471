@@ -107,11 +107,19 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
     }).then(stop => { if (disposed) stop(); else unsubscribe = stop; }).catch(() => {});
     return () => { disposed = true; unsubscribe?.(); };
   }, [client]);
-  const [notificationTarget,setNotificationTarget]=useState<ThreadKey|null>(null);
+  const [notificationTarget, setNotificationTarget] = useState<{thread: ThreadKey; compose: boolean} | null>(null);
+  const [notificationCompose, setNotificationCompose] = useState<ThreadKey | null>(null);
   useEffect(()=>{
     let active=true;let stop:(()=>void)|undefined;
-    if(client.onNotificationOpen)void client.onNotificationOpen(thread=>{
-      if(active){cancelOpenRead();setChosenAccount(thread.accountId);setNotificationTarget(thread);setPanel(null);}
+    if(client.onNotificationOpen)void client.onNotificationOpen((thread, compose = false)=>{
+      if(active){
+        cancelOpenRead();
+        setChosenAccount(thread.accountId);
+        setNotificationTarget({ thread, compose });
+        setNotificationCompose(null);
+        setPanel(null);
+        if (compose) setGlobalSearchOpen(false);
+      }
     }).then(unsubscribe=>{if(active)stop=unsubscribe;else unsubscribe();}).catch(()=>{});
     return()=>{active=false;stop?.();};
   },[client,cancelOpenRead]);
@@ -220,6 +228,8 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
   const selectChat = useCallback((row: ChatSummary) => {
     cancelOpenRead();
     setGlobalFocus(null);
+    setNotificationTarget(null);
+    setNotificationCompose(null);
     setSelection(row);
     setSelectedTopic(null); setTopicsOpen(false); setTopicNotice("");
     setShowThread(true);
@@ -244,8 +254,9 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
     setGlobalSearchOpen(false);
   }
   useEffect(()=>{
-    const target=notificationTarget;
-    if(!target||accountId!==target.accountId||storageUnavailable)return;
+    if (!notificationTarget) return;
+    const { thread: target, compose } = notificationTarget;
+    if(accountId!==target.accountId||storageUnavailable)return;
     let active=true;
     void (async()=>{
       try {
@@ -254,14 +265,19 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
         if(!active||!row)return;
         let selected:TopicSummary|null=null;
         if(target.topicId!==null&&client.getChatTopic)selected=await client.getChatTopic({thread:target});
-        if(!active)return;
+        if (!active || compose && target.topicId !== null && !validTopic(selected, target, target.topicId)) return;
         selectChat(row);setSelectedTopic(selected);setTopicChecked(selected!==null);setShowThread(true);
+        if (compose) setNotificationCompose(target);
       } catch {}
       finally {if(active)setNotificationTarget(null);}
     })();
     return()=>{active=false;};
   },[client,notificationTarget,accountId,storageUnavailable,selectChat]);
-
+  useEffect(() => {
+    if (notificationCompose && (!showThread || !chat || threadId(chat.thread) !== threadId(notificationCompose))) {
+      setNotificationCompose(null);
+    }
+  }, [chat, showThread, notificationCompose]);
 
   if (storageUnavailable) return <main className="hub">
     <header className="app-bar"><div className="app-name"><MessagesSquare size={23} aria-hidden="true" />{t("Contact Hub")}</div></header>
@@ -298,6 +314,8 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
                 setSelection(null); setSelectedTopic(null); setTopicsOpen(false); setTopicNotice("");
               }
               cancelOpenRead();
+              setNotificationTarget(null);
+              setNotificationCompose(null);
               setShowThread(false);
             }}>
             <span className="account-avatar" style={{ color: pluginColor(plugin?.brandColor) }}>{initials(name)}
@@ -371,6 +389,9 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
           focusedPage={globalFocus && chat && threadId(globalFocus.topic?.thread ?? globalFocus.parent.thread) === threadId(chat.thread)
             ? globalFocus.page : null} />
         <Composer client={client} chat={chat} account={account} plugin={platform}
+          focusFromNotification={showThread && !panel && !topicsOpen && !globalSearchOpen && !preferencesState.open
+            && chat && notificationCompose && threadId(chat.thread) === threadId(notificationCompose)
+            ? () => setNotificationCompose(null) : undefined}
           historyDropSurface={historyDropSurface}
           silentText={!error && inventory?.composerAccess?.silentText === true}
           scheduleText={!error && inventory?.composerAccess?.scheduleText === true}

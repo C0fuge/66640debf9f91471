@@ -23,8 +23,8 @@ mod relationship;
 mod local_folders;
 #[cfg(target_os="linux")]
 pub use notifications::{
-    DesktopNotification, NotificationDelivery, NotificationEvents, NotificationSuppression,
-    NotificationThread,
+    DesktopNotification, NotificationDelivery, NotificationEvents, NotificationOpen,
+    NotificationSuppression, NotificationThread,
 };
 pub use preferences::NativeDialogLocale;
 mod cache_file;
@@ -144,7 +144,7 @@ pub struct App {
     #[cfg(target_os="linux")]
     notification_suppression:NotificationSuppression,
     #[cfg(target_os="linux")]
-    notification_open:Mutex<Option<DesktopNotification>>,
+    notification_open:Mutex<Option<notifications::PendingNotificationOpen>>,
     app_lock:Arc<app_lock::Service>,
     #[cfg(target_os = "linux")]
     native_file_drop: Arc<native_file_drop::NativeDrops>,

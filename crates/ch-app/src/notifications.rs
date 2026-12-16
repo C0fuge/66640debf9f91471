@@ -32,6 +32,21 @@ pub struct NotificationThread {
     pub topic_id: Option<String>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum NotificationOpen {
+    Thread(NotificationThread),
+    Compose {
+        thread: NotificationThread,
+        compose: bool,
+    },
+}
+
+pub(super) struct PendingNotificationOpen {
+    candidate: DesktopNotification,
+    compose: bool,
+}
+
 /// Native Rust-only seam for app lock. Set true BEFORE exposing a locked UI,
 /// including at startup. Unlock explicitly. Every suppression transition revokes
 /// previously issued candidates and pending clicks, even across a quick unlock.
@@ -540,25 +555,37 @@ impl App {
     pub async fn notification_delivery(&self, n: &DesktopNotification) -> NotificationDelivery {
         self.notification_gate().delivery(n.clone(), true).await
     }
-    pub async fn queue_notification_open(&self, n: &DesktopNotification) -> bool {
-        if !self.notification_allowed(n).await {
+    pub async fn queue_notification_open(&self, n: &DesktopNotification, compose: bool) -> bool {
+        if (compose && n.reaction) || !self.notification_allowed(n).await {
             return false;
         }
         *self
             .notification_open
             .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(n.clone());
+            .unwrap_or_else(|e| e.into_inner()) = Some(PendingNotificationOpen {
+            candidate: n.clone(),
+            compose,
+        });
         true
     }
-    pub async fn take_notification_open(&self) -> Option<NotificationThread> {
+    pub async fn take_notification_open(&self) -> Option<NotificationOpen> {
         let pending = self
             .notification_open
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take()?;
-        self.notification_allowed(&pending)
-            .await
-            .then_some(pending.thread)
+        if !self.notification_allowed(&pending.candidate).await {
+            return None;
+        }
+        let thread = pending.candidate.thread;
+        Some(if pending.compose {
+            NotificationOpen::Compose {
+                thread,
+                compose: true,
+            }
+        } else {
+            NotificationOpen::Thread(thread)
+        })
     }
 }
 
@@ -1030,5 +1057,27 @@ mod tests {
         b = a.clone();
         b.chat_id = "other".into();
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn notification_open_retains_the_original_thread_shape_and_wraps_only_reply() {
+        let thread = NotificationThread {
+            account_id: "owner".into(),
+            chat_id: "chat".into(),
+            topic_id: Some("topic".into()),
+        };
+        let expected = json!({"accountId": "owner", "chatId": "chat", "topicId": "topic"});
+        assert_eq!(
+            serde_json::to_value(NotificationOpen::Thread(thread.clone())).unwrap(),
+            expected,
+        );
+        assert_eq!(
+            serde_json::to_value(NotificationOpen::Compose {
+                thread,
+                compose: true,
+            })
+            .unwrap(),
+            json!({"thread": expected, "compose": true}),
+        );
     }
 }

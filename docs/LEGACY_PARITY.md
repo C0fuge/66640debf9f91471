@@ -45,7 +45,7 @@ tags belong to the person linked to those chats.
 | Silent attachment sends | Choose to send an individual prepared file or an album without sound during attachment review. An album can use the current selected reply after explicit review. Ordinary sends retain their default delivery settings. |
 | Telegram media captions | Add, edit or remove the caption of an outgoing photo, video, GIF, audio or document. Keep the original file, album membership and locally downloaded bytes. |
 | Desktop notification policy | Apply global quiet hours and the optional exception for verified incoming mentions or replies. A separate silent category still suppresses sound when the mention bypasses another category's suppression. Toggle direct, group and channel notifications independently. An explicit per-chat opt-in still respects quiet hours. |
-| Desktop notification exceptions | Choose the general setting, always notify, or never notify in the original chat's options. Review and edit the same modes under Settings → Notifications → Exceptions. Choose a local sound for a chat or restore the default. Keep the platform mute and custom sound on mode changes. Reject a saved form for a replaced chat. |
+| Desktop notification exceptions | Choose the general setting, always notify, or never notify in the original chat's options. Review and edit the same modes under Settings → Notifications → Exceptions. Choose a local sound for a chat or restore the default. Keep the platform mute and custom sound on mode changes. Reject a saved form for a replaced chat. In a desktop notification, Reply focuses the composer in the original chat and topic. |
 | Settings search | Find available settings by English or Russian labels and keywords. Jump to the original section or field with the mouse or keyboard while retaining pending edits. |
 | Desktop window shortcuts | With the Linux window focused, minimize with Ctrl+M and quit with Ctrl+Q, including when close-to-tray is enabled. Closing the window still hides it when the tray is available. |
 | Desktop bundle | Install a verified Linux bundle into the user menu, update without replacing the active release before setup succeeds, opt into autostart, and uninstall while preserving application data. |
@@ -56,7 +56,7 @@ tags belong to the person linked to those chats.
 |---|---|
 | Composer and message actions | File-manager paste through the native context menu, scheduled attachments and management of formatted or link-preview entries in the Telegram queue, and forwarding a selection of messages. |
 | Media | Uncached media loading, a persistent player outside the current viewer, and per-chat-kind download policies. |
-| Desktop and privacy | Notification reply and mark-read actions. Review passcode, tray, activity history and cache controls against the old workflows. |
+| Desktop and privacy | Inline notification reply and mark-read actions. Review passcode, tray, activity history and cache controls against the old workflows. |
 | Appearance and installation | Per-chat wallpaper and a standalone AppImage. |
 | Transition | Verify backups and an offline import from the owner's actual data. Confirm the remote identities before rebinding archived conversations. Test sign-in, sync, send and notifications on both actual accounts. |
 
@@ -64,6 +64,14 @@ Keep the old app and its sessions available during the transition. A passing
 synthetic run verifies the build and its exercised workflows.
 
 ## Verified Linux checkpoint
+
+Run `49755197157` passed the UI, Python, Rust and native WebKit checks for
+source `02a3c110`. It covers automatic read on mobile reopen, linked Telegram
+mentions and their profile lookup, folder-rule and scheduling fixture fixes,
+Linux keyboard shortcuts, file-manager clipboard preparation and per-chat
+notification sounds. The Linux package verified 162 manifest entries and both
+executables. In an isolated packaged run, Ctrl+M issued the X11 iconify request
+and Ctrl+Q exited successfully.
 
 Run `48711665148` passed the UI, Python, Rust and native WebKit checks for
 source `e3507787`. The run covers scheduled text, unread targets and automatic

@@ -13,7 +13,7 @@ if (flags.has("enabled")) preferences.preferences.markReadOnOpen = true;
 const listeners = new Set<(change: CoreChange) => void>();
 const emit = (change: CoreChange) => listeners.forEach(listener => listener(change));
 const calls: CoreRequest[] = [];
-const notificationOpens = new Set<(thread: ThreadKey) => void>();
+const notificationOpens = new Set<(thread: ThreadKey, compose?: boolean) => void>();
 let holdNotification = false;
 let releaseNotification: (() => void) | null = null;
 const original = (chatId: string): ThreadKey => ({ accountId: chatId === "max-direct" ? "other" : "owner", chatId, topicId: null });
@@ -131,6 +131,8 @@ Object.assign(window, { openReadFixture: {
     holdNotification = true;
     notificationOpens.forEach(listener => listener(thread));
   },
+  notificationReply: (thread: ThreadKey) => { notificationOpens.forEach(listener => listener(thread, true)); },
+  enqueues: () => structuredClone(calls.filter(call => call.method === "enqueueText")),
   notificationHeld: () => releaseNotification !== null,
   releaseNotification: () => { const send = releaseNotification; releaseNotification = null; send?.(); },
   arrive: ({ thread, signal = true, wrongRow = false, badge = true }: {

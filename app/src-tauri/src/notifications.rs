@@ -2,7 +2,10 @@
 use std::{
     collections::{BTreeMap, VecDeque},
     future::Future,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -15,10 +18,44 @@ const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 const BUS_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_DISPLAYED: usize = 128;
+static NEXT_REPLY_ACTION: AtomicU64 = AtomicU64::new(1);
+
+struct NotificationActions {
+    reply: Option<String>,
+}
+
+impl NotificationActions {
+    fn new(reaction: bool) -> Self {
+        // A same-thread replacement reuses the numeric ID. Use a new action
+        // key so a delayed Reply for the earlier notification cannot match it.
+        let reply = (!reaction).then(|| {
+            let sequence = NEXT_REPLY_ACTION.fetch_add(1, Ordering::Relaxed);
+            format!("reply-{sequence}")
+        });
+        Self { reply }
+    }
+
+    fn advertised(&self) -> Vec<&str> {
+        let mut actions = vec!["default", "Open"];
+        if let Some(reply) = self.reply.as_deref() {
+            actions.extend([reply, "Reply"]);
+        }
+        actions
+    }
+
+    fn compose(&self, action: &str) -> Option<bool> {
+        if action == "default" {
+            Some(false)
+        } else {
+            (self.reply.as_deref() == Some(action)).then_some(true)
+        }
+    }
+}
 
 struct Displayed {
     id: u32,
     candidate: DesktopNotification,
+    actions: NotificationActions,
 }
 
 type DisplayedThreads = BTreeMap<NotificationThread, Displayed>;
@@ -158,13 +195,15 @@ async fn serve(
                 // Recheck popup and sound together after any asynchronous eviction/owner lookup.
                 let delivery = app.notification_delivery(&candidate).await;
                 if delivery == NotificationDelivery::Suppress { continue; }
-                let Ok(id) = notify(&session.proxy, replaces, &candidate, &delivery).await else { break 'session; };
+                let actions = NotificationActions::new(candidate.reaction);
+                let Ok(id) = notify(&session.proxy, replaces, &candidate, &delivery, &actions).await else { break 'session; };
                 if id != 0 && !app.notification_allowed(&candidate).await {
-                    close_all(&session.proxy,[id]).await;
+                    forget(&mut displayed, id);
+                    close_all(&session.proxy, [id]).await;
                     continue;
                 }
                 if id != 0 {
-                    remember(&mut displayed, id, candidate);
+                    remember(&mut displayed, id, candidate, actions);
                 }
             }
             signal = session.signals.next() => {
@@ -180,13 +219,15 @@ async fn serve(
                     }
                     Some("ActionInvoked") => {
                         let Ok((id, action)) = signal.body().deserialize::<(u32, String)>() else { continue; };
-                        if action != "default" { continue; }
+                        let Some((thread, entry)) = displayed.iter().find(|(_, entry)| entry.id == id) else { continue; };
+                        let Some(compose) = entry.actions.compose(&action) else { continue; };
                         if !session.owns_name().await { break; }
-                        let Some(entry) = displayed.values().find(|entry| entry.id == id) else { continue; };
+                        let thread = thread.clone();
+                        let Some(entry) = displayed.remove(&thread) else { continue; };
                         // Core revalidates and stores a pending target.
                         // The renderer also consumes it at startup: an event alone
                         // would be lost while its listener was not mounted.
-                        if app.queue_notification_open(&entry.candidate).await {
+                        if app.queue_notification_open(&entry.candidate, compose).await {
                             let _ = handle.emit("desktop-notification-open", ());
                             if let Some(window) = handle.get_webview_window("main") {
                                 let _ = window.show();
@@ -194,6 +235,7 @@ async fn serve(
                                 let _ = window.set_focus();
                             }
                         }
+                        close_all(&session.proxy, [id]).await;
                     }
                     _ => {}
                 }
@@ -205,11 +247,23 @@ async fn serve(
     close_all(&session.proxy, displayed.values().map(|entry| entry.id)).await;
 }
 
-fn remember(displayed: &mut DisplayedThreads, id: u32, candidate: DesktopNotification) {
-    // Even a broken daemon returning a duplicate ID cannot make a click target
-    // two different accounts/chats/topics.
+fn remember(
+    displayed: &mut DisplayedThreads,
+    id: u32,
+    candidate: DesktopNotification,
+    actions: NotificationActions,
+) {
+    // Keep at most one entry per numeric ID, even if a daemon returns a
+    // duplicate. Reply also requires the action key specific to that entry.
     forget(displayed, id);
-    displayed.insert(candidate.thread.clone(), Displayed { id, candidate });
+    displayed.insert(
+        candidate.thread.clone(),
+        Displayed {
+            id,
+            candidate,
+            actions,
+        },
+    );
 }
 
 fn forget(displayed: &mut DisplayedThreads, id: u32) {
@@ -244,6 +298,7 @@ async fn notify(
     replaces: u32,
     candidate: &DesktopNotification,
     delivery: &NotificationDelivery,
+    actions: &NotificationActions,
 ) -> Result<u32, ()> {
     let hints = sound_hints(delivery);
     let body = if candidate.reaction {
@@ -259,7 +314,7 @@ async fn notify(
             "",
             "Contact Hub",
             body,
-            vec!["default", "Open"],
+            actions.advertised(),
             hints,
             -1_i32,
         ),
@@ -270,6 +325,27 @@ async fn notify(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reply_key_matches_only_the_display_that_advertised_it() {
+        let previous = NotificationActions::new(false);
+        let replacement = NotificationActions::new(false);
+        let previous_actions = previous.advertised();
+        let replacement_actions = replacement.advertised();
+        assert_eq!(&previous_actions[..2], ["default", "Open"]);
+        assert_eq!(previous_actions[3], "Reply");
+        assert_eq!(replacement_actions[3], "Reply");
+        assert_eq!(previous.compose(previous_actions[2]), Some(true));
+        assert_eq!(replacement.compose(previous_actions[2]), None);
+        assert_eq!(replacement.compose(replacement_actions[2]), Some(true));
+        assert_eq!(replacement.compose("default"), Some(false));
+        assert_eq!(replacement.compose("mark-read"), None);
+
+        let reaction = NotificationActions::new(true);
+        assert_eq!(reaction.advertised(), ["default", "Open"]);
+        assert_eq!(reaction.compose(previous_actions[2]), None);
+        assert_eq!(reaction.compose("default"), Some(false));
+    }
 
     #[test]
     fn native_hints_use_one_audio_source_and_preserve_suppression() {
