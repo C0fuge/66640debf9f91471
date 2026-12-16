@@ -163,6 +163,16 @@
 .thread-quote > summary { cursor: pointer; color: var(--muted); }
 .thread-quote > summary::after { content: attr(aria-label); }
 .thread-reference { color: var(--accent-text); }
+.thread-mention {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
 .thread-spoiler {
   max-width: 100%;
   border: 0;

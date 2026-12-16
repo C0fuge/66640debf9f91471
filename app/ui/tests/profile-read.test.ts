@@ -26,6 +26,22 @@ test("missing, foreign, null and malformed profiles never become a successful ca
     await session.read();assert.equal(session.snapshot().value,null);assert.ok(session.snapshot().notice);
   }
 });
+test("a linked mention accepts the exact account and user without sender action contexts", async () => {
+  const mention = { offset: 3, length: 8, userId: "9223372036854775807" };
+  const selection = { messageId: "native", rowKey: "1", ownerContext: owner };
+  const exact = { ...view(), profile: { ...view().profile, userId: mention.userId } };
+  for (const [result, expected] of [
+    [exact, exact], [view(), null], [{ ...exact, photoContext: "a".repeat(32) }, null],
+  ] as const) {
+    const client = { ...core(async () => view()), getMentionProfile: async (params: Parameters<NonNullable<CoreClient["getMentionProfile"]>>[0]) => {
+      assert.deepEqual(params, { thread, selection, mention });
+      return result;
+    } };
+    const session = profileRead(client, { kind: "mention", thread, selection, mention });
+    await session.read();
+    assert.deepEqual(session.snapshot().value, expected);
+  }
+});
 test("refresh failures discard stale observations and never render native error details",async()=>{
   let calls=0;
   const session=profileRead(core(async()=>{if(++calls===1)return view();throw {code:"unsupported",message:"private path"};}),target);

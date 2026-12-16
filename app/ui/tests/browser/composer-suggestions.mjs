@@ -217,8 +217,37 @@ try {
   await body(":not_found\n");
   assert.equal((await sent()).length, 1);
 
-  await page.goto(new URL("?streamer", base).href);
+  await page.goto(new URL("?mention-profile", base).href);
   await open();
+  const mention = page.getByRole("button", { name: "Alice Without Username", exact: true });
+  const reveal = page.getByRole("button", { name: "Reveal spoiler", exact: true });
+  await reveal.waitFor();
+  assert.equal(await mention.count(), 0);
+  await reveal.click();
+  await mention.waitFor();
+  assert.deepEqual(await requests("getMentionProfile"), []);
+  await mention.focus();
+  await mention.press("Enter");
+  const profile = page.getByRole("dialog", { name: "User profile", exact: true });
+  await profile.getByRole("heading", { name: "Exact linked member", exact: true }).waitFor();
+  if (process.env.CH_SCREENSHOT_DIR) {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.screenshot({ path: join(process.env.CH_SCREENSHOT_DIR, "linked-mention-profile-375.png") });
+    await atDesktop();
+  }
+  assert.deepEqual(await requests("getMentionProfile"), [{
+    thread: group, selection: { rowKey: "1", messageId: "41", ownerContext: {
+      accountId: group.accountId, sessionId: "a".repeat(32), contextToken: "b".repeat(32),
+    } }, mention: { offset: 3, length: 22, userId: "9223372036854775807" },
+  }]);
+  await profile.getByRole("button", { name: "Close profile", exact: true }).click();
+  await profile.waitFor({ state: "hidden" });
+
+  await page.goto(new URL("?mention-profile&streamer", base).href);
+  await open();
+  await page.getByText("Message hidden", { exact: true }).first().waitFor();
+  assert.equal(await mention.count(), 0);
+  assert.deepEqual(await requests("getMentionProfile"), []);
   await field.fill("@ali");
   await suggestion("@alice").waitFor();
   assert.deepEqual(await choices.allTextContents(), ["@alice"]);

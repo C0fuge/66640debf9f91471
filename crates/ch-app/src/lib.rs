@@ -589,7 +589,7 @@ impl App {
         admission
     }
     fn admit_own_external_value(&self,value:&Value) {
-        if matches!(value.get("method").and_then(Value::as_str),Some("getOwnProfile"|"getSenderProfile"|"lookupUsername"|"lookupPhone"|"listCommonChats"|"listProfileStories"|"openProfileStory"|"listBlockedUsers"|"setUserBlocked"|"setContact")) {
+        if matches!(value.get("method").and_then(Value::as_str),Some("getOwnProfile"|"getSenderProfile"|"getMentionProfile"|"lookupUsername"|"lookupPhone"|"listCommonChats"|"listProfileStories"|"openProfileStory"|"listBlockedUsers"|"setUserBlocked"|"setContact")) {
             let account=value["params"]["accountId"].as_str().or_else(||value["params"]["thread"]["accountId"].as_str());
             self.pinned.invalidate_own_profile_external(account,value["params"]["userId"].as_str());
         }

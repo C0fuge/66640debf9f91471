@@ -13,14 +13,17 @@ fn config(root:&Path)->CoreConfig {
     }config
 }
 async fn fixture(mode:&str)->(PathBuf,Arc<App>,Thread,Value) {
-    let temp=tempfile::tempdir().unwrap();let root=temp.path().to_owned();let folder=root.join("plugins/profile_fixture");
+    profile_fixture("profile_fixture", mode).await
+}
+async fn profile_fixture(plugin:&str,mode:&str)->(PathBuf,Arc<App>,Thread,Value) {
+    let temp=tempfile::tempdir().unwrap();let root=temp.path().to_owned();let folder=root.join("plugins").join(plugin);
     std::fs::create_dir_all(&folder).unwrap();
     let script=Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/profile_plugin.py");
-    std::fs::write(folder.join("plugin.json"),json!({"id":"profile_fixture","name":"Profile fixture","version":"0.0.1","api_version":"1.0.0",
+    std::fs::write(folder.join("plugin.json"),json!({"id":plugin,"name":"Profile fixture","version":"0.0.1","api_version":"1.0.0",
         "entry":["python3","-B","-s",script,mode],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
     let app=Arc::new(App::open(config(&root),Some(temp)).await.unwrap());
     app.core.accounts().set_spec_defaults(SpecDefaults {ghost:true,..Default::default()});
-    app.core.accounts().add(NewAccount::new("profile_fixture").id("owner")).await.unwrap();
+    app.core.accounts().add(NewAccount::new(plugin).id("owner")).await.unwrap();
     let thread=Thread {account_id:"owner".into(),chat_id:"chat".into(),topic_id:Some("topic".into())};
     let selection=seed(&app,&thread).await;(root,app,thread,selection)
 }
@@ -82,6 +85,136 @@ fn checkpoint(app:&App,phase:&'static str)->Checkpoint {
     *app.pinned.checkpoint.lock().unwrap()=Some(Arc::new(move|at|if at==phase {captured.hold();}));Checkpoint {gate}
 }
 fn clear(app:&App) {*app.pinned.checkpoint.lock().unwrap()=None;}
+
+const MENTION_USER: &str = "9007199254740993";
+
+fn mention_request(thread: &Thread, selection: &Value, offset: u64, length: u64, user: &str) -> Value {
+    json!({"method":"getMentionProfile","params":{"thread":thread,"selection":selection,
+        "mention":{"offset":offset,"length":length,"userId":user}}})
+}
+
+async fn store_mention(app: &App, kind: &str, offset: u64, length: u64, user: &str) {
+    let spans = json!([{"type":kind,"offset":offset,"length":length,"user_id":user}]).to_string();
+    app.read(move |db| {
+        db.conn().execute("UPDATE message SET text='😀 Linked 😀', entities_json=?1 WHERE message_id='message'", [spans])
+            .map_err(ch_db::Error::from)?;
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn exact_telegram_mention_reads_the_named_user_without_issuing_sender_authority() {
+    let (_root, app, thread, selection) = profile_fixture("telegram", "good").await;
+    store_mention(&app, "mention_name", 3, 9, MENTION_USER).await;
+    let before = footprint(&app).await;
+    let value = app.request_raw(mention_request(&thread, &selection, 3, 9, MENTION_USER).to_string()).await;
+    assert_eq!(value["ok"], true, "{value}");
+    assert_eq!(value["value"]["accountId"], "owner");
+    assert_eq!(value["value"]["profile"]["userId"], MENTION_USER);
+    for key in ["userContext", "contactContext", "photoContext"] {
+        assert_eq!(value["value"].get(key), Some(&Value::Null));
+    }
+    let calls = calls(&app);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["method"], "contacts.info");
+    assert_eq!(calls[0]["params"], json!({"account_id":"owner","user_id":MENTION_USER}));
+    assert_eq!(footprint(&app).await, before);
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn forged_malformed_and_foreign_mentions_never_reach_contacts_info() {
+    let (_root, app, thread, selection) = profile_fixture("telegram", "good").await;
+    store_mention(&app, "mention_name", 3, 9, MENTION_USER).await;
+    for user in ["12", "0", "-1", "+12", "012", "9223372036854775808", "１２"] {
+        let value = app.request(mention_request(&thread, &selection, 3, 9, user)).await;
+        assert_eq!(value["ok"], false, "{user}: {value}");
+    }
+    for field in ["rowKey", "messageId", "ownerContext"] {
+        let mut forged = selection.clone();
+        if field == "ownerContext" {
+            forged[field]["contextToken"] = json!("foreign");
+        } else {
+            forged[field] = json!("999");
+        }
+        assert_eq!(app.request(mention_request(&thread, &forged, 3, 9, MENTION_USER)).await["ok"], false);
+    }
+    for foreign in [
+        Thread { account_id: "foreign".into(), ..thread.clone() },
+        Thread { chat_id: "foreign".into(), ..thread.clone() },
+        Thread { topic_id: Some("foreign".into()), ..thread.clone() },
+    ] {
+        assert_eq!(app.request(mention_request(&foreign, &selection, 3, 9, MENTION_USER)).await["ok"], false);
+    }
+    for (kind, offset, length) in [
+        ("mention", 3, 9),
+        ("mention_name", 1, 2),
+        ("mention_name", 3, 8),
+        ("mention_name", 3, 10),
+        ("mention_name", 3, 0),
+        ("mention_name", u64::MAX, 1),
+    ] {
+        store_mention(&app, kind, offset, length, MENTION_USER).await;
+        let value = app.request(mention_request(&thread, &selection, offset, length, MENTION_USER)).await;
+        assert_eq!(value["ok"], false, "{kind} {offset}+{length}: {value}");
+    }
+    assert!(calls(&app).is_empty());
+    app.shutdown().await;
+
+    for (plugin, mode) in [("profile_fixture", "good"), ("telegram", "unsupported")] {
+        let (_root, app, thread, selection) = profile_fixture(plugin, mode).await;
+        store_mention(&app, "mention_name", 3, 9, MENTION_USER).await;
+        let value = app.request(mention_request(&thread, &selection, 3, 9, MENTION_USER)).await;
+        assert_eq!(value["error"]["code"], "unsupported", "{plugin}/{mode}: {value}");
+        assert!(calls(&app).is_empty());
+        app.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn mention_profile_cannot_adopt_an_edited_span_or_a_foreign_native_reply() {
+    let (_root, app, thread, selection) = profile_fixture("telegram", "foreign-profile").await;
+    store_mention(&app, "mention_name", 3, 9, MENTION_USER).await;
+    let value = app.request(mention_request(&thread, &selection, 3, 9, MENTION_USER)).await;
+    assert_eq!(value["ok"], false, "{value}");
+    assert_eq!(calls(&app).len(), 1);
+    app.shutdown().await;
+
+    let (root, app, thread, selection) = profile_fixture("telegram", "good").await;
+    let writer = ch_db::rusqlite::Connection::open(root.join(ch_core::runtime::DB_FILE)).unwrap();
+    writer.busy_timeout(Duration::from_secs(5)).unwrap();
+    for phase in ["profile_reply", "profile_projected"] {
+        store_mention(&app, "mention_name", 3, 9, MENTION_USER).await;
+        let gate = checkpoint(&app, phase);
+        let request = mention_request(&thread, &selection, 3, 9, MENTION_USER);
+        let clone = app.clone();
+        let pending = tokio::spawn(async move { clone.request(request).await });
+        gate.reached().await;
+        writer.execute("UPDATE message SET entities_json='[]' WHERE message_id='message'", []).unwrap();
+        gate.release();
+        let value = lifecycle_step("reject edited mention", pending).await.unwrap();
+        assert_eq!(value["ok"], false, "{phase}: {value}");
+        clear(&app);
+    }
+    assert_eq!(calls(&app).len(), 2);
+
+    store_mention(&app, "mention_name", 3, 9, MENTION_USER).await;
+    let gate = checkpoint(&app, "profile_reply");
+    let request = mention_request(&thread, &selection, 3, 9, MENTION_USER);
+    let clone = app.clone();
+    let pending = tokio::spawn(async move { clone.request(request).await });
+    gate.reached().await;
+    lifecycle_step("stop original mention run", app.core.host().stop_account("telegram", "owner")).await.unwrap();
+    lifecycle_step("restart mention account", app.core.accounts().start("owner")).await.unwrap();
+    gate.release();
+    let value = lifecycle_step("reject original mention run reply", pending).await.unwrap();
+    assert_eq!(value["ok"], false, "{value}");
+    clear(&app);
+    let fresh = app.request(mention_request(&thread, &selection, 3, 9, MENTION_USER)).await;
+    assert_eq!(fresh["ok"], true, "{fresh}");
+
+    app.shutdown().await;
+}
 
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn own_and_actual_sender_profiles_project_only_observed_safe_fields_without_writes() {

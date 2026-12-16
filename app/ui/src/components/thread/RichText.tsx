@@ -2,10 +2,12 @@ import { useLocale } from "../../i18n";
 import { toTree } from "@telegraf/entity";
 import { Fragment, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import type { TextEntity } from "../../core";
+import type { MentionSelection, TextEntity } from "../../core";
+import { ownProfileUser } from "../../core/ownProfile";
 
 type Tree = ReturnType<typeof toTree>;
 type Entity = NonNullable<Parameters<typeof toTree>[0]["entities"]>[number];
+type OpenMention = (mention: MentionSelection) => void;
 const maxDepth = 48;
 
 function splitsSurrogate(text: string, index: number) {
@@ -86,10 +88,28 @@ function Spoiler({ text, children }: { text: string; children: ReactNode }) {
   </button>;
 }
 
-function renderTree(tree: Tree, quoteLabel: string): ReactNode {
+function mentionTargets(entities: readonly TextEntity[]) {
+  const targets = new Map<string, MentionSelection>();
+  for (const entity of entities) {
+    if (entity.type !== "mention_name" || !ownProfileUser(entity.userId)) continue;
+    const { offset, length, userId } = entity;
+    const ambiguous = entities.some(other => other !== entity &&
+      (other.type === "mention" || other.type === "mention_name")
+      && offset < other.offset + other.length && other.offset < offset + length);
+    if (!ambiguous) targets.set(`${offset}:${length}`, { offset, length, userId });
+  }
+  return targets;
+}
+
+function containsDisclosure(tree: Tree): boolean {
+  return tree.some(node => typeof node !== "string" && (node.type === "spoiler"
+    || node.type === "expandable_blockquote" || containsDisclosure(node.children)));
+}
+
+function renderTree(tree: Tree, quoteLabel: string, targets?: Map<string, MentionSelection>, openMention?: OpenMention): ReactNode {
   return tree.map((node, i) => {
     if (typeof node === "string") return node;
-    const children = renderTree(node.children, quoteLabel);
+    const children = renderTree(node.children, quoteLabel, targets, openMention);
     switch (node.type) {
       case "bold": return <strong key={i}>{children}</strong>;
       case "italic": return <em key={i}>{children}</em>;
@@ -102,7 +122,13 @@ function renderTree(tree: Tree, quoteLabel: string): ReactNode {
         <summary aria-label={quoteLabel} /><blockquote>{children}</blockquote>
       </details>;
       case "spoiler": return <Spoiler key={node.offset + ":" + node.text} text={node.text}>{children}</Spoiler>;
-      case "url": case "text_link": case "mention": case "hashtag": case "cashtag":
+      case "mention": {
+        const mention = targets?.get(`${node.offset}:${node.length}`);
+        return mention && openMention && !containsDisclosure(node.children)
+          ? <button type="button" className="thread-reference thread-mention" key={i} onClick={() => openMention(mention)}>{children}</button>
+          : <span key={i} className="thread-reference">{children}</span>;
+      }
+      case "url": case "text_link": case "hashtag": case "cashtag":
       case "bot_command": case "email": case "phone_number":
         return <span key={i} className="thread-reference">{children}</span>;
       default: return <Fragment key={i}>{children}</Fragment>;
@@ -110,7 +136,9 @@ function renderTree(tree: Tree, quoteLabel: string): ReactNode {
   });
 }
 
-export function RichText({ text, entities }: { text: string; entities: readonly TextEntity[] }) {
+export function RichText({ text, entities, openMention }: {
+  text: string; entities: readonly TextEntity[]; openMention?: OpenMention;
+}) {
   const { t } = useLocale();
   return useMemo(() => {
     const tree = messageTree(text, entities);
@@ -120,6 +148,6 @@ export function RichText({ text, entities }: { text: string; entities: readonly 
     if (tree === null && text && Array.isArray(entities) && entities.some(entity => entity?.type === "spoiler")) {
       return <Spoiler key={"opaque:" + text} text={text}>{text}</Spoiler>;
     }
-    return renderTree(tree ?? [text], t("Quoted text"));
-  }, [text, entities, t]);
+    return renderTree(tree ?? [text], t("Quoted text"), tree && openMention ? mentionTargets(entities) : undefined, openMention);
+  }, [text, entities, openMention, t]);
 }

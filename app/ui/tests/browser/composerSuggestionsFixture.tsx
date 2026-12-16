@@ -15,16 +15,20 @@ const chat = (thread: ThreadKey, title: string): ChatSummary => ({
   markedUnread: false, lastMessageAt: "1700000000000", lastMessagePreview: "Saved fixture message", lastMessageKind: "text",
 });
 const owner = (thread: ThreadKey) => ({ accountId: thread.accountId, sessionId: "a".repeat(32), contextToken: "b".repeat(32) });
+const profileMention = { type: "mention_name", offset: 3, length: 22, userId: "9223372036854775807" };
+const linkedText = "😀 Alice Without Username";
+const linkedMessage = { text: linkedText, entities: [{ type: "spoiler", offset: 0, length: linkedText.length }, profileMention] };
 const history = (thread: ThreadKey): HistoryPage => ({
   ownerContext: owner(thread), moreOlder: false, moreNewer: false,
   items: [{ kind: "message", message: { replyTo: null, rowKey: "1", messageId: "41", topicId: null, direction: "in",
     sentAt: "1700000000000", senderName: "Sample sender", text: "Saved fixture message", entities: [], mediaKind: null,
-    edited: false, deleted: false, delivery: null } }],
+    edited: false, deleted: false, delivery: null,
+    ...(flags.has("mention-profile") && thread.accountId === group.accountId && thread.chatId === group.chatId ? linkedMessage : {}) } }],
 });
 const inventory: Inventory = {
   plugins: [
     { pluginId: "telegram", name: "Telegram", brandColor: null, phase: "running",
-      capabilities: { members: true, "send.entities": { types: ["bold", "mention", "mention_name"] }, "send.silent": true }, authMethods: [], settingsSchema: null },
+      capabilities: { members: true, "contacts.info": true, "send.entities": { types: ["bold", "mention", "mention_name"] }, "send.silent": true }, authMethods: [], settingsSchema: null },
     { pluginId: "max", name: "MAX", brandColor: null, phase: "running",
       capabilities: { members: true, "send.entities": { types: [] } }, authMethods: [], settingsSchema: null },
   ],
@@ -69,6 +73,12 @@ const client = createClient(async request => {
     case "listChatFolders": return ok({ accountId: request.params.accountId, context: null, status: "cached", items: [] });
     case "listRelationshipCategories": return ok({ revision: "0", categories: [] });
     case "history": return ok(history(request.params.thread));
+    case "getMentionProfile": return ok({
+      accountId: group.accountId, photoContext: null, userContext: null, contactContext: null,
+      profile: { userId: profileMention.userId, displayName: "Exact linked member", firstName: null, lastName: null,
+        username: null, phone: null, bio: null, birthday: null, isBlocked: null, isContact: null,
+        isPremium: null, commonChatsCount: null, status: null },
+    });
     case "listOutbox": return ok([]);
     case "getComposerDraft": return ok(draft(request.params.thread));
     case "saveComposerDraft": {

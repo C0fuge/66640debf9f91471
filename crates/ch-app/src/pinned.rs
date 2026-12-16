@@ -92,6 +92,7 @@ enum Job {
     Members {thread:Thread,filter:ch_protocol::methods::MemberFilter,limit:u32,cursor:Option<String>},
     Media {thread:Thread,kind:ch_protocol::methods::MediaSearchKind,query:Option<String>,limit:u32,cursor:Option<String>},
     SenderProfile {thread:Thread,selection:crate::replies::Selection,owner:Box<AccountStorageObservation>},
+    MentionProfile(Box<profile_cards::MentionJob>),
 }
 #[derive(Clone)]
 struct Target {chat:ConversationRow,topic:Option<TopicRow>,generation:ch_db::HistoryGeneration}
@@ -262,6 +263,7 @@ impl Service {
                     Job::OwnProfile {account_id}=>service.own_profile_work(account_id,life).await,
                     Job::Members {thread,filter,limit,cursor}=>service.members_work(thread,filter,limit,cursor,life).await,
                     Job::SenderProfile {thread,selection,owner}=>service.sender_profile_work(thread,selection,*owner,life).await,
+                    Job::MentionProfile(job)=>service.mention_profile_work(*job,life).await,
                 }};
                 let result=AssertUnwindSafe(work).catch_unwind().await.unwrap_or(Err(Failure::Internal));
                 if let Some(send)=send && let Err(Ok(value))=send.send(result)
@@ -381,6 +383,7 @@ mod profile_photos;
 
 #[path="profile_cards.rs"]
 mod profile_cards;
+pub(crate) use profile_cards::MentionSelection;
 #[path="chat_avatar.rs"]
 mod chat_avatar;
 

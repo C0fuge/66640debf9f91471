@@ -1,10 +1,11 @@
 import { photoContext,photoUserId } from "../../core/profilePhotos";
-import type { CoreClient, Message, ProfileView, ReplyOwnerContext, ReplySelection, ThreadKey } from "../../core";
+import type { CoreClient, MentionSelection, Message, ProfileView, ReplyOwnerContext, ReplySelection, ThreadKey } from "../../core";
 import { failureText } from "../thread/shared";
 import { userProof,userWork } from "./userControls";
 
 export type ProfileTarget = { kind: "own"; accountId: string }
-  | { kind: "sender"; thread: ThreadKey; selection: ReplySelection };
+  | { kind: "sender"; thread: ThreadKey; selection: ReplySelection }
+  | { kind: "mention"; thread: ThreadKey; selection: ReplySelection; mention: MentionSelection };
 export const profileAccount = (target: ProfileTarget) => target.kind === "own" ? target.accountId : target.thread.accountId;
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const nullableText = (value: unknown) => value === null || typeof value === "string";
@@ -56,9 +57,12 @@ export function profileRead(client: CoreClient, target: ProfileTarget) {
       busy = true; value = null; notice = "";
       try {
         const result = target.kind === "own" ? await client.getOwnProfile({ accountId: target.accountId })
-          : await client.getSenderProfile({ thread: target.thread, selection: target.selection });
+          : target.kind === "sender" ? await client.getSenderProfile({ thread: target.thread, selection: target.selection })
+          : await client.getMentionProfile?.({ thread: target.thread, selection: target.selection, mention: target.mention });
         if (original !== epoch) return;
         if (!validProfile(result, profileAccount(target))) throw { code: "internal" };
+        if (target.kind === "mention" && (result.profile.userId !== target.mention.userId
+          || result.photoContext !== null || result.userContext || result.contactContext)) throw { code: "internal" };
         if((invalidatedUsers.get(result.profile.userId)??0)>readInvalidation)throw {code:"conflict"};
         value = result;proofStale=false;
       } catch (cause) { if (original === epoch) notice = failureText(cause); }
@@ -85,7 +89,7 @@ export function watchProfile(client: CoreClient, target: ProfileTarget, session:
         if(!disposed&&change.kind==="profileInvalidated"&&change.accountId===profileAccount(target)){if(session.profileInvalidated(change.userId)){invalidated();changed();}return;}
         if (!disposed && (change.kind === "reset" || change.kind === "inventory" || change.kind === "storageUnavailable"
           || change.kind === "account" && change.accountId === profileAccount(target)
-          || target.kind==="sender"&&(change.kind==="historyClear"||change.kind==="topics")&&change.accountId===target.thread.accountId&&change.chatId===target.thread.chatId)) {
+          || target.kind!=="own"&&(change.kind==="historyClear"||change.kind==="topics")&&change.accountId===target.thread.accountId&&change.chatId===target.thread.chatId)) {
           invalidated();session.invalidate(); changed();
         }
       });

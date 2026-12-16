@@ -39,7 +39,7 @@ fn can_issue(original:&Original,user:&str,membership:Option<bool>,deleted:Option
         &&original.self_id.as_ref().is_some_and(|id|id!=user)&&original.caps.has("contacts.edit")
 }
 pub(in crate::pinned) fn issue_sender(registry:&Arc<Mutex<Registry>>,original:Original,core:&Core,stop:&CancellationToken,db:&Db,
-    sender:(&Thread,&crate::replies::Selection,&profile_cards::SenderTarget),profile:&Profile)->Option<String> {
+    sender:(&Thread,&crate::replies::Selection,&profile_cards::MessageTarget),profile:&Profile)->Option<String> {
     if !can_issue(&original,&profile.user_id,profile.is_contact,None,core,stop) {return None;}
     let (thread,selection,target)=sender;
     let proof=ContactProof {original,user:profile.user_id.clone(),membership:profile.is_contact?,source:Some(Box::new(Sender {thread:thread.clone(),selection:selection.clone(),identity:Identity::from(target,db).ok()?,user:profile.user_id.clone(),blocked:None})),expires:Instant::now()+TTL};

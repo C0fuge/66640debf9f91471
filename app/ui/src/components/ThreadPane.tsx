@@ -17,7 +17,7 @@ import { formatCommentCount, useLocale } from "../i18n";
 import { hasGhostMode, ThreadGhostMode } from "../preferences/GhostModeControl";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
-import type { AccountSummary, ChatSummary, CoreChange, CoreClient, HistoryItem, HistoryPage, MediaAccess, Message, PluginSummary, ReplyOwnerContext, ReplySelection, ThreadKey, ThreadPaneProps, UnreadAttentionKind } from "../core";
+import type { AccountSummary, ChatSummary, CoreChange, CoreClient, HistoryItem, HistoryPage, MediaAccess, MentionSelection, Message, PluginSummary, ReplyOwnerContext, ReplySelection, ThreadKey, ThreadPaneProps, UnreadAttentionKind } from "../core";
 import { draftFor, replySelection } from "./composer/drafts";
 import { distinctItems, groupHistoryRows, historyKey, messageDate, pageSize, prependPage, unreadStart } from "./thread/history";
 import { RichText } from "./thread/RichText";
@@ -52,7 +52,7 @@ import { cachedGalleryHistory,cachedMediaGallery,cachedMediaMessage,cachedMediaT
 import { mediaPermissions } from "./thread/mediaJobs";
 import { previewNavigation } from "./thread/previewNavigation";
 import { ProfileCard, profileAvailable } from "./profiles/ProfileCard";
-import { senderSelection } from "./profiles/profileRead";
+import { senderSelection, type ProfileTarget } from "./profiles/profileRead";
 import { MessageRepliesPanel } from "./thread/MessageRepliesPanel";
 import { MessageExtrasPanel } from "./thread/MessageExtrasPanel";
 import { callbackButtons,messageExtraTarget,type MessageExtraTarget } from "./thread/messageExtras";
@@ -91,13 +91,14 @@ function messageEmoji(thread: ThreadKey, message: Message, context: ReplyOwnerCo
   });
 }
 
-function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext, profileOwnerContext, selectProfile,selectReplies,channelComments,selectReaders,selectTranslation,selectTranscription,selectBotButton,selectViewer,viewerBusy,selectEmoji,selectForward,selectEditHistory }: {
+function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext, profileOwnerContext, selectProfile, selectMentionProfile,selectReplies,channelComments,selectReaders,selectTranslation,selectTranscription,selectBotButton,selectViewer,viewerBusy,selectEmoji,selectForward,selectEditHistory }: {
   thread: ThreadKey; message: Message; date: ReturnType<typeof messageDate>; showSender: boolean;
   client: CoreClient; plugin?: PluginSummary | null; disabled: boolean; select: (action: ActionSelection) => void; selectPoll: (poll: PollSelection) => void;
   mediaAccess?: MediaAccess; selectMedia: (media: MediaSelection) => void;
   selectReactions: (selection: ReactionSelection) => void;
   ownerContext: ReplyOwnerContext | null; profileOwnerContext: ReplyOwnerContext | null;
   selectProfile?: (selection: ReplySelection) => void;
+  selectMentionProfile?: (selection: ReplySelection, mention: MentionSelection) => void;
   selectReplies?: (selection: ReplySelection, comments: boolean) => void;
   channelComments?: boolean;
   selectReaders?: (target: MessageExtraTarget) => void;
@@ -149,7 +150,9 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
       </AttachmentSummary>}
       <PollSummary thread={thread} message={message} disabled={disabled} select={selectPoll} />
       {message.text && <div className="thread-message-body" dir="auto">
-        <MessagePreview><RichText text={message.text} entities={message.entities} /></MessagePreview>
+        <MessagePreview><RichText text={message.text} entities={message.entities}
+          openMention={profile && selectMentionProfile && !disabled && !streamerMode
+            ? mention => selectMentionProfile(profile, mention) : undefined} /></MessagePreview>
       </div>}
       {!streamerMode && selectEmoji && messageEmoji(thread, message, profileOwnerContext).map(item =>
         <button key={item.source.emojiId} type="button" className="thread-attachment-action" disabled={disabled || viewerBusy}
@@ -249,7 +252,8 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   const unreadAtOpen = useRef(focusedPage ? 0 : chat.unreadCount);
   const [unreadMarker, setUnreadMarker] = useState<ReturnType<typeof unreadStart>>(null);
   const [emojiPreview, setEmojiPreview] = useState<MessageEmoji | null>(null);
-  const [profile, setProfile] = useState<ReplySelection | null>(null);
+  const streamerMode = useStreamerMode();
+  const [profile, setProfile] = useState<Exclude<ProfileTarget, { kind: "own" }> | null>(null);
   const [replyPanel,setReplySource]=useState<{ selection: ReplySelection; comments: boolean }|null>(null);
   const replySource = replyPanel?.selection ?? null;
   const [extraSource,setExtraSource]=useState<MessageExtraTarget|null>(null);
@@ -959,11 +963,15 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
 
   const title = chat.title || (thread.topicId !== null ? t("Unnamed topic") : thread.chatId);
   const canReadProfile = typeof client.getSenderProfile === "function" && profileAvailable(account, plugin, "contacts.info");
-  const profileMessage = profile && page?.items.find(item => item.kind === "message" && item.message.rowKey === profile.rowKey
-    && item.message.messageId === profile.messageId);
+  const canReadMentionProfile = !streamerMode && plugin?.pluginId === "telegram" && account?.pluginId === plugin.pluginId
+    && typeof client.getMentionProfile === "function" && profileAvailable(account, plugin, "contacts.info");
+  const profileMessage = profile && page?.items.find(item => item.kind === "message" && item.message.rowKey === profile.selection.rowKey
+    && item.message.messageId === profile.selection.messageId);
   const profileCurrent = !!(profile && profileMessage?.kind === "message"
     && senderSelection(thread, profileMessage.message, page?.ownerContext ?? null)
-    && JSON.stringify(page?.ownerContext) === JSON.stringify(profile.ownerContext));
+    && JSON.stringify(page?.ownerContext) === JSON.stringify(profile.selection.ownerContext)
+    && (profile.kind === "sender" || profileMessage.message.entities.some(entity => entity.type === "mention_name"
+      && entity.offset === profile.mention.offset && entity.length === profile.mention.length && entity.userId === profile.mention.userId)));
   const replyMessage=replySource&&page?.items.find(item=>item.kind==="message"&&item.message.rowKey===replySource.rowKey&&item.message.messageId===replySource.messageId);
   const replyCurrent=!!(replySource&&replyMessage?.kind==="message"&&senderSelection(thread,replyMessage.message,page?.ownerContext??null)
     &&JSON.stringify(page?.ownerContext)===JSON.stringify(replySource.ownerContext));
@@ -1142,7 +1150,9 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
         profileOwnerContext={page?.ownerContext ?? null}
         viewerBusy={viewerWork.busy()} selectViewer={openViewer}
         selectEmoji={canReadEmoji ? setEmojiPreview : undefined}
-        selectProfile={canReadProfile ? setProfile : undefined}
+        selectProfile={canReadProfile ? selection => setProfile({ kind: "sender", thread, selection }) : undefined}
+        selectMentionProfile={canReadMentionProfile && reads.subscribed
+          ? (selection, mention) => setProfile({ kind: "mention", thread, selection, mention }) : undefined}
         channelComments={channelComments} selectReplies={canReadReplies?(selection, comments)=>setReplySource({selection, comments}):undefined}
         selectReaders={canReadReaders?setExtraSource:undefined} selectTranslation={canTranslate?setExtraSource:undefined}
         selectTranscription={canTranscribe?setExtraSource:undefined}
@@ -1267,8 +1277,9 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
         }}>{t("Latest ↓")}</button>}
       </div>
     </div>
-    {profile && <ProfileCard client={client} target={{ kind: "sender", thread, selection: profile }} account={account} plugin={plugin}
-      available={canReadProfile && profileCurrent && reads.subscribed} close={() => setProfile(null)} />}
+    {profile && <ProfileCard client={client} target={profile} account={account} plugin={plugin}
+      available={(profile.kind === "mention" ? canReadMentionProfile : canReadProfile) && profileCurrent && reads.subscribed}
+      close={() => setProfile(null)} />}
     {replySource&&<MessageRepliesPanel key={JSON.stringify([thread, replySource])} client={client} thread={thread} selection={replySource}
       available={canReadReplies&&replyCurrent&&reads.subscribed} comments={replyPanel?.comments}
       canComment={channelComments && plugin?.capabilities?.["comments.send"] === true} commentFormatting={plugin?.capabilities?.["send.entities"]}

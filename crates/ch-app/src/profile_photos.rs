@@ -66,7 +66,7 @@ impl Source {
         if let Self::Sender(source) = self {
             ch_db::check_history_generation(db.conn(), &source.generation)?;
             let current =
-                profile_cards::SenderTarget::capture(db, &source.thread, &source.selection)?;
+                profile_cards::MessageTarget::capture_sender(db, &source.thread, &source.selection)?;
             if contacts_controls::Identity::from(&current, db)? != source.identity
                 || current.message.sender_id.as_deref() != Some(target)
             {
@@ -265,7 +265,7 @@ impl Capture {
         sender: Option<(
             &Thread,
             &crate::replies::Selection,
-            &profile_cards::SenderTarget,
+            &profile_cards::MessageTarget,
         )>,
     ) -> Option<String> {
         let source = match sender {

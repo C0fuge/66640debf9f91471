@@ -41,7 +41,7 @@ impl Original {
 #[derive(Clone,PartialEq)]
 pub(super) struct Identity {parent:(i64,i64,String),topic:Option<(i64,i64)>,row:i64,birth:i64,conversation:i64,message:String,message_topic:Option<String>,sent_at:i64,direction:String,sender:Option<String>}
 impl Identity {
-    pub(super) fn from(target:&profile_cards::SenderTarget,db:&Db)->Result<Self> {
+    pub(super) fn from(target:&profile_cards::MessageTarget,db:&Db)->Result<Self> {
         let row=&target.message;
         let topic=row.topic_id.as_deref().map(|id|ch_db::get_topic(db.conn(),target.scope.chat.id,id)).transpose()?.flatten();
         if row.topic_id.is_some() && topic.as_ref().is_none_or(|row|row.is_gone) {return Err(Failure::Missing);}
@@ -52,7 +52,7 @@ impl Identity {
 #[derive(Clone)]
 struct Sender {thread:Thread,selection:crate::replies::Selection,identity:Identity,user:String,blocked:Option<bool>}
 impl Sender {
-    fn check(&self,db:&Db)->Result<()> {let current=profile_cards::SenderTarget::capture(db,&self.thread,&self.selection)?;
+    fn check(&self,db:&Db)->Result<()> {let current=profile_cards::MessageTarget::capture_sender(db,&self.thread,&self.selection)?;
         if Identity::from(&current,db)?!=self.identity || current.message.sender_id.as_ref()!=Some(&self.user) {return Err(Failure::Conflict);}Ok(())}
 }
 #[derive(Clone)]
@@ -85,7 +85,7 @@ impl Registry {
 /// Called inside the original sender-profile projection, with only typed actual
 /// profile facts. Unknown/self identity is read-only, without extra native RPCs.
 pub(super) fn issue_sender(registry:&Arc<Mutex<Registry>>,original:Original,core:&Core,stop:&CancellationToken,db:&Db,
-    sender:(&Thread,&crate::replies::Selection,&profile_cards::SenderTarget),profile:&Profile)->Option<String> {
+    sender:(&Thread,&crate::replies::Selection,&profile_cards::MessageTarget),profile:&Profile)->Option<String> {
     let (thread,selection,target)=sender;
     original.current(core,stop).ok()?;
     let can_read=original.caps.has("common_chats")||original.caps.has("stories");

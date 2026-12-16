@@ -434,6 +434,7 @@ pub(crate) enum Request {
     SendChannelComment {thread:Thread,selection:crate::replies::Selection,context:String,text:String,#[serde(default)] entities:Vec<Span>},
     GetOwnProfile {account_id:String},
     GetSenderProfile {thread:Thread,selection:crate::replies::Selection},
+    GetMentionProfile {thread:Thread,selection:crate::replies::Selection,mention:crate::pinned::MentionSelection},
     ListPinnedMessages {thread:Thread,limit:u32,cursor:Option<String>},
     EditText {
         thread: Thread,

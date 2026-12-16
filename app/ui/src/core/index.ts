@@ -412,6 +412,7 @@ export type TopicPatch = { title: string; closed?: never; hidden?: never } | { c
   | { hidden: boolean; title?: never; closed?: never };
 
 export interface ReplyOwnerContext { accountId: string; sessionId: string; contextToken: string }
+export interface MentionSelection { offset: number; length: number; userId: string }
 export interface ReplySelection { messageId: string; rowKey: string; ownerContext: ReplyOwnerContext }
 
 export type HistoryWindow =
@@ -640,6 +641,7 @@ export interface CoreOperations {
   openProfilePhoto(params:Account & {photoContext:string}):Promise<ProfilePhotoView>;
   getOwnProfile(params: Account): Promise<ProfileView>;
   getSenderProfile(params: InThread & { selection: ReplySelection }): Promise<ProfileView>;
+  getMentionProfile(params: InThread & { selection: ReplySelection; mention: MentionSelection }): Promise<ProfileView>;
   listCommonChats(params: Account & {userContext:string;limit:number}):Promise<CommonChatsView>;
   listProfileStories(params: Account & {userContext:string}):Promise<ProfileStoriesView>;
   openProfileStory(params: Account & {userContext:string;storyId:string}):Promise<CachedMediaDescriptor>;
@@ -785,7 +787,7 @@ export type ProfileStoriesView = {
   accountId:string; userId:string;
   items:{storyId:string;kind:"photo"|"video";caption:string|null;postedAt:number;expiresAt:number}[];
 };
-type OptionalOperation = LocalFolderMethod | "openChatThumbnail" | "openServicePin" | "sendChannelComment" | UnreadAttentionMethod | ChatNotificationMethod | FileImportMethod | "enqueueVoice" | "enqueueVideoNote" | RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
+type OptionalOperation = LocalFolderMethod | "getMentionProfile" | "openChatThumbnail" | "openServicePin" | "sendChannelComment" | UnreadAttentionMethod | ChatNotificationMethod | FileImportMethod | "enqueueVoice" | "enqueueVideoNote" | RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
 export interface CoreClient extends Omit<CoreOperations, OptionalOperation>,
   Partial<Pick<CoreOperations, OptionalOperation>> {
   cachedMediaSource?(descriptor:CachedMediaDescriptor):Promise<CachedMediaSource>;

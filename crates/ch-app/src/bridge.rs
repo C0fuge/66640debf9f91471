@@ -394,6 +394,10 @@ impl App {
                 let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
                 self.pinned.sender_profile(thread,selection,owner).await
             },
+            Request::GetMentionProfile {thread,selection,mention}=>{
+                let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
+                self.pinned.mention_profile(thread,selection,owner,mention).await
+            },
             #[cfg(target_os = "linux")]
             Request::SendChannelComment {thread,selection,context,text,entities} => {
                 let guard = self.action_lock(&thread).await?;
