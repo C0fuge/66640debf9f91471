@@ -26,7 +26,7 @@ pub(super) struct Job {
 
 impl App {
     #[cfg(target_os = "linux")]
-    pub(super) async fn mark_original_read(
+    pub(crate) async fn mark_original_read(
         &self,
         thread: Thread,
         observed: ReadObservation,
