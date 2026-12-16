@@ -3560,7 +3560,7 @@ async fn handle_incoming(
                     None
                 };
                 #[cfg(target_os = "linux")]
-                let source = origin.as_ref().and_then(|origin| {
+                let source = origin.as_ref().map(|origin| {
                     use super::OwnedEventSource;
                     let same_owner = |record: &AccountRecord| {
                         record.removal.can_stop_current_peer(&conn.identity)
@@ -3573,12 +3573,12 @@ async fn handle_incoming(
                     match &event {
                         Event::MessagesUpsert(messages) if messages.live => {
                             let Some(caps) = registry.plugin_state(pid).and_then(|state| state.capabilities().cloned())
-                                else { return Some(source); };
+                                else { return source; };
                             let can_read = matches!(caps.get("read_receipts"), Some(ch_protocol::Flag::Bool(true)));
                             let can_download = matches!(pid.as_str(), "telegram" | "max")
                                 && caps.has("media.download")
                                 && matches!(caps.get("media.download_bounded"), Some(ch_protocol::Flag::Bool(true)));
-                            if !can_read && !can_download { return Some(source); }
+                            if !can_read && !can_download { return source; }
                             let ghost = registry.ghost.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                             let can_download = can_download && !registry.suppresses_activity(*ghost, pid, Some(account_id));
                             let mut storage = None;
@@ -3589,7 +3589,7 @@ async fn handle_incoming(
                                         .map(|owner| Arc::new(owner.observed.clone()));
                                 }
                                 true
-                            }) else { return Some(source); };
+                            }) else { return source; };
                             source.read = storage.as_ref().filter(|_| can_read).map(|storage|
                                 crate::runtime::IncomingReadSource::capture(connected.clone(), storage.clone()));
                             source.media = storage.filter(|_| can_download).map(|storage| crate::runtime::auto_download::MediaDownloadSource {
@@ -3604,7 +3604,7 @@ async fn handle_incoming(
                         }
                         _ => {}
                     }
-                    Some(source)
+                    source
                 });
                 let item = Delivery {
                     #[cfg(target_os="linux")]

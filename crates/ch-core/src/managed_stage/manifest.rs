@@ -41,22 +41,28 @@ pub struct Intent {
     pub silent: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule_at: Option<ch_protocol::common::Timestamp>,
+    // Keep the persisted key used by existing recording claims.
     #[serde(default, rename = "voice_reply", skip_serializing_if = "Option::is_none")]
-    pub recording_reply: Option<RecordingReply>,
+    pub reply: Option<StagedReply>,
 }
 
 /// Exact cached incoming/outgoing message selected from History.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecordingReply {
+pub struct StagedReply {
     row_id: i64,
     created_at: i64,
     sent_at: i64,
     message_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    direction: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sender_id: Option<String>,
 }
 
-impl RecordingReply {
-    pub fn capture(conn: &rusqlite::Connection, scope: &Scope, row: i64, id: &str) -> ch_db::Result<Option<Self>> {
+impl StagedReply {
+    pub fn capture(conn: &rusqlite::Connection, scope: &Scope, row: i64, id: &str, scheduled: bool)
+        -> ch_db::Result<Option<Self>> {
         let Some(chat) = ch_db::get_conversation(conn, &scope.account, &scope.chat)? else {
             return Ok(None);
         };
@@ -64,25 +70,35 @@ impl RecordingReply {
             !chat.is_gone && m.conversation_id == chat.id && m.message_id == id
                 && m.topic_id == scope.topic && m.deleted_at.is_none() && !m.is_scheduled
                 && m.action.is_none() && matches!(m.direction.as_str(), "in" | "out")
-                && !m.delivery.as_deref().is_some_and(|v| matches!(v, "pending" | "failed"))
+                && !m.delivery.as_deref().is_some_and(|v| matches!(v, "pending" | "failed") || scheduled && v == "sending")
                 && ch_protocol::common::is_valid_id(id) && !id.starts_with("local:")
-        }).map(|m| Self { row_id: m.id, created_at: m.created_at, sent_at: m.sent_at, message_id: m.message_id }))
+        }).map(|m| Self { row_id: m.id, created_at: m.created_at, sent_at: m.sent_at, message_id: m.message_id,
+            direction: scheduled.then_some(m.direction), sender_id: scheduled.then_some(m.sender_id).flatten() }))
     }
 
-    pub(super) fn target(&self) -> ch_protocol::methods::ReplyTarget {
+    pub(crate) fn target(&self) -> ch_protocol::methods::ReplyTarget {
         ch_protocol::methods::ReplyTarget { message_id: self.message_id.clone(), ..Default::default() }
+    }
+
+    pub(crate) fn matches(&self, conn: &rusqlite::Connection, scope: &Scope) -> ch_db::Result<bool> {
+        Ok(Self::capture(conn, scope, self.row_id, &self.message_id, self.direction.is_some())?.as_ref() == Some(self))
     }
 
     fn bounded(&self) -> bool {
         self.row_id > 0 && ch_protocol::common::is_valid_id(&self.message_id)
             && !self.message_id.starts_with("local:")
+            && self.direction.as_deref().is_none_or(|direction| matches!(direction, "in" | "out"))
+            && self.sender_id.as_deref().is_none_or(ch_protocol::common::is_valid_id)
     }
+
+    pub(crate) fn scheduled(&self) -> bool { self.direction.is_some() }
 }
 impl Intent {
     pub fn check(&self) -> Result<()> {
         if self.caption.len() > 4096 || self.caption.chars().count() > 1024
-            || self.schedule_at.is_some_and(|date| self.silent || self.recording_reply.is_some()
-                || !crate::outbox::valid_text_schedule(date, 0)) {
+            || self.reply.as_ref().is_some_and(|reply| !reply.bounded()
+                || reply.scheduled() != self.schedule_at.is_some())
+            || self.schedule_at.is_some_and(|date| self.silent || !crate::outbox::valid_text_schedule(date, 0)) {
             Err(Error::Integrity)
         } else {
             Ok(())
@@ -330,10 +346,16 @@ impl Manifest {
         self.voice_duration.or(self.video_note_duration)
     }
 
-    pub(crate) fn check_recording_reply(&self, conn: &rusqlite::Connection) -> ch_db::Result<bool> {
+    pub(crate) fn reply(&self) -> Option<&StagedReply> {
+        match &self.phase {
+            Phase::Claimed(intent) | Phase::Consumed(intent) => intent.reply.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn check_reply(&self, conn: &rusqlite::Connection) -> ch_db::Result<bool> {
         let (Phase::Claimed(intent) | Phase::Consumed(intent)) = &self.phase else { return Ok(false); };
-        let Some(reply) = &intent.recording_reply else { return Ok(true); };
-        Ok(RecordingReply::capture(conn, &self.scope, reply.row_id, &reply.message_id)?.as_ref() == Some(reply))
+        intent.reply.as_ref().map_or(Ok(true), |reply| reply.matches(conn, &self.scope))
     }
 
     pub fn is_group_photo(&self)->bool { self.version==2 && self.purpose==Some(PhotoPurpose::GroupPhoto) }
@@ -349,11 +371,10 @@ impl Manifest {
         if self.recording_kind().is_some() {
             if !intent.caption.is_empty() || intent.as_file || intent.spoiler || intent.silent
                 || intent.schedule_at.is_some()
-                || intent.recording_reply.as_ref().is_some_and(|r| !r.bounded())
             {
                 return Err(Error::Integrity);
             }
-        } else if intent.recording_reply.is_some()
+        } else if intent.reply.is_some() && intent.schedule_at.is_none()
             || intent.schedule_at.is_some() && self.scope.plugin != "telegram" {
             return Err(Error::Integrity);
         }
@@ -417,7 +438,7 @@ mod tests {
 
     #[test]
     fn v1_phase_and_nullable_topic_wire_shape_is_unchanged() {
-        let intent = Intent { caption: " literal ".into(), as_file: true, spoiler: false, silent: false, schedule_at: None, recording_reply: None };
+        let intent = Intent { caption: " literal ".into(), as_file: true, spoiler: false, silent: false, schedule_at: None, reply: None };
         assert_eq!(serde_json::to_value(Phase::Ready).unwrap(), json!("ready"));
         assert_eq!(serde_json::to_value(Phase::Claimed(intent.clone())).unwrap(),
             json!({"claimed":{"caption":" literal ","as_file":true,"spoiler":false}}));

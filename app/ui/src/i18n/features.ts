@@ -793,6 +793,7 @@ export const featureMessages = {
   "Whole-chat scheduled queue, including all topics.": {en:"Whole-chat scheduled queue, including all topics.",ru:"Очередь всего чата, включая все темы."},
   "Schedule message": { en: "Schedule message", ru: "Запланировать сообщение" },
   "Schedule file": { en: "Schedule file", ru: "Запланировать отправку файла" },
+  "This account cannot schedule a file as a reply.": { en: "This account cannot schedule a file as a reply.", ru: "В этом аккаунте нельзя запланировать отправку файла в ответ на сообщение." },
   "Confirm scheduled send": { en: "Confirm scheduled send", ru: "Подтвердить отложенную отправку" },
   "Scheduled for": { en: "Scheduled for", ru: "Время отправки" },
   "Scheduled for delivery": { en: "Scheduled for delivery", ru: "Запланировано" },

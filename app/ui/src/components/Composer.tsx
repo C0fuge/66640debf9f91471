@@ -354,7 +354,7 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
       {canSyncDraft && <button type="button" onClick={() => entry.retrySync()}>{t("Sync draft")}</button>}
     </div>}
     {restricted && <div className="composer-status">{t("This conversation is read-only.")}</div>}
-    <FileComposer client={client} chat={chat} reply={draft.reply} importEnabled={importEnabled} importInput={fileImportInput}
+    <FileComposer client={client} chat={chat} readReplySource={entry.fileScheduleReplySource} importEnabled={importEnabled} importInput={fileImportInput}
       nativeDropEnabled={connectedFiles && canEdit} composer={composer} pasteTarget={textarea} historyDropSurface={historyDropSurface}
       onActivity={watchAttachmentActivity ? setFileActive : undefined}
       blocked={recordingBusy} onRecordingSession={recordingEnabled ? setRecordingSession : undefined} />

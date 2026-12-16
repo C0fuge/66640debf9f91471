@@ -150,7 +150,7 @@ impl Outbox {
         let domain = Domain::capture(&context, &observation, &claim.manifest().stage_id, &request)?;
         let OutboxRequest::SendFile(params) = &request else { return Err(OutboxError::AdmissionConflict.into()); };
         if match &schedule {
-            Some(original) => !original.matches(&observation, &request),
+            Some(original) => !original.matches(&observation, &request, claim.manifest()),
             None => params.schedule_at.is_some(),
         } { return Err(OutboxError::AdmissionConflict.into()); }
         // Retained receipts precede fresh service/run/rights/bytes/used-state checks.
@@ -275,7 +275,7 @@ impl Outbox {
                 if schedule.as_ref().is_some_and(|original| !original.check(tx)) {
                     return Err(OutboxError::ManagedUnavailable);
                 }
-                if !identity.manifest().check_recording_reply(tx)? {
+                if !identity.manifest().check_reply(tx)? {
                     return Err(OutboxError::AdmissionConflict);
                 }
                 Ok(())

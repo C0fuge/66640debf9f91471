@@ -98,16 +98,20 @@ impl Fixture {
     async fn claim(&self) -> LiveStageClaim {
         let binding = self.core.accounts().storage_binding_for("owner").await.unwrap();
         VerifiedStageBinding::verify_ready(&binding, STAGE, crate::managed_stage::MAX_BYTES, |_| Ok(())).unwrap()
-            .claim(Intent { caption:" exact caption ".into(),as_file:true,spoiler:false, silent: false, schedule_at: None, recording_reply: None }).unwrap()
+            .claim(Intent { caption:" exact caption ".into(),as_file:true,spoiler:false, silent: false, schedule_at: None, reply: None }).unwrap()
     }
-    async fn scheduled_claim(&self) -> (LiveStageClaim, Arc<FileSchedule>) {
+    async fn scheduled_claim(&self, parent: Option<i64>) -> (LiveStageClaim, Arc<FileSchedule>) {
         let binding = self.core.accounts().storage_binding_for("owner").await.unwrap();
+        let verified = VerifiedStageBinding::verify_ready(&binding, STAGE, crate::managed_stage::MAX_BYTES, |_| Ok(())).unwrap();
+        let reply = parent.map(|row| {
+            let db = self.core.open_db().unwrap();
+            crate::managed_stage::manifest::StagedReply::capture(db.conn(), &verified.manifest().scope, row, "42", true).unwrap().unwrap()
+        });
         let date = ch_protocol::common::Timestamp::from_unix_millis((ch_db::now_millis() / 1000 + 300) * 1000).unwrap();
-        let schedule = self.outbox.capture_file_schedule(binding.observation(), "chat".into(), Some("topic".into()), date)
+        let schedule = self.outbox.capture_file_schedule(binding.observation(), "chat".into(), Some("topic".into()), date, reply.clone())
             .await.unwrap();
-        let claim = VerifiedStageBinding::verify_ready(&binding, STAGE, crate::managed_stage::MAX_BYTES, |_| Ok(())).unwrap()
-            .claim(Intent { caption: " exact caption ".into(), as_file: true, spoiler: false,
-                silent: false, schedule_at: Some(date), recording_reply: None }).unwrap();
+        let claim = verified.claim(Intent { caption: " exact caption ".into(), as_file: true, spoiler: false,
+            silent: false, schedule_at: Some(date), reply }).unwrap();
         (claim, schedule)
     }
     fn count(&self, table: &str) -> i64 {
@@ -712,7 +716,7 @@ async fn actual_native_replacement_between_exposure_and_queue_cannot_use_the_old
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn scheduled_file_refuses_actual_write_when_posting_changes_after_exposure() {
     let f = Fixture::with_mode(true, Some("scheduled")).await;
-    let (claim, schedule) = f.scheduled_claim().await;
+    let (claim, schedule) = f.scheduled_claim(None).await;
     let (release, hook, entered) = pause("native-before-frame");
     *f.outbox.inner.managed_checkpoint.lock().unwrap() = Some(hook);
     let item = f.outbox.enqueue_managed_file_scheduled(claim, schedule).await.unwrap();
@@ -731,9 +735,33 @@ async fn scheduled_file_refuses_actual_write_when_posting_changes_after_exposure
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn scheduled_file_refuses_actual_write_when_selected_reply_disappears() {
+    let f = Fixture::with_mode(true, Some("scheduled")).await;
+    let db = f.core.open_db().unwrap();
+    let chat = ch_db::get_conversation(db.conn(), "owner", "chat").unwrap().unwrap();
+    let parent = ch_db::insert_message(db.conn(), &ch_db::MessageRow {
+        conversation_id: chat.id, message_id: "42".into(), topic_id: Some("topic".into()),
+        direction: "in".into(), sent_at: 10, created_at: 10, ..Default::default()
+    }).unwrap();
+    let (claim, schedule) = f.scheduled_claim(Some(parent)).await;
+    let (release, hook, entered) = pause("scheduled-file-writer");
+    *f.outbox.inner.managed_checkpoint.lock().unwrap() = Some(hook);
+    let item = f.outbox.enqueue_managed_file_scheduled(claim, schedule).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), entered).await.unwrap().unwrap();
+    db.conn().execute("UPDATE message SET deleted_at=11 WHERE id=?1", [parent]).unwrap();
+    release.release();
+    wait_attempt_state(&f, "no_wire").await;
+    wait_native_state(&f, item.id, OutboxState::Failed).await;
+    f.assert_no_wire();
+    assert!(f.stage().join("bytes").exists());
+    assert!(matches!(f.outbox.retry(item.id), Err(OutboxError::ManagedUnavailable)));
+    f.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn scheduled_file_held_at_byte_zero_loses_its_managed_source_publication_on_close() {
     let f = Fixture::with_mode(true, Some("scheduled")).await;
-    let (claim, schedule) = f.scheduled_claim().await;
+    let (claim, schedule) = f.scheduled_claim(None).await;
     let (release, hook, entered) = pause("scheduled-file-writer");
     *f.outbox.inner.managed_checkpoint.lock().unwrap() = Some(hook);
     let item = f.outbox.enqueue_managed_file_scheduled(claim, schedule).await.unwrap();
@@ -754,7 +782,7 @@ async fn scheduled_file_native_settlement_rollback_falls_back_to_unknown_without
     let db = f.core.open_db().unwrap();
     db.conn().execute_batch("CREATE TRIGGER refuse_scheduled_settlement BEFORE UPDATE OF state ON managed_dispatch
         WHEN NEW.state='positive' BEGIN SELECT RAISE(ABORT, 'fixture settlement rollback'); END;").unwrap();
-    let (claim, schedule) = f.scheduled_claim().await;
+    let (claim, schedule) = f.scheduled_claim(None).await;
     let item = f.outbox.enqueue_managed_file_scheduled(claim, schedule).await.unwrap();
     wait_native_state(&f, item.id, OutboxState::Failed).await;
     assert_eq!(f.outbox.get(item.id).unwrap().last_error.and_then(|error| error.data)
@@ -1334,7 +1362,7 @@ async fn actual_other_owner_claim_invalidates_final_delete_epoch_but_not_folder_
     // No raw epoch, capability, caller proof or fake mutation-completion boolean.
     let binding=f.core.accounts().storage_binding_for("other").await.unwrap();
     let claim=VerifiedStageBinding::verify_ready(&binding,id,crate::managed_stage::MAX_BYTES,|_|Ok(())).unwrap()
-        .claim(Intent {caption:String::new(),as_file:true,spoiler:false, silent: false, schedule_at: None, recording_reply: None }).unwrap();
+        .claim(Intent {caption:String::new(),as_file:true,spoiler:false, silent: false, schedule_at: None, reply: None }).unwrap();
     drop(binding);release.release();
     assert!(matches!(tokio::time::timeout(Duration::from_secs(5),deleting).await.unwrap().unwrap(),Err(RuntimeError::SourceInUse)));
     assert!(f.core.accounts().get("owner").await.unwrap().is_some());
@@ -1413,7 +1441,7 @@ async fn cancellation_after_actual_birth_retains_bytes_and_reports_unknown_inste
     let again=core.stage_publisher().recover_ready(binding.retain_binding(),STAGE.into()).await.unwrap();
     assert!(again==recovered);f.assert_no_admission();f.assert_no_wire();
     let proof=VerifiedStageBinding::verify_ready(&binding,STAGE,1024,|_|Ok(())).unwrap();
-    let claimed=proof.claim(Intent {caption:String::new(),as_file:true,spoiler:false, silent: false, schedule_at: None, recording_reply: None }).unwrap();drop(claimed);
+    let claimed=proof.claim(Intent {caption:String::new(),as_file:true,spoiler:false, silent: false, schedule_at: None, reply: None }).unwrap();drop(claimed);
     let prior=std::fs::read(f.stage().join("manifest.json")).unwrap();
     assert!(core.stage_publisher().recover_ready(binding.retain_binding(),STAGE.into()).await.is_err());
     assert_eq!(std::fs::read(f.stage().join("manifest.json")).unwrap(),prior);

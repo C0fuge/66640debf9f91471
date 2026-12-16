@@ -121,7 +121,7 @@ fn intent() -> Intent {
         as_file: true,
         spoiler: false,
         silent: false,
-        schedule_at: None, recording_reply: None,
+        schedule_at: None, reply: None,
     }
 }
 

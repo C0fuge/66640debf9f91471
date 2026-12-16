@@ -24,7 +24,8 @@ const videoNoteSupport = options.has("videoNote");
 const voiceLock = options.has("voiceLock");
 const silentFileSupport = options.has("silentFile");
 const silentAlbumSupport = options.has("silentAlbum");
-const scheduledFileSupport = options.has("scheduleFile");
+const scheduledFileReplySupport = options.has("scheduleFileReply");
+const scheduledFileSupport = options.has("scheduleFile") || scheduledFileReplySupport;
 const scheduledAlbumSupport = options.has("scheduleAlbum");
 
 // Typed synthetic receipts. The import scenario alone receives disposable fixture bytes.
@@ -48,6 +49,7 @@ const stages: FileStage[] = [];
 const scheduledFiles = new Map<FileStage, OutboxItem>();
 let loseFileSchedule = false;
 let loseAlbumSchedule = false;
+let fileReplyGateway = scheduledFileReplySupport;
 const imports = new Map<string, { start: BeginFileImport; bytes: number[] }>();
 let holdImportStep: "begin" | "append" | "finish" | null = null;
 let releaseImport: (() => void) | null = null;
@@ -282,6 +284,7 @@ const client: CoreClient = {
       ...(importSupport ? { importFile: true as const } : {}), ...(voiceSupport ? { voiceUpload: true as const } : {}),
       ...(videoNoteSupport ? { videoNoteUpload: true as const } : {}), ...(silentFileSupport ? { silentFile: true as const } : {}),
       ...(scheduledFileSupport ? { scheduleFile: true as const } : {}),
+      ...(fileReplyGateway ? { scheduleFileReply: true as const } : {}),
       ...(scheduledAlbumSupport ? { scheduleAlbum: true as const } : {}), ...(silentAlbumSupport ? { silentAlbum: true as const } : {}),
       ...(silentAlbumSupport || scheduledAlbumSupport ? { albumReply: true as const } : {}) } });
   },
@@ -392,7 +395,7 @@ const client: CoreClient = {
     const stage = stages.find(s => s.stageId === params.stageId && equal(s.thread, params.thread) && s.sessionId === params.sessionId);
     if (!stage || stage.state !== "ready" || recordingStageKind(stage)) throw { code: "conflict" };
     if (params.scheduleAt !== undefined) {
-      if (!scheduledFileSupport || params.silent) throw { code: "unsupported" };
+      if (!scheduledFileSupport || params.silent || params.replyTo && !fileReplyGateway) throw { code: "unsupported" };
       if (loseFileSchedule) { loseFileSchedule = false; throw { code: "unavailable", outcomeUnknown: true }; }
       stage.state = "verifying";
       scheduledFiles.set(stage, { kind: "sendFile", id: (++serial).toString(16).padStart(32, "0"), thread: stage.thread,
@@ -400,6 +403,7 @@ const client: CoreClient = {
       emit(stage.thread.accountId);
       return structuredClone(stage);
     }
+    if (Object.hasOwn(params, "replyTo")) throw { code: "invalid_request" };
     stage.outboxId = (serial + 100).toString(16).padStart(32, "0"); stage.outboxRow = "missing";
     stage.state = mode === "unknown" ? "admissionUnknown" : "enqueued";
     stage.error = mode === "unknown" ? { code: "unavailable", reason: "admissionUnknown", outcomeUnknown: true } : null;
@@ -434,6 +438,7 @@ declare global { interface Window { fileFixture: {
   requests(): CoreRequest[]; ready(account: string): void; mode(value: "unknown" | "consumed"): void;
   advanceFileSchedule(state: "queued" | "sending" | "sent"): void; loseFileSchedule(): void; cycleFileAccount(accountId: string): void;
   loseAlbumSchedule(): void;
+  fileReplyAvailable(value: boolean): void; clearFileReply(): void; notifyFileReplyRead(): void;
   hold(): void; release(): void; capacity(): void; removalUnknown(): void; removalCaption(): string; clearRemovalFixture(): void; storageFailure(): void; reset(): void; draft(): string;
   holdImport(step: "begin" | "append" | "finish"): void; importHeld(): boolean; releaseImport(): void; loseFinish(): void;
   loseVoice(): void; holdVoice(): void; voiceHeld(): boolean; releaseVoice(): void; voiceReset(accountId: string): void; announce(accountId: string): void;
@@ -456,6 +461,9 @@ window.fileFixture = {
   },
   loseFileSchedule() { loseFileSchedule = true; },
   loseAlbumSchedule() { loseAlbumSchedule = true; },
+  fileReplyAvailable(value) { fileReplyGateway = value; listeners.forEach(listener => listener({ kind: "inventory" })); },
+  clearFileReply() { draftFor(client, chat("Alpha").thread).update({ reply: null }); },
+  notifyFileReplyRead() { listeners.forEach(listener => listener({ kind: "composerDraft", ...chat("Alpha").thread })); },
   cycleFileAccount(accountId) {
     const account = accounts.find(row => row.accountId === accountId);
     if (!account) throw Error("Missing synthetic account");

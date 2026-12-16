@@ -212,6 +212,46 @@ try {
   assert.equal(await unknown.getByRole("button", { name: "Schedule file", exact: true }).isDisabled(), true);
   await files().getByRole("button", { name: "Reload file status", exact: true }).click();
   assert.equal(await count("enqueueFile"), 2);
+
+  await page.goto(new URL("?import&scheduleFileReply", server.resolvedUrls.local[0]).href);
+  await chooseChat("Alpha");
+  const chooseReply = () => page.getByRole("button", { name: "Reply", exact: true }).click();
+  await chooseReply();
+  const replyStage = await prepare();
+  const scheduleReply = replyStage.getByRole("button", { name: "Schedule file", exact: true });
+  await replyStage.getByLabel("File caption").fill("Keep the selected reply");
+  await scheduleReply.click();
+  const previewReply = review.getByLabel("Selected reply", { exact: true });
+  await previewReply.getByText("Source message for reply", { exact: true }).waitFor();
+  await page.evaluate(() => window.fileFixture.notifyFileReplyRead());
+  await review.waitFor({ state: "hidden" });
+  assert.equal(await count("enqueueFile"), 0);
+
+  await scheduleReply.click();
+  await page.evaluate(() => window.fileFixture.fileReplyAvailable(false));
+  await review.waitFor({ state: "hidden" });
+  await replyStage.getByText("This account cannot schedule a file as a reply.", { exact: true }).waitFor();
+  assert.equal(await scheduleReply.isDisabled(), true);
+  assert.equal(await replyStage.getByRole("button", { name: "Send file", exact: true }).isEnabled(), true);
+  assert.equal(await count("enqueueFile"), 0);
+
+  await page.evaluate(() => window.fileFixture.fileReplyAvailable(true));
+  await scheduleReply.click();
+  await page.evaluate(() => window.fileFixture.clearFileReply());
+  await review.waitFor({ state: "hidden" });
+  assert.equal(await count("enqueueFile"), 0, "removing the reviewed reply cannot send the file without it");
+  await chooseReply();
+  await scheduleReply.click();
+  await dateInput.fill(planned.local);
+  await previewReply.getByText("Source message for reply", { exact: true }).waitFor();
+  await snapshot("scheduled-file-reply-review.png");
+  await confirm.click();
+  await files().getByText("Checking saved file…", { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.fileFixture.requests().filter(request => request.method === "enqueueFile")),
+    [{ method: "enqueueFile", params: { thread: { accountId: "Alpha", chatId: "chat", topicId: "42" }, sessionId: "1".repeat(32),
+      stageId: "3".padStart(32, "0"), caption: "Keep the selected reply", asFile: false, spoiler: false, scheduleAt: planned.unix,
+      replyTo: { messageId: "reply-target", rowKey: "1", ownerContext: { accountId: "Alpha", sessionId: "a".repeat(32), contextToken: "b".repeat(32) } } } }]);
+  await page.getByLabel("Selected reply", { exact: true }).getByText("Source message for reply", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log("File composer passed Chromium checks.");
 } finally { await browser?.close(); await server.close(); }

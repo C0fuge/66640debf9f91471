@@ -87,13 +87,21 @@ impl App {
             #[cfg(not(target_os = "linux"))]
             Request::FinishFileImport {thread,session_id,import_id}|Request::CancelFileImport {thread,session_id,import_id}=>{let _=(thread,session_id,import_id);Err(Failure::Unsupported)},
             #[cfg(target_os = "linux")]
-            Request::EnqueueFile { thread, session_id, stage_id, caption, as_file, spoiler, silent, schedule_at } => {
-                let intent = crate::ingress_fs::Intent { caption, as_file, spoiler, silent, schedule_at, recording_reply: None };
-                self.ingress.send(thread, session_id, stage_id, intent).await
+            Request::EnqueueFile { thread, session_id, stage_id, caption, as_file, spoiler, silent, schedule_at, reply_to } => {
+                let (reply_owner, reply) = if let Some(selection) = reply_to {
+                    if schedule_at.is_none() { return Err(Failure::Unsupported); }
+                    if silent { return Err(Failure::Invalid); }
+                    let (owner, reply) = self.capture_staged_reply(&thread, selection, true).await?;
+                    (Some(owner), Some(reply))
+                } else {
+                    (None, None)
+                };
+                let intent = crate::ingress_fs::Intent { caption, as_file, spoiler, silent, schedule_at, reply };
+                self.ingress.send(thread, session_id, stage_id, intent, reply_owner).await
             }
             #[cfg(not(target_os = "linux"))]
-            Request::EnqueueFile { thread, session_id, stage_id, caption, as_file, spoiler, silent, schedule_at } => {
-                let _ = (thread, session_id, stage_id, caption, as_file, spoiler, silent, schedule_at);
+            Request::EnqueueFile { thread, session_id, stage_id, caption, as_file, spoiler, silent, schedule_at, reply_to } => {
+                let _ = (thread, session_id, stage_id, caption, as_file, spoiler, silent, schedule_at, reply_to);
                 Err(Failure::Unsupported)
             }
             #[cfg(target_os = "linux")]

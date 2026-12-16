@@ -256,15 +256,28 @@ impl Service {
         session: String,
         id: String,
         intent: fs::Intent,
+        reply_owner: Option<ch_core::runtime::AccountStorageObservation>,
     ) -> Result<Value> {
-        self.send_intent(thread, session, id, intent, None).await
+        self.send_intent(thread, session, id, intent, None, reply_owner).await
     }
 
     pub(super) async fn send_intent(self: &Arc<Self>, thread: Thread, session: String, id: String,
-        intent: fs::Intent, recording: Option<RecordingKind>) -> Result<Value> {
+        intent: fs::Intent, recording: Option<RecordingKind>,
+        reply_owner: Option<ch_core::runtime::AccountStorageObservation>) -> Result<Value> {
         self.session(&session)?;
         intent.check().map_err(|_| Failure::Invalid)?;
         let owner = self.owner(&thread).await?;
+        if recording.is_none() && (intent.reply.is_some() != reply_owner.is_some()
+            || intent.reply.is_some() && intent.schedule_at.is_none())
+        {
+            return Err(Failure::Unsupported);
+        }
+        if reply_owner.as_ref().is_some_and(|reply| reply.is_revoked()
+            || reply.owner().account_id != owner.account_id || reply.owner().plugin_id != owner.plugin_id
+            || reply.owner().created_at != owner.created_at)
+        {
+            return Err(Failure::Conflict);
+        }
         let existing = |l: &Ledger| -> Result<Option<Value>> {
             let n = Self::sequence(l, &id, &thread, &owner)?;
             let e = &l.entries[&n];
@@ -329,12 +342,16 @@ impl Service {
             if !self.core.host().supports_file_schedule(&owner.plugin_id, &owner.account_id) {
                 return Err(Failure::Unsupported);
             }
-            let binding = self.core.accounts().storage_binding_for(&owner.account_id).await?;
+            let binding = match &reply_owner {
+                Some(original) => self.core.accounts().storage_binding_for_observation(original).await
+                    .map_err(|_| Failure::Conflict)?,
+                None => self.core.accounts().storage_binding_for(&owner.account_id).await?,
+            };
             if binding.owner().plugin_id != owner.plugin_id || binding.owner().created_at != owner.created_at {
                 return Err(Failure::Conflict);
             }
             Some(self.outbox.capture_file_schedule(binding.observation(), thread.chat_id.clone(),
-                thread.topic_id.clone(), date).await.map_err(|error| Failure::from(&error))?)
+                thread.topic_id.clone(), date, intent.reply.clone()).await.map_err(|error| Failure::from(&error))?)
         } else {
             None
         };
@@ -745,6 +762,9 @@ impl Job {
             .is_some()
         {
             return Err(fs::Error::Integrity.into());
+        }
+        if schedule.as_ref().is_some_and(|original| !self.s.outbox.file_schedule_current(original)) {
+            return Err(fs::Error::TargetChanged.into());
         }
         // The same lock as cancel decides which side wins the hand-off.
         {

@@ -234,7 +234,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         if (!validTextAcceptance(value, input.thread, input.scheduleAt)) throw unknown;
         return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
       }
-      if (name === "enqueueFile" && isObject(params) && Object.hasOwn(params, "scheduleAt")) {
+      if (name === "enqueueFile" && isObject(params) && (Object.hasOwn(params, "scheduleAt") || Object.hasOwn(params, "replyTo"))) {
         if (!validScheduledFileRequest(params)) throw { ...failure("invalid_request"), retrySafe: false };
         const input = structuredClone({ ...params });
         const unknown = { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };

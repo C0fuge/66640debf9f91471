@@ -147,7 +147,7 @@ pub fn checked_file_request(m: &Manifest, intent: &Intent, path: &std::path::Pat
         kind: Some(recording.map_or_else(|| m.format.file_kind(intent.as_file), super::RecordingKind::file_kind)),
         mime: recording.map(|kind| kind.mime().into()),
         duration: m.recording_duration(),
-        reply_to: intent.recording_reply.as_ref().map(super::manifest::RecordingReply::target),
+        reply_to: intent.reply.as_ref().map(super::manifest::StagedReply::target),
         caption: (!intent.caption.is_empty()).then(|| intent.caption.clone()),
         as_file: intent.as_file.then_some(true), spoiler: intent.spoiler.then_some(true),
         silent: intent.silent.then_some(true), schedule_at: intent.schedule_at,
@@ -233,7 +233,7 @@ mod tests {
         }
         async fn close(self) { self.outbox.shutdown().await; self.core.shutdown().await; }
     }
-    fn intent() -> Intent { Intent { caption:" literal ".into(),as_file:true,spoiler:true, silent: false, schedule_at: None, recording_reply: None } }
+    fn intent() -> Intent { Intent { caption:" literal ".into(),as_file:true,spoiler:true, silent: false, schedule_at: None, reply: None } }
     fn fail_directory(file:&File,directory:bool)->io::Result<()> {
         if directory { Err(io::Error::other("synthetic sync failure")) } else { file.sync_all() }
     }
@@ -367,7 +367,7 @@ mod tests {
                 for caption in ["", " literal 🦀 "] {
                     let f = Fixture::with_format(format).await;
                     let spoiler = !caption.is_empty();
-                    let options = Intent { caption: caption.into(), as_file, spoiler, silent: false, schedule_at: None, recording_reply: None };
+                    let options = Intent { caption: caption.into(), as_file, spoiler, silent: false, schedule_at: None, reply: None };
                     let mut claim = f.proof().await.claim(options.clone()).unwrap();
                     let path = claim.checked_path().unwrap();
                     let kind = match (format, as_file) {

@@ -4,7 +4,7 @@ import json
 import os
 import sys
 
-mode = sys.argv[1]
+mode, api = sys.argv[1:3]
 pending = {}
 hold = None
 lists = 0
@@ -20,6 +20,18 @@ if mode in ("independent", "lost-preview"):
                    text="Linked https://example.test/queue",
                    entities=[{"type": "bold", "offset": 0, "length": 6}],
                    link_preview={"url": "https://example.test/queue"})
+elif mode == "grouped":
+    member = dict(rows[0], topic_id="2", grouped_id="-17", sender_id="self", media={"kind": "photo"},
+                  ext={"telegram": {"scheduled_manageable": True, "scheduled_editable": False}})
+    rows = [member, dict(member, id="8", media={"kind": "document"}),
+            dict(member, id="9", grouped_id="0"), dict(member, id="10", grouped_id="+17"),
+            dict(member, id="11", grouped_id="9223372036854775808"),
+            dict(member, id="12", ext={"telegram": {"scheduled_manageable": True}}),
+            dict(member, id="13", ext={"telegram": {"scheduled_manageable": True, "scheduled_editable": True}}),
+            dict(member, id="14", ext={"telegram": {"scheduled_manageable": "true", "scheduled_editable": False}}),
+            dict(member, id="15", media=None), dict(member, id="16", media={"kind": "video"}),
+            dict(member, id="17", via_bot_id="9"), dict(member, id="18", sender_id="different"),
+            dict(member, id="19", direction="in")]
 
 
 def send(frame):
@@ -90,7 +102,7 @@ for line in sys.stdin:
     if key is None:
         continue
     if method == "initialize":
-        send({"id": key, "result": {"api_version": "1.0.0", "plugin_version": "0.0.1",
+        send({"id": key, "result": {"api_version": api, "plugin_version": "0.0.1",
               "capabilities": {"scheduled": True, "scheduled.edit": True}}})
     elif method == "account.start":
         send({"id": key, "result": {}})

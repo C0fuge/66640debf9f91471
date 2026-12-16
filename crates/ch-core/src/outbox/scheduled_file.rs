@@ -9,6 +9,7 @@ use crate::{
     host::{HostError, NativeProducer},
     ingest::Ingest,
     managed_sources::SourceInput,
+    managed_stage::manifest::{Manifest, Scope, StagedReply},
     runtime::AccountStorageObservation,
 };
 use ch_protocol::{ErrorCode, ErrorObject, common::Timestamp};
@@ -23,9 +24,9 @@ pub struct FileSchedule {
     connected: CancellationToken,
     producer: NativeProducer,
     target: Target,
-    chat: String,
-    topic: Option<String>,
+    scope: Scope,
     date: Timestamp,
+    reply: Option<StagedReply>,
 }
 
 impl Outbox {
@@ -36,6 +37,7 @@ impl Outbox {
         chat: String,
         topic: Option<String>,
         date: Timestamp,
+        reply: Option<StagedReply>,
     ) -> std::result::Result<Arc<FileSchedule>, HostError> {
         let context = self.inner.managed.as_ref().ok_or(HostError::ShuttingDown)?;
         let account = owner.owner();
@@ -72,6 +74,13 @@ impl Outbox {
         {
             return Err(unsupported());
         }
+        let scope = Scope {
+            account: account.account_id.clone(),
+            plugin: account.plugin_id.clone(),
+            account_created: account.created_at,
+            chat,
+            topic,
+        };
         let target = {
             let ingest = self.inner.ingest();
             let snapshot = ingest
@@ -81,10 +90,15 @@ impl Outbox {
                 .map_err(|_| HostError::ShuttingDown)?;
             let conflict =
                 || HostError::code(ErrorCode::Forbidden, "scheduled file destination changed");
-            let target = Target::capture(&snapshot, account, &chat, topic.as_deref())
+            let target = Target::capture(&snapshot, account, &scope.chat, scope.topic.as_deref())
                 .map_err(|_| conflict())?;
+            if reply.as_ref().is_some_and(|reply| {
+                !reply.scheduled() || !matches!(reply.matches(&snapshot, &scope), Ok(true))
+            }) {
+                return Err(conflict());
+            }
             target
-                .check(&snapshot, &owner, &chat, topic.as_deref())
+                .check(&snapshot, &owner, &scope.chat, scope.topic.as_deref())
                 .map_err(|_| conflict())?;
             target
         };
@@ -93,14 +107,24 @@ impl Outbox {
             connected,
             producer,
             target,
-            chat,
-            topic,
+            scope,
             date,
+            reply,
         });
         if !schedule.live() {
             return Err(HostError::ShuttingDown);
         }
         Ok(schedule)
+    }
+
+    /// Check the exact destination and reply before the App claims its staged bytes.
+    pub fn file_schedule_current(&self, original: &FileSchedule) -> bool {
+        let ingest = self.inner.ingest();
+        ingest
+            .db()
+            .conn()
+            .unchecked_transaction()
+            .is_ok_and(|tx| original.check(&tx))
     }
 }
 
@@ -117,18 +141,31 @@ impl FileSchedule {
         &self,
         owner: &AccountStorageObservation,
         request: &OutboxRequest,
+        manifest: &Manifest,
     ) -> bool {
-        matches!(request, OutboxRequest::SendFile(p) if &self.owner == owner
-            && p.account_id == self.producer.account() && p.chat_id == self.chat && p.topic_id == self.topic
-            && p.schedule_at == Some(self.date) && p.silent.is_none() && p.reply_to.is_none())
+        let expected = self.reply.as_ref().map(StagedReply::target);
+        self.scope == manifest.scope
+            && self.reply.as_ref() == manifest.reply()
+            && matches!(request, OutboxRequest::SendFile(p) if &self.owner == owner
+                && p.account_id == self.producer.account() && p.chat_id == self.scope.chat && p.topic_id == self.scope.topic
+                && p.schedule_at == Some(self.date) && p.silent.is_none() && p.reply_to == expected)
     }
 
     pub(super) fn check(&self, conn: &rusqlite::Connection) -> bool {
         self.live()
             && self
                 .target
-                .check(conn, &self.owner, &self.chat, self.topic.as_deref())
+                .check(
+                    conn,
+                    &self.owner,
+                    &self.scope.chat,
+                    self.scope.topic.as_deref(),
+                )
                 .is_ok()
+            && self
+                .reply
+                .as_ref()
+                .is_none_or(|reply| matches!(reply.matches(conn, &self.scope), Ok(true)))
     }
 
     pub(super) fn producer(&self) -> &NativeProducer {

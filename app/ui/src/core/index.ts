@@ -59,7 +59,7 @@ export interface Inventory {
   plugins: PluginSummary[];
   accounts: AccountSummary[];
   mediaAccess: MediaAccess;
-  composerAccess: { chooseFile: boolean; batchForward?: true; silentText?: true; silentFile?: true; silentAlbum?: true; albumReply?: true; importFile?: true; voiceUpload?: true; videoNoteUpload?: true; scheduleText?: true; scheduleFile?: true; scheduleAlbum?: true; unreadAttention?: true; servicePin?: true };
+  composerAccess: { chooseFile: boolean; batchForward?: true; silentText?: true; silentFile?: true; silentAlbum?: true; albumReply?: true; importFile?: true; voiceUpload?: true; videoNoteUpload?: true; scheduleText?: true; scheduleFile?: true; scheduleFileReply?: true; scheduleAlbum?: true; unreadAttention?: true; servicePin?: true };
 }
 
 export interface MediaAccess { saveCopy: boolean }
@@ -790,7 +790,7 @@ export interface CoreOperations {
   cancelFileImport(params: FileImportTarget): Promise<null>;
   listFileStages(params: InThread & { requestKey: string | null; cursor: string | null }): Promise<FileStagePage>;
   cancelFileSelection(params: InThread & { sessionId: string; stageId: string }): Promise<FileStage>;
-  enqueueFile(params: InThread & { sessionId: string; stageId: string; caption: string; asFile: boolean; spoiler: boolean; silent?: true; scheduleAt?: string }): Promise<FileStage>;
+  enqueueFile(params: InThread & { sessionId: string; stageId: string; caption: string; asFile: boolean; spoiler: boolean; silent?: true; scheduleAt?: string; replyTo?: ReplySelection }): Promise<FileStage>;
   enqueueVoice(params: RecordingEnqueue): Promise<FileStage>;
   enqueueVideoNote(params: RecordingEnqueue): Promise<FileStage>;
   sendStagedAlbum(params: InThread & { sessionId: string; stageIds: string[]; caption: string; silent?: true; replyTo?: ReplySelection; scheduleAt?: string }): Promise<StagedAlbumReceipt>;

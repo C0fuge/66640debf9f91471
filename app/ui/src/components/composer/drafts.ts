@@ -44,6 +44,11 @@ export class DraftEntry {
   }
 
   snapshot = () => this.state;
+  fileScheduleReplySource = () => {
+    const { reply, replyMessageId, storage } = this.state;
+    return { reply, replyMessageId, pending: this.refreshing || this.refreshQueued || storage === "loading"
+      || replyMessageId !== null && (storage === "failed" || storage === "conflict") };
+  };
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };

@@ -11,12 +11,15 @@ fn config(root:&Path)->CoreConfig {
     }config
 }
 async fn fixture(mode:&str)->(PathBuf,Arc<App>,Thread) {
-    let temp=tempfile::tempdir().unwrap();let root=temp.path().to_owned();let folder=root.join("plugins/scheduled_fixture");std::fs::create_dir_all(&folder).unwrap();
+    fixture_plugin(mode, "scheduled_fixture", "1.0.0", "1.0.0").await
+}
+async fn fixture_plugin(mode:&str, plugin:&str, manifest_api:&str, api:&str)->(PathBuf,Arc<App>,Thread) {
+    let temp=tempfile::tempdir().unwrap();let root=temp.path().to_owned();let folder=root.join("plugins").join(plugin);std::fs::create_dir_all(&folder).unwrap();
     let script=Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/scheduled_plugin.py");
-    std::fs::write(folder.join("plugin.json"),json!({"id":"scheduled_fixture","name":"Scheduled fixture","version":"0.0.1","api_version":"1.0.0",
-        "entry":["python3","-B","-s",script,mode],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
+    std::fs::write(folder.join("plugin.json"),json!({"id":plugin,"name":"Scheduled fixture","version":"0.0.1","api_version":manifest_api,
+        "entry":["python3","-B","-s",script,mode,api],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
     let app=Arc::new(App::open(config(&root),Some(temp)).await.unwrap());app.core.accounts().set_spec_defaults(SpecDefaults {ghost:true,..Default::default()});
-    app.core.accounts().add(NewAccount::new("scheduled_fixture").id("owner")).await.unwrap();
+    app.core.accounts().add(NewAccount::new(plugin).id("owner")).await.unwrap();
     let thread=Thread {account_id:"owner".into(),chat_id:"-100123".into(),topic_id:Some("2".into())};
     // Seed through the canonical writer: app.read only locks the separate
     // projection connection and cannot serialize writes with startup ingestion.
@@ -71,6 +74,88 @@ async fn chat_wide_exact_rows_edit_shapes_and_history_id_collision() {
     for row in trace(&app).into_iter().filter(|row|row["method"]=="scheduled.list") {assert_eq!(row["params"],json!({"account_id":"owner","chat_id":"-100123"}));}
     app.read(|db| {let chat=ch_db::conversation_rowid(db.conn(),"owner","-100123")?.unwrap();let row=ch_db::get_message(db.conn(),chat,"7")?.unwrap();assert_eq!(row.text.as_deref(),Some("Independent History"));
         for table in ["outbox","message_version"] {let count:i64=db.conn().query_row(&format!("SELECT count(*) FROM {table}"),[],|row|row.get(0)).map_err(ch_db::Error::from)?;assert_eq!(count,0);}Ok(())}).await.unwrap();app.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn scheduled_album_review_manages_only_the_exact_member_and_preserves_history() {
+    let (_root, app, thread) = fixture_plugin("grouped", "telegram", "1.20.0", "1.20.0").await;
+    let view = list(&app, &thread).await;
+    assert_eq!(view["ok"], true, "{view}");
+    for (id, kind) in [("7", "photo"), ("8", "document")] {
+        let row = listed_row(&view, id);
+        assert_eq!(row["mediaKind"], kind);
+        assert_eq!(row["canManage"], true);
+        assert_eq!(row["canEdit"], false);
+        let result = call(&app, "editScheduledMessage", json!({
+            "thread":thread, "selection":select_row(&view,id), "text":"New caption", "scheduleAt":null
+        })).await;
+        assert_eq!(result["ok"], false, "{result}");
+    }
+    for id in ["9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19"] {
+        let row = listed_row(&view, id);
+        assert_eq!(row["canManage"], false, "row {id}: {row}");
+        assert_eq!(row["canEdit"], false, "row {id}: {row}");
+        assert_eq!(delete(&app, &thread, &select_row(&view, id)).await["ok"], false);
+    }
+    assert_eq!(delete(&app, &thread, &select_row(&view, "999")).await["ok"], false);
+    let mut invalid_token = select_row(&view, "7");
+    invalid_token["actionContext"] = json!("foreign-queue-review");
+    assert_eq!(delete(&app, &thread, &invalid_token).await["ok"], false);
+    let current = list(&app, &thread).await;
+    assert_eq!(delete(&app, &thread, &select_row(&view, "7")).await["ok"], false);
+    assert_eq!(calls(&app, "scheduled.delete"), 0);
+    assert_eq!(calls(&app, "scheduled.edit"), 0);
+    let mut wrong_view_origin = thread.clone();
+    wrong_view_origin.topic_id = None;
+    assert_eq!(delete(&app, &wrong_view_origin, &select_row(&current, "7")).await["ok"], false);
+    assert_eq!(delete(&app, &thread, &select_row(&current, "7")).await["ok"], true);
+    let refreshed = list(&app, &thread).await;
+    let rows = refreshed["value"]["items"].as_array().unwrap();
+    assert!(rows.iter().all(|row| row["scheduledId"] != "7"));
+    assert_eq!(listed_row(&refreshed, "8")["canManage"], true);
+    assert_eq!(call(&app, "sendScheduledMessageNow", json!({
+        "thread":thread, "selection":select_row(&refreshed,"8")
+    })).await["ok"], true);
+    assert_eq!(call(&app, "sendScheduledMessageNow", json!({
+        "thread":thread, "selection":select_row(&refreshed,"8")
+    })).await["ok"], false);
+    let actions: Vec<_> = trace(&app).into_iter().filter(|row| matches!(row["method"].as_str(),
+        Some("scheduled.edit" | "scheduled.delete" | "scheduled.send_now"))).collect();
+    assert_eq!(actions, [
+        json!({"method":"scheduled.delete","params":{"account_id":"owner","chat_id":"-100123","message_ids":["7"]}}),
+        json!({"method":"scheduled.send_now","params":{"account_id":"owner","chat_id":"-100123","message_ids":["8"]}})
+    ]);
+    app.read(|db| {
+        let chat = ch_db::conversation_rowid(db.conn(), "owner", "-100123")?.unwrap();
+        let hist = ch_db::get_message(db.conn(), chat, "7")?.unwrap();
+        assert_eq!(hist.text.as_deref(), Some("Independent History"));
+        assert!(ch_db::get_message(db.conn(), chat, "8")?.is_none());
+        Ok(())
+    }).await.unwrap();
+    app.shutdown().await;
+}
+
+fn listed_row<'a>(view: &'a Value, id: &str) -> &'a Value {
+    view["value"]["items"].as_array().unwrap().iter().find(|row| row["scheduledId"] == id).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn scheduled_album_review_requires_the_stable_original_telegram_api() {
+    for (plugin, manifest, api) in [
+        ("scheduled_fixture", "1.20.0", "1.20.0"),
+        ("telegram", "1.19.0", "1.19.0"),
+        ("telegram", "1.20.0-rc.1", "1.20.0-rc.1"),
+        ("telegram", "1.19.0", "1.20.0"),
+    ] {
+        let (_root, app, thread) = fixture_plugin("grouped", plugin, manifest, api).await;
+        let view = list(&app, &thread).await;
+        assert_eq!(view["ok"], true, "{plugin} {api}: {view}");
+        assert_eq!(listed_row(&view, "7")["canManage"], false);
+        assert!(view["value"]["actionContext"].is_null());
+        assert_eq!(delete(&app, &thread, &select_row(&view, "7")).await["ok"], false);
+        assert_eq!(calls(&app, "scheduled.delete"), 0);
+        app.shutdown().await;
+    }
 }
 
 #[tokio::test(flavor="multi_thread",worker_threads=3)]

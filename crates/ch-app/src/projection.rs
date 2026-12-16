@@ -93,7 +93,10 @@ impl App {
         #[cfg(target_os = "linux")]
         composer_access.insert("scheduleText".into(), json!(true));
         #[cfg(target_os = "linux")]
-        if schedule_file { composer_access.insert("scheduleFile".into(), json!(true)); }
+        if schedule_file {
+            composer_access.insert("scheduleFile".into(), json!(true));
+            composer_access.insert("scheduleFileReply".into(), json!(true));
+        }
         #[cfg(target_os = "linux")]
         if schedule_album { composer_access.insert("scheduleAlbum".into(), json!(true)); }
         #[cfg(target_os = "linux")]

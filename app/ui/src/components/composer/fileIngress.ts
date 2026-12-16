@@ -1,9 +1,10 @@
 import { translate, type Locale } from "../../i18n";
-import type { CoreChange, CoreClient, FileStage, FileStagePage, Inventory, OutboxItem, ThreadKey } from "../../core";
+import type { CoreChange, CoreClient, FileStage, FileStagePage, Inventory, OutboxItem, ReplySelection, ThreadKey } from "../../core";
 import { isObject } from "../../core/adapters/client";
-import { recordingStageKind, validCaption, validScheduledAlbumReceipt, validScheduledAlbumRequest, validScheduledFileOutcome,
+import { validConversationRead } from "../../core/conversationRead";
+import type { ComposerDraftReply } from "../../core/composerDraft";
+import { recordingStageKind, validCaption, validScheduledAlbumReceipt, validScheduledAlbumRequest, validScheduledFileOutcome, validScheduledFileRequest,
   type ScheduledAlbumRequest } from "../../core/fileImport";
-import { validSchedulePlan } from "../../core/textSchedule";
 import { failureCode, threadId } from "../thread/shared";
 
 export { validCaption } from "../../core/fileImport";
@@ -99,7 +100,22 @@ export async function selectFile(client: CoreClient, thread: ThreadKey, page: Fi
   finally { intent.pending = false; }
 }
 export interface FileSend { caption: string; asFile: boolean; spoiler: boolean; silent?: boolean }
-type FileSendIntent = FileSend & { scheduleAt?: string };
+type FileSendIntent = FileSend & { scheduleAt?: string; replyTo?: ReplySelection };
+export interface FileScheduleReplySource { reply: ComposerDraftReply | null; replyMessageId: string | null; pending: boolean }
+
+export function exactReplySelection(reply: ReplySelection): ReplySelection {
+  return { messageId: reply.messageId, rowKey: reply.rowKey, ownerContext: { ...reply.ownerContext } };
+}
+
+export function fileScheduleReply(source: FileScheduleReplySource, thread: ThreadKey, supported: boolean) {
+  if (source.pending) return undefined;
+  const { reply, replyMessageId } = source;
+  if (!reply && replyMessageId === null) return null;
+  if (!supported || !reply || reply.messageId !== replyMessageId
+    || !validConversationRead({ thread, selection: exactReplySelection(reply) })) return undefined;
+  return reply;
+}
+
 export function fileDraft(client: CoreClient, stage: FileStage): FileSend {
   return ledger(client).drafts.get(actionKey(stage)) ?? { caption: "", asFile: false, spoiler: false };
 }
@@ -114,15 +130,18 @@ export async function changeFile(client: CoreClient, stage: FileStage, kind: "se
   if (previous && (previous.pending || kind === "send" || previous.kind !== "send" || previous.scheduleAt !== undefined && !previous.acknowledged)) throw { code: "conflict" };
   if (kind === "send" && (stage.state !== "ready" || !validCaption(intent.caption))) throw { code: "invalid_request" };
   const scheduleAt = kind === "send" ? intent.scheduleAt : undefined;
-  if (scheduleAt !== undefined && (!validSchedulePlan(scheduleAt) || intent.silent === true || recordingStageKind(stage))) throw { code: "invalid_request" };
+  const { caption, asFile, spoiler, silent, replyTo } = intent;
+  const target = { thread: { ...stage.thread }, sessionId: stage.sessionId, stageId: stage.stageId };
+  const request = { ...target, caption, asFile, spoiler, ...(silent === true ? { silent } : {}),
+    ...(scheduleAt !== undefined ? { scheduleAt } : {}), ...(Object.hasOwn(intent, "replyTo") ? { replyTo } : {}) };
+  if (Object.hasOwn(intent, "replyTo") && scheduleAt === undefined
+    || scheduleAt !== undefined && (recordingStageKind(stage) || !validScheduledFileRequest(request))) throw { code: "invalid_request" };
   if (l.actions.size >= 4096 && !previous) throw { code: "conflict" };
-  const a: Action = { thread: { ...stage.thread }, sessionId: stage.sessionId, stageId: stage.stageId, kind, pending: true, scheduleAt };
+  const a: Action = { ...target, kind, pending: true, scheduleAt };
   l.actions.set(id, a);
-  const target = { thread: a.thread, sessionId: a.sessionId, stageId: a.stageId };
   try {
-    const { caption, asFile, spoiler, silent } = intent;
     const s = kind === "send"
-      ? await client.enqueueFile({ ...target, caption, asFile, spoiler, ...(silent === true ? { silent } : {}), ...(scheduleAt !== undefined ? { scheduleAt } : {}) })
+      ? await client.enqueueFile(request)
       : await client.cancelFileSelection(target);
     if (!bounded(s) || !isFileStage(s) || actionKey(s) !== id) throw unknown();
     if (scheduleAt !== undefined) {
@@ -173,6 +192,7 @@ export function fileSendMaxBytes(cap: unknown) {
 
 export function invalidatesFileScheduleReview(change: CoreChange, thread: ThreadKey) {
   return change.kind === "reset" || change.kind === "storageUnavailable" || change.kind === "inventory"
+    || change.kind === "composerDraft" && same(change, thread)
     || (change.kind === "account" || change.kind === "accountActivityReset") && change.accountId === thread.accountId
     || (change.kind === "topics" || change.kind === "historyClear" || change.kind === "chatInvalidated")
       && change.accountId === thread.accountId && change.chatId === thread.chatId;
@@ -196,10 +216,12 @@ export function fileAccess(inventory: Inventory | null, thread: ThreadKey) {
   const apiMinor = p?.negotiatedApi?.major === 1 ? p.negotiatedApi.minor : 0;
   const telegramScheduling = canSend && a?.pluginId === "telegram" && a.state === "connected" && !a.reconnecting
     && Number.isSafeInteger(apiMinor) && p?.capabilities?.["send.schedule"] === true;
+  const schedule = telegramScheduling && inventory?.composerAccess?.scheduleFile === true && apiMinor >= 19
+    && p?.capabilities?.["send.schedule_file"] === true;
   return { albumMax, albumPlugin, albumVideo: isObject(cap) && cap.mp4_video === true, canSend,
     // The App verifies the stable version behind the numeric major/minor projection.
-    schedule: telegramScheduling && inventory?.composerAccess?.scheduleFile === true && apiMinor >= 19
-      && p?.capabilities?.["send.schedule_file"] === true,
+    schedule,
+    scheduleFileReply: schedule && inventory?.composerAccess?.scheduleFileReply === true,
     scheduleAlbum: telegramScheduling && albumMax !== null && inventory?.composerAccess?.scheduleAlbum === true
       && apiMinor >= 20 && p?.capabilities?.["send.schedule_album"] === true,
     silent: inventory?.composerAccess?.silentFile === true && p?.capabilities?.["send.silent"] === true,

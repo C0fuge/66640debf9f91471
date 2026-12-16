@@ -26,6 +26,10 @@ fn schedule_date<'de, D: serde::Deserializer<'de>>(deserializer: D)
     }
     ch_protocol::common::Timestamp::from_unix_millis(ms).map(Some).ok_or_else(bad)
 }
+fn present_file_reply<'de, D: serde::Deserializer<'de>>(deserializer: D)
+    -> std::result::Result<Option<crate::replies::Selection>, D::Error> {
+    crate::replies::Selection::deserialize(deserializer).map(Some)
+}
 fn only_true<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<bool, D::Error> {
     if bool::deserialize(deserializer)? {
         Ok(true)
@@ -580,7 +584,9 @@ pub(crate) enum Request {
     EnqueueFile { thread: Thread, session_id: String, stage_id: String, caption: String, as_file: bool, spoiler: bool,
         #[serde(default)] silent: bool,
         #[serde(default, deserialize_with = "schedule_date")]
-        schedule_at: Option<ch_protocol::common::Timestamp> },
+        schedule_at: Option<ch_protocol::common::Timestamp>,
+        #[serde(default, deserialize_with = "present_file_reply")]
+        reply_to: Option<crate::replies::Selection> },
     EnqueueVoice { thread: Thread, session_id: String, stage_id: String, reply_to: Option<crate::replies::Selection> },
     EnqueueVideoNote { thread: Thread, session_id: String, stage_id: String, reply_to: Option<crate::replies::Selection> },
     SendStagedAlbum {

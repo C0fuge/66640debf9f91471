@@ -16,6 +16,103 @@ struct Fixture {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn staged_file_schedule_sends_only_the_exact_cached_bare_reply() {
+    for confirmed in [true, false] {
+        let mut capabilities = caps();
+        capabilities["send.schedule"] = json!(true);
+        capabilities["send.schedule_file"] = json!(true);
+        let (f, app) = Fixture::new(capabilities).await;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while call(&app, "inventory", json!({})).await["value"]["composerAccess"]["scheduleFileReply"] != true {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        let foreign = app.read(|db| {
+            let chat = ch_db::get_conversation(db.conn(), "fixture", "chat")?.unwrap();
+            ch_db::insert_message(db.conn(), &ch_db::MessageRow { conversation_id: chat.id, message_id: "42".into(),
+                topic_id: Some("topic".into()), direction: "in".into(), text: Some("Original reply".into()),
+                created_at: 20, sent_at: 20, ..Default::default() })?;
+            Ok(ch_db::insert_message(db.conn(), &ch_db::MessageRow { conversation_id: chat.id, message_id: "43".into(),
+                topic_id: Some("other-topic".into()), direction: "in".into(), text: Some("Sibling topic".into()),
+                created_at: 21, sent_at: 21, ..Default::default() })?)
+        }).await.unwrap();
+        let history = call(&app, "history", json!({"thread":f.thread,"window":{"kind":"latest"},"limit":20})).await;
+        let message = history["value"]["items"].as_array().unwrap().iter().map(|row| &row["message"])
+            .find(|message| message["messageId"] == "42").unwrap();
+        let selection = json!({"messageId":"42","rowKey":message["rowKey"],"ownerContext":history["value"]["ownerContext"]});
+        assert_eq!(f.start(&app, "scheduled-reply").await["ok"], true);
+        let ready = f.state(&app, "scheduled-reply", "ready").await;
+        let stage = ready["stageId"].as_str().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while {
+                let ledger = lock(&app.ingress.ledger);
+                ledger.entries[&ledger.ids[stage]].active.is_some()
+            } {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        let mut request = f.enqueue(&app, stage);
+        request["replyTo"] = selection;
+        assert_eq!(call(&app, "enqueueFile", request.clone()).await["error"]["code"], "unsupported");
+        let date = (ch_db::now_millis() / 1000 + 300) * 1000;
+        request["scheduleAt"] = json!(date.to_string());
+        let mut wrong = request.clone();
+        wrong["replyTo"]["messageId"] = json!("43");
+        wrong["replyTo"]["rowKey"] = json!(foreign.to_string());
+        assert_eq!(call(&app, "enqueueFile", wrong).await["error"]["code"], "conflict");
+        let mut stale = request.clone();
+        stale["replyTo"]["rowKey"] = json!("9999");
+        assert_eq!(call(&app, "enqueueFile", stale).await["error"]["code"], "conflict");
+        let mut null = request.clone();
+        null["replyTo"] = Value::Null;
+        assert_eq!(call(&app, "enqueueFile", null).await["error"]["code"], "invalid_request");
+        let envelope = json!({"id":"schedule-file-reply","request":{"method":"enqueueFile","params":request}}).to_string();
+        assert!(crate::wire::valid_scheduled_text_transport_frame(&envelope));
+        let duplicate = envelope.replacen(r#""replyTo":"#, r#""reply\u0054o":null,"replyTo":"#, 1);
+        assert!(!crate::wire::valid_scheduled_text_transport_frame(&duplicate));
+        assert!(f.calls().is_empty());
+        if !confirmed { std::fs::write(f.root.path().join("missing-scheduled-file-reply"), b"").unwrap(); }
+        assert_eq!(call(&app, "enqueueFile", request.clone()).await["ok"], true);
+        let accepted = f.state(&app, "scheduled-reply", "enqueued").await;
+        let cid = accepted["outboxId"].as_str().unwrap();
+        let final_item = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(item) = app.outbox.get_by_client_id(cid).unwrap()
+                    && matches!(item.state, OutboxState::Sent | OutboxState::Failed)
+                {
+                    break item;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        assert_eq!(final_item.echo_message_id, None);
+        assert_eq!(final_item.schedule_at, Some(date));
+        if confirmed {
+            assert_eq!(final_item.state, OutboxState::Sent);
+            assert_eq!(final_item.result_message_ids, Some(vec!["801".into()]));
+        } else {
+            assert_eq!(final_item.state, OutboxState::Failed);
+            assert_eq!(final_item.last_error.and_then(|error| error.data).and_then(|data| data.reason).as_deref(),
+                Some("outcome_unknown"));
+            assert!(app.core.host().config().upload_dir("fixture").join(stage).join("bytes").exists());
+            assert_eq!(call(&app, "retryOutbox", json!({"thread":f.thread,"id":cid})).await["ok"], false);
+        }
+        assert_eq!(call(&app, "enqueueFile", request).await["value"]["outboxId"], cid);
+        let mut downgrade = f.enqueue(&app, stage);
+        downgrade["scheduleAt"] = json!(date.to_string());
+        assert_eq!(call(&app, "enqueueFile", downgrade).await["error"]["code"], "conflict");
+        let calls = f.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["reply_to"], json!({"message_id":"42"}));
+        assert_eq!(calls[0]["topic_id"], "topic");
+        let db = app.core.open_db().unwrap();
+        assert_eq!(db.conn().query_row("SELECT count(*) FROM message", [], |row| row.get::<_, i64>(0)).unwrap(), 2);
+        drop(db);
+        app.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn staged_file_schedule_retires_only_confirmed_sources_and_preserves_same_id_history() {
     for outcome in ["confirmed", "wrong-scheduled-file-date", "lose-reply"] {
         let confirmed = outcome == "confirmed";
@@ -630,7 +727,7 @@ async fn claimed_before_core_and_damaged_bytes_recover_without_inserting() {
         as_file: true,
         spoiler: false,
         silent: false,
-        schedule_at: None, recording_reply: None,
+        schedule_at: None, reply: None,
     };
     let claim = stage
         .verify(fs::MAX_BYTES, |_| Ok(()))

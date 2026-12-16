@@ -10,8 +10,9 @@ import { fileImportQueue, maxFilesPerImport, type FileImportInput, type FileImpo
 import { PlannedSendTime, ScheduledReplyPreview, ScheduleSendDialog } from "./ScheduleTextDialog";
 import { failureText, threadId } from "../thread/shared";
 import { useAccountReads } from "../thread/useAccountReads";
-import { changeFile, fileAccess, fileAction, fileDraft, fileInProgress, invalidatesFileScheduleReview, isAlbumStage, isFileStagePage, learnFilePage,
-  pendingFileStarts, rememberFileDraft, reviewOldFileIntent, scheduleStagedAlbum, selectFile, stageNotice, validCaption, type FileSend } from "./fileIngress";
+import { changeFile, exactReplySelection, fileAccess, fileAction, fileDraft, fileInProgress, fileScheduleReply, invalidatesFileScheduleReview,
+  isAlbumStage, isFileStagePage, learnFilePage, pendingFileStarts, rememberFileDraft, reviewOldFileIntent, scheduleStagedAlbum,
+  selectFile, stageNotice, validCaption, type FileScheduleReplySource, type FileSend } from "./fileIngress";
 
 const labels: Record<FileStage["state"], string> = { choosing: "Choosing file…", copying: "Copying file…", ready: "Ready to send",
   verifying: "Checking saved file…", enqueuing: "Adding to outbox…", enqueued: "Added to outbox", admissionUnknown: "Admission unconfirmed",
@@ -24,11 +25,18 @@ type Access = ReturnType<typeof fileAccess>;
 interface AlbumDraft { pageKey: string; ids: string[]; caption: string; silent: boolean; replyTo: ReplySelection | null }
 interface AlbumScheduleReview { client: CoreClient; epoch: number; draft: AlbumDraft; stages: FileStage[]; reply: ComposerDraftReply | null }
 interface AlbumScheduleStatus { confirmed: boolean; scheduleAt: string; sessionId: string; stageIds: string[] }
+interface FileScheduleReview { client: CoreClient; epoch: number; draft: FileSend; stage: FileStage; reply: ComposerDraftReply | null }
+type ReviewedFileSchedule = Pick<FileScheduleReview, "epoch" | "reply"> & { scheduleAt: string };
 const albumScheduleUnknown = "Could not confirm album scheduling. Check Scheduled Messages before sending again.";
 function sameReply(a: ReplySelection, b: ReplySelection) {
   return a.messageId === b.messageId && a.rowKey === b.rowKey
     && a.ownerContext.accountId === b.ownerContext.accountId && a.ownerContext.sessionId === b.ownerContext.sessionId
     && a.ownerContext.contextToken === b.ownerContext.contextToken;
+}
+
+function sameReviewedReply(review: ComposerDraftReply | null, current: ComposerDraftReply | null | undefined) {
+  return review === null ? current === null : current != null && sameReply(review, current)
+    && review.preview === current.preview && review.previewLabel === current.previewLabel;
 }
 
 function samePreparedFile(a: FileStage, b: FileStage) {
@@ -39,15 +47,16 @@ function samePreparedFile(a: FileStage, b: FileStage) {
 function StageRow({ client, stage, access, restricted, busy, mutate, album, schedule, albumSchedule }: {
   client: CoreClient; stage: FileStage; access: Access; restricted: boolean; busy: boolean;
   album?: { checked: boolean; full: boolean; toggle(): void };
-  schedule: { available: boolean; epoch: number; title: string };
+  schedule: { available: boolean; epoch: number; title: string; reply: ComposerDraftReply | null | undefined; replyNotice: string | null;
+    readReply: () => ComposerDraftReply | null | undefined };
   albumSchedule?: AlbumScheduleStatus;
-  mutate: (stage: FileStage, kind: "send" | "cancel", intent?: FileSend & { scheduleAt?: string }, reviewEpoch?: number) => void;
+  mutate: (stage: FileStage, kind: "send" | "cancel", intent?: FileSend, scheduled?: ReviewedFileSchedule) => void;
 }) {
   const { t, renderNotice, locale } = useLocale();
   const [draft, setDraft] = useState(() => fileDraft(client, stage));
   const action = fileAction(client, stage);
   const [draftError, setDraftError] = useState<string | null>(null);
-  const [review, setReview] = useState<{ client: CoreClient; stage: FileStage; draft: FileSend; epoch: number } | null>(null);
+  const [review, setReview] = useState<FileScheduleReview | null>(null);
   const scheduleButton = useRef<HTMLButtonElement>(null);
   function update(change: Partial<typeof draft>) {
     const next = { ...draft, ...change };
@@ -59,9 +68,9 @@ function StageRow({ client, stage, access, restricted, busy, mutate, album, sche
   const tooLarge = access.maxBytes !== null && stage.bytes !== null && BigInt(stage.bytes) > BigInt(access.maxBytes);
   const send = editable && !busy && !restricted && access.canSend && !tooLarge && validCaption(draft.caption)
     && (!draft.asFile || access.asFile) && (!draft.spoiler || access.spoiler) && (!draft.silent || access.silent);
-  const canSchedule = send && access.schedule && schedule.available && !draft.silent;
+  const canSchedule = send && access.schedule && schedule.available && !draft.silent && schedule.reply !== undefined;
   const currentReview = review && review.client === client && review.epoch === schedule.epoch && review.draft === draft
-    && samePreparedFile(review.stage, stage) && editable && !restricted && access.schedule;
+    && samePreparedFile(review.stage, stage) && editable && !restricted && access.schedule && sameReviewedReply(review.reply, schedule.reply);
   useLayoutEffect(() => { if (review && !currentReview) setReview(null); }, [review, currentReview]);
   function closeSchedule() {
     setReview(null);
@@ -98,15 +107,20 @@ function StageRow({ client, stage, access, restricted, busy, mutate, album, sche
       {tooLarge && <span role="status">{t("This file exceeds the current account limit.")}</span>}
       <button type="button" disabled={!send} onClick={() => mutate(stage, "send", { ...draft })}>{t("Send file")}</button>
       {access.schedule && <button type="button" ref={scheduleButton} disabled={!canSchedule} onClick={event => {
-        if (event.nativeEvent.isTrusted && canSchedule) setReview({ client, stage, draft, epoch: schedule.epoch });
+        const reply = schedule.readReply();
+        if (event.nativeEvent.isTrusted && canSchedule && schedule.reply !== undefined && reply !== undefined && sameReviewedReply(schedule.reply, reply)) {
+          setReview({ client, stage, draft, epoch: schedule.epoch, reply: structuredClone(reply) });
+        }
       }}>{t("Schedule file")}</button>}
+      {access.schedule && schedule.replyNotice && <span role="status">{renderNotice(schedule.replyNotice)}</span>}
     </div>}
     {review && currentReview && <ScheduleSendDialog label={t("Schedule file")} title={schedule.title}
       enabled={canSchedule} close={closeSchedule} confirm={scheduleAt => {
         if (!canSchedule) return;
         setReview(null);
-        mutate(stage, "send", { ...review.draft, scheduleAt }, review.epoch);
+        mutate(stage, "send", review.draft, { scheduleAt, epoch: review.epoch, reply: review.reply });
       }}>
+      {review.reply && <ScheduledReplyPreview reply={review.reply} />}
       <div className="scheduled-confirmation">
         <p dir="auto"><strong>{review.stage.name ?? t("Selected file")}</strong></p>
         {review.draft.caption && <p dir="auto">{review.draft.caption}</p>}
@@ -118,9 +132,9 @@ function StageRow({ client, stage, access, restricted, busy, mutate, album, sche
   </li>;
 }
 
-export function FileComposer({ client, chat, reply, importEnabled = false, importInput, nativeDropEnabled, composer, pasteTarget, historyDropSurface, onActivity,
+export function FileComposer({ client, chat, readReplySource, importEnabled = false, importInput, nativeDropEnabled, composer, pasteTarget, historyDropSurface, onActivity,
   blocked = false, onRecordingSession }: {
-  client: CoreClient; chat: ChatSummary; reply?: ComposerDraftReply | null; importEnabled?: boolean; importInput?: RefObject<FileImportInput | null>;
+  client: CoreClient; chat: ChatSummary; readReplySource: () => FileScheduleReplySource; importEnabled?: boolean; importInput?: RefObject<FileImportInput | null>;
   nativeDropEnabled?: boolean; composer?: RefObject<HTMLElement | null>; pasteTarget?: RefObject<HTMLTextAreaElement | null>;
   historyDropSurface?: RefObject<HTMLElement | null>;
   onActivity?: (active: boolean) => void;
@@ -140,6 +154,8 @@ export function FileComposer({ client, chat, reply, importEnabled = false, impor
   const sending = useRef(false);
   const cursor = useRef<string | null>(null);
   const { thread } = chat;
+  const replySource = readReplySource();
+  const { reply } = replySource;
   const imports = useMemo(() => fileImportQueue(client), [client]);
   const activeImport = useSyncExternalStore(imports.subscribe, imports.snapshot);
   const ownImport = activeImport && (activeImport.source === "paste" || activeImport.source === "drop")
@@ -162,7 +178,7 @@ export function FileComposer({ client, chat, reply, importEnabled = false, impor
       // Revoke the open date review before coalesced reads can miss a disconnect and reconnect.
       ++scheduleEpoch.current;
       setObservedSchedule(-1);
-      if (change.kind === "accountActivityReset" || change.kind === "chatInvalidated") reads.reload();
+      if (change.kind === "accountActivityReset" || change.kind === "chatInvalidated" || change.kind === "composerDraft") reads.reload();
     }
     if (change.kind === "account" && change.accountId === thread.accountId) nativeChanges.observe();
     if (change.kind === "reset" || change.kind === "storageUnavailable" || change.kind === "inventory"
@@ -199,6 +215,11 @@ export function FileComposer({ client, chat, reply, importEnabled = false, impor
   const reads = useAccountReads(client, thread.accountId, read, observeFileChanges);
   const access = fileAccess(inventory, thread);
   const scheduleAvailable = !blocked && reads.subscribed && !reads.error && observedSchedule === scheduleEpoch.current;
+  const scheduleReply = fileScheduleReply(replySource, thread, access.scheduleFileReply);
+  const readScheduleReply = () => fileScheduleReply(readReplySource(), thread, access.scheduleFileReply);
+  const scheduleReplyNotice = scheduleReply === undefined && (reply || replySource.replyMessageId !== null)
+    ? reply && !access.scheduleFileReply ? "This account cannot schedule a file as a reply." : "Review the reply target again."
+    : null;
   const starts = pendingFileStarts(client, thread);
   const pageKey = page ? JSON.stringify([page.sessionId, threadId(thread), cursor.current]) : "";
   const albumDraft = album?.pageKey === pageKey ? album : null;
@@ -373,14 +394,16 @@ export function FileComposer({ client, chat, reply, importEnabled = false, impor
       finally { if (active()) { cursor.current = null; changed(n => n + 1); reads.reload(); } }
     });
   }
-  function mutate(stage: FileStage, kind: "send" | "cancel", intent?: FileSend & { scheduleAt?: string }, reviewEpoch?: number) {
+  function mutate(stage: FileStage, kind: "send" | "cancel", intent?: FileSend, scheduled?: ReviewedFileSchedule) {
     if (blocked || kind === "send" && recordingStageKind(stage)) return;
-    if (intent?.scheduleAt !== undefined && (!scheduleAvailable || reviewEpoch !== scheduleEpoch.current || !access.schedule
-      || reads.busy || chat.canPost === false || !validSchedulePlan(intent.scheduleAt))) return;
+    if (scheduled && (!scheduleAvailable || scheduled.epoch !== scheduleEpoch.current || !access.schedule || reads.busy
+      || chat.canPost === false || !validSchedulePlan(scheduled.scheduleAt) || !sameReviewedReply(scheduled.reply, readScheduleReply()))) return;
+    const request = { ...(intent ?? fileDraft(client, stage)), ...(scheduled ? { scheduleAt: scheduled.scheduleAt } : {}),
+      ...(scheduled?.reply ? { replyTo: exactReplySelection(scheduled.reply) } : {}) };
     setNotice(null);
     reads.run(async active => {
       try {
-        const next = await changeFile(client, stage, kind, intent ?? fileDraft(client, stage));
+        const next = await changeFile(client, stage, kind, request);
         if (active()) setPage(p => p && p.sessionId === next.sessionId ? { ...p, items: p.items.map(s => s.stageId === next.stageId ? next : s) } : p);
       } catch (cause) { if (active()) setNotice(failureText(cause)); }
       finally { if (active()) { changed(n => n + 1); reads.reload(); } }
@@ -426,7 +449,7 @@ export function FileComposer({ client, chat, reply, importEnabled = false, impor
           disabled={reads.busy} onChange={event => editAlbum({ silent: event.target.checked })} /> {t("Send without sound")}</label>}
         {(access.albumReply && reply || albumReply) && <label><input type="checkbox" checked={!!albumReply}
           disabled={reads.busy} onChange={event => editAlbum({ replyTo: event.target.checked && reply
-            ? { messageId: reply.messageId, rowKey: reply.rowKey, ownerContext: { ...reply.ownerContext } } : null })} />
+            ? exactReplySelection(reply) : null })} />
           {t("Use selected reply")}</label>}
         {staleAlbumReply && <span role="status">{t("Review the reply target again.")}</span>}
         {!validCaption(albumDraft?.caption ?? "") && <span role="status">{t("Caption is too long (up to 1,024 characters).")}</span>}
@@ -450,7 +473,8 @@ export function FileComposer({ client, chat, reply, importEnabled = false, impor
       </p>}
       <ul className="composer-file-list">{page?.items.map(stage => <StageRow key={JSON.stringify([stage.sessionId, stage.stageId])}
         client={client} stage={stage} access={access} restricted={chat.canPost === false} busy={blocked || reads.busy || !reads.subscribed} mutate={mutate}
-        schedule={{ available: scheduleAvailable, epoch: scheduleEpoch.current, title: chat.title ?? "" }}
+        schedule={{ available: scheduleAvailable, epoch: scheduleEpoch.current, title: chat.title ?? "", reply: scheduleReply,
+          replyNotice: scheduleReplyNotice, readReply: readScheduleReply }}
         albumSchedule={albumSchedule?.sessionId === stage.sessionId && albumSchedule.stageIds.includes(stage.stageId) ? albumSchedule : undefined}
         album={albumAvailable && isAlbumStage(stage, access.albumPlugin, access.albumVideo) ? {
           checked: albumIds.includes(stage.stageId), full: albumIds.length >= (access.albumMax ?? 0), toggle: () => toggleAlbum(stage.stageId),

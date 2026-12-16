@@ -1,7 +1,7 @@
 //! Chat-wide original queue observations, never ordinary History or outbox rows.
 use super::*;
-use ch_core::host::AccountPhase;
-use ch_protocol::{Timestamp,dto::{Contact,Direction,Message},events::AccountState,
+use ch_core::host::{AccountPhase, PluginSnapshot, PluginState};
+use ch_protocol::{Flag, Timestamp,dto::{Contact,Delivery,Direction,MediaKind,Message},events::AccountState,
     methods::{ScheduledListResult,ScheduledEditResult}};
 use serde::{Deserialize,Serialize};
 use std::{collections::BTreeMap,sync::atomic::{AtomicBool,Ordering},time::{Duration,Instant}};
@@ -46,18 +46,31 @@ struct Row {
 fn owned_ordinary(row:&Message,me:Option<&Contact>)->bool {
     row.is_scheduled==Some(true)&&row.direction==Direction::Out&&future(row.sent_at)
         && me.is_some_and(|me|is_valid_id(&me.id)&&row.sender_id.as_ref().is_none_or(|sender|sender==&me.id))
-        && row.forward_from.is_none()&&row.grouped_id.is_none()&&row.action.is_none()
+        && row.forward_from.is_none()&&row.action.is_none()
         && row.poll.is_none()&&row.location.is_none()&&row.contact_card.is_none()&&row.dice.is_none()
         && row.buttons.as_ref().is_none_or(Vec::is_empty)
         && row.via_bot_id.is_none()&&row.effect_id.is_none()&&row.ttl_seconds.is_none()
 }
-fn row_actions(row:&Message,me:Option<&Contact>)->(bool,bool) {
-    if !owned_ordinary(row,me) {return (false,false);}
+fn row_actions(row:&Message,flight:&Flight)->(bool,bool) {
+    if !owned_ordinary(row,flight.me.as_ref()) {return (false,false);}
     // The frozen Message DTO omits Telegram business/repeat/etc. facts. Only
     // Native can attest to those checks for the original queued message.
     let telegram=row.ext.as_ref().and_then(|ext|ext.get("telegram"));
     let marker=telegram.and_then(|ext|ext.get("scheduled_editable"));
     let can_manage=telegram.and_then(|ext|ext.get("scheduled_manageable"))==Some(&Value::Bool(true));
+    if let Some(group) = &row.grouped_id {
+        let manageable = flight.grouped_member_api.is_some()
+            && can_manage
+            && marker == Some(&Value::Bool(false))
+            && group.parse::<i64>().is_ok_and(|id| id != 0 && id.to_string() == *group)
+            && !matches!(row.delivery, Some(Delivery::Sending | Delivery::Failed))
+            && row.media.as_ref().is_some_and(|media| {
+                matches!(media.kind, MediaKind::Photo | MediaKind::Document)
+                    && media.sticker.is_none() && media.waveform.is_none()
+                    && media.path.is_none() && media.thumb_path.is_none()
+            });
+        return (manageable, false);
+    }
     let editable_text=row.text.as_deref().is_some_and(valid_text)&&row.media.is_none();
     let legacy_plain=editable_text&&row.entities.as_ref().is_none_or(Vec::is_empty)&&row.link_preview.is_none();
     let can_edit=editable_text&&match marker {
@@ -67,34 +80,57 @@ fn row_actions(row:&Message,me:Option<&Contact>)->(bool,bool) {
     };
     (can_manage,can_edit)
 }
-fn project(row:&Message,me:Option<&Contact>,caps:&Capabilities)->Row {
+fn project(row:&Message,flight:&Flight)->Row {
     let available=future(row.sent_at);
-    let (manageable,editable)=row_actions(row,me);
-    let can_manage=available&&manageable&&caps.has("scheduled");
-    let can_edit=available&&editable&&caps.has("scheduled.edit");
+    let (manageable,editable)=row_actions(row,flight);
+    let can_manage=available&&manageable&&flight.caps.has("scheduled");
+    let can_edit=available&&editable&&flight.caps.has("scheduled.edit");
     Row {scheduled_id:row.id.clone(),scheduled_at:planned_time(row.sent_at).then(||row.sent_at.unix_millis().to_string()),text:row.text.clone(),
         media_kind:row.media.as_ref().map(|media|media.kind.as_str().to_owned()),
         unsupported_reason:if !available {Some("unavailableTime")}else if !can_manage&&!can_edit {Some("unsupportedMessage")}else{None},
         can_manage,can_edit}
 }
 
+fn stable_group_member_api(api: &str) -> bool {
+    ch_protocol::ApiVersion::parse(api).is_ok_and(|version| {
+        version.major == 1 && version.minor >= 20
+            && (version.rest.is_empty() || version.rest.strip_prefix('+').is_some_and(|build| {
+                build.split('.').all(|part| !part.is_empty()
+                    && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'))
+            }))
+    })
+}
+
+fn grouped_member_api(plugin: &PluginSnapshot) -> Option<&str> {
+    let PluginState::Running { api_version, capabilities, .. } = &plugin.state else { return None; };
+    (plugin.info.id == "telegram"
+        && stable_group_member_api(ch_protocol::API_VERSION)
+        && stable_group_member_api(api_version)
+        && plugin.info.manifest.as_ref().is_some_and(|manifest| manifest.api_version.as_str() == api_version.as_str())
+        && matches!(capabilities.get("scheduled"), Some(Flag::Bool(true)))).then_some(api_version.as_str())
+}
+
 #[derive(Clone)]
-struct Flight {plugin:String,account:String,run:CancellationToken,caps:Arc<Capabilities>,me:Option<Contact>}
+struct Flight {plugin:String,account:String,run:CancellationToken,caps:Arc<Capabilities>,me:Option<Contact>,grouped_member_api:Option<String>}
 impl Flight {
     fn capture(service:&Service,account:&str)->Result<Self> {
         let mut accounts=service.core.host().accounts().into_iter().filter(|row|row.account_id==account);
         let info=accounts.next().ok_or(Failure::Unavailable)?;if accounts.next().is_some() {return Err(Failure::Conflict);}
         let run=service.core.host().running_account_token(&info.plugin_id,account).ok_or(Failure::Unavailable)?;
-        let caps=service.core.host().plugin_state(&info.plugin_id).and_then(|state|state.capabilities().cloned()).ok_or(Failure::Unavailable)?;
-        let flight=Self {plugin:info.plugin_id,account:account.into(),run,caps,me:info.me};flight.live(service)?;Ok(flight)
+        let plugin=service.core.host().plugin(&info.plugin_id).ok_or(Failure::Unavailable)?;
+        let caps=plugin.state.capabilities().cloned().ok_or(Failure::Unavailable)?;
+        let grouped_member_api=grouped_member_api(&plugin).map(str::to_owned);
+        let flight=Self {plugin:info.plugin_id,account:account.into(),run,caps,me:info.me,grouped_member_api};flight.live(service)?;Ok(flight)
     }
     fn live(&self,service:&Service)->Result<()> {
         if service.core.storage_failed() {return Err(Failure::StorageUnavailable);}
         if service.stop.is_cancelled()||self.run.is_cancelled() {return Err(Failure::Unavailable);}
         let info=service.core.host().account(&self.plugin,&self.account).ok_or(Failure::Unavailable)?;
         if info.phase!=AccountPhase::Running||info.state!=AccountState::Connected||info.reconnecting {return Err(Failure::Unavailable);}
-        let caps=service.core.host().plugin_state(&self.plugin).and_then(|state|state.capabilities().cloned()).ok_or(Failure::Unavailable)?;
-        if !Arc::ptr_eq(&self.caps,&caps)||info.me!=self.me {return Err(Failure::Conflict);}
+        let plugin=service.core.host().plugin(&self.plugin).ok_or(Failure::Unavailable)?;
+        let caps=plugin.state.capabilities().ok_or(Failure::Unavailable)?;
+        if !Arc::ptr_eq(&self.caps,caps)||info.me!=self.me
+            || self.grouped_member_api.as_deref().is_some_and(|api| grouped_member_api(&plugin) != Some(api)) {return Err(Failure::Conflict);}
         if !caps.has("scheduled") {return Err(Failure::Unsupported);}Ok(())
     }
     fn require(&self,method:&str,params:&Value)->Result<()> {
@@ -139,7 +175,7 @@ fn replacement<'a>(text:Option<&'a str>,row:&Message)->Option<&'a str> {
 impl Mutation {
     fn method(&self)->&'static str {match self {Self::Edit {..}=>"scheduled.edit",Self::Delete=>"scheduled.delete",Self::SendNow=>"scheduled.send_now"}}
     fn allowed(&self,row:&Message,flight:&Flight)->bool {
-        let (can_manage,can_edit)=row_actions(row,flight.me.as_ref());
+        let (can_manage,can_edit)=row_actions(row,flight);
         match self {
             Self::Edit {text,schedule}=>can_edit&&(replacement(text.as_deref(),row).is_some()||schedule.is_some_and(|time|time!=row.sent_at)),
             Self::Delete|Self::SendNow=>can_manage,
@@ -252,7 +288,7 @@ impl Service {
                 let params=json!({"account_id":job.thread.account_id,"chat_id":job.thread.chat_id});
                 let raw=self.scheduled_call(job,&original,"scheduled.list",params,false,entered).await?;
                 let rows=validate_page(raw,&job.thread)?;
-                let items=rows.values().map(|row|project(row,flight.me.as_ref(),&flight.caps)).collect::<Vec<_>>();
+                let items=rows.values().map(|row|project(row,flight)).collect::<Vec<_>>();
                 bounded(json!({"thread":job.thread,"items":items,"coverage":"complete","actionContext":"0".repeat(32)}))?;
                 self.scheduled_check(job,&original,Some(target.clone()),life.clone(),false).await?;
                 let binding=self.core.accounts().storage_binding_for_observation(&original.owner).await?;job.live(self,&original,false)?;
@@ -260,7 +296,7 @@ impl Service {
                 let answer=self.read("scheduled_projection",life,binding,move|db| {
                     let _guard=guard;expected.current(&service)?;target.check(db,&thread)?;
                     let eligible=rows.values().any(|row|{
-                        let (can_manage,can_edit)=row_actions(row,expected.flight.me.as_ref());
+                        let (can_manage,can_edit)=row_actions(row,&expected.flight);
                         can_manage||can_edit&&expected.flight.caps.has("scheduled.edit")
                     });
                     let context=if eligible {lock(&controls).issue(Proof {original:expected.clone(),thread:thread.clone(),target,rows,expires})}else{None};

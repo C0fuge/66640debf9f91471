@@ -96,7 +96,7 @@ function exactStage(value: Record<string, unknown>, target: StageIdentity) {
 }
 
 export const validCaption = (caption: string) => Array.from(caption).length <= 1024 && new TextEncoder().encode(caption).length <= 4096;
-type ScheduledFileRequest = StageIdentity & { caption: string; asFile: boolean; spoiler: boolean; scheduleAt: string };
+type ScheduledFileRequest = StageIdentity & { caption: string; asFile: boolean; spoiler: boolean; scheduleAt: string; replyTo?: ReplySelection };
 export type ScheduledAlbumRequest = FileImportSession & { stageIds: string[]; caption: string; scheduleAt: string; replyTo?: ReplySelection };
 
 export function validScheduledAlbumRequest(value: unknown): value is ScheduledAlbumRequest {
@@ -122,10 +122,12 @@ export function validSentAlbumReceipt(value: unknown): value is Extract<StagedAl
 }
 
 export function validScheduledFileRequest(value: unknown): value is ScheduledFileRequest {
-  return closed(value, ["thread", "sessionId", "stageId", "caption", "asFile", "spoiler", "scheduleAt"])
+  const keys = ["thread", "sessionId", "stageId", "caption", "asFile", "spoiler", "scheduleAt"];
+  return (closed(value, keys) || closed(value, [...keys, "replyTo"]))
     && mediaThread(value.thread) && !value.thread.chatId.startsWith("local:") && token(value.sessionId) && token(value.stageId)
     && typeof value.caption === "string" && validCaption(value.caption) && !/[\ud800-\udfff]/u.test(value.caption)
-    && typeof value.asFile === "boolean" && typeof value.spoiler === "boolean" && validSchedulePlan(value.scheduleAt);
+    && typeof value.asFile === "boolean" && typeof value.spoiler === "boolean" && validSchedulePlan(value.scheduleAt)
+    && (!Object.hasOwn(value, "replyTo") || validConversationRead({ thread: value.thread, selection: value.replyTo }));
 }
 
 export function validScheduledFileOutcome(value: unknown, target: StageIdentity): value is FileStage {

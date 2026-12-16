@@ -16,7 +16,8 @@ from telethon.network.connection.tcpfull import ConnectionTcpFull, FullPacketCod
 from telethon.network.mtprotosender import MTProtoSender
 from telethon.network.mtprotostate import MTProtoState
 from telethon.network.requeststate import RequestState
-from telethon.tl.functions.messages import SendMediaRequest, SendMessageRequest, SendMultiMediaRequest
+from telethon.tl.functions.messages import (DeleteScheduledMessagesRequest, SendMediaRequest, SendMessageRequest,
+                                             SendMultiMediaRequest, SendScheduledMessagesRequest)
 from telethon.tl.types import InputPeerChannel, InputReplyToMessage
 
 from . import raw_transport
@@ -237,6 +238,11 @@ class Writer:
         if type(request) is not SendMultiMediaRequest or request.schedule_date is None:
             raise _unavailable()
         return await self._send(request, check_files_and_date, exact_result=True)
+
+    async def manage_scheduled_member(self, request, check_selection):
+        if type(request) not in (DeleteScheduledMessagesRequest, SendScheduledMessagesRequest) or len(request.id) != 1:
+            raise _unavailable()
+        return await self._send(request, check_selection, exact_result=True)
 
     async def send_comment(self, request, check_target):
         if (type(request) is not SendMessageRequest or type(request.peer) is not InputPeerChannel

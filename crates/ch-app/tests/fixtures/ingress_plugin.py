@@ -61,6 +61,8 @@ for line in sys.stdin:
         if "schedule_at" in p:
             message.update(id=str(800 + sequence), sent_at=p["schedule_at"], is_scheduled=True)
             message["media"]["has_spoiler"] = p.get("spoiler", False)
+            if "reply_to" in p and not Path(os.environ["CH_FIXTURE_TRACE"]).with_name("missing-scheduled-file-reply").is_file():
+                message["reply_to"] = p["reply_to"]
             if Path(os.environ["CH_FIXTURE_TRACE"]).with_name("wrong-scheduled-file-date").is_file():
                 message["sent_at"] = "2026-01-01T00:00:00.000Z"
         if p["kind"] in {"voice", "video_note"}:

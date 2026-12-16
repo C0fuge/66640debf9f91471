@@ -232,13 +232,20 @@ fn validated_message(attempt:&Attempt,value:&serde_json::Value)->Result<ch_proto
         _=>return Err(OutboxError::AdmissionConflict),
     };
     let schedule_at = attempt.row.params.get("schedule_at");
+    let matches_scheduled_reply = match (attempt.row.params.pointer("/reply_to/message_id"), &message.reply_to) {
+        (None, None) => true,
+        (Some(expected), Some(reply)) => expected.as_str() == Some(reply.message_id.as_str())
+            && reply.chat_id.as_ref().is_none_or(|chat| chat == &attempt.row.chat_id)
+            && reply.quote_text.is_none() && reply.quote_entities.is_none() && reply.quote_offset.is_none(),
+        _ => false,
+    };
     let scheduled_receipt_valid = schedule_at.is_none_or(|date| {
         date.as_str().and_then(|date| ch_protocol::common::Timestamp::parse(date).ok()) == Some(message.sent_at)
             && message.is_scheduled == Some(true)
             && scheduled_file_id(&message.id)
             && message.text.as_deref().unwrap_or_default() == attempt.row.params["caption"].as_str().unwrap_or_default()
             && message.media.as_ref().is_some_and(|media| media.has_spoiler == (attempt.row.params["spoiler"] == true))
-            && message.reply_to.is_none() && message.forward_from.is_none() && message.grouped_id.is_none()
+            && matches_scheduled_reply && message.forward_from.is_none() && message.grouped_id.is_none()
             && message.entities.as_ref().is_none_or(Vec::is_empty)
             && message.action.is_none() && message.poll.is_none() && message.location.is_none()
             && message.contact_card.is_none() && message.dice.is_none()
@@ -471,7 +478,7 @@ pub(super) async fn dispatch(inner:Arc<Inner>,row:OutboxRow,input:SourceInput,
         return Err(OutboxError::AdmissionConflict);
     }
     let producer = if let Some(original) = &schedule {
-        if !original.live() || !original.matches(&observation, &request) {
+        if !original.live() || !original.matches(&observation, &request, identity.manifest()) {
             return Err(OutboxError::AdmissionConflict);
         }
         original.producer().clone()
@@ -558,7 +565,7 @@ pub(super) async fn dispatch(inner:Arc<Inner>,row:OutboxRow,input:SourceInput,
             {return Err(OutboxError::AdmissionConflict);}
             Some(target)
         };
-        if !identity.manifest().check_recording_reply(tx)? {
+        if !identity.manifest().check_reply(tx)? {
             return Err(OutboxError::AdmissionConflict);
         }
         let intent=serde_json::to_string(&canonical)?;

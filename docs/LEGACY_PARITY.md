@@ -45,9 +45,9 @@ tags belong to the person linked to those chats.
 | Automatic media download | Set separate photo, video, file and audio limits for private chats, groups and channels. The defaults are off until configured. Automatic transfers require a known size and stay below the app's per-file cap. An explicit download can reuse verified bytes from a matching automatic transfer. |
 | Persistent audio player | Keep a saved track playing in the app audio bar while opening a different chat or account. Pause, seek, choose another locally available track, return to its original message or close the player. The player releases revoked media when the original topic, chat or account becomes invalid. |
 | Saved photo clipboard | Copy the open saved photo as an image and open a saved attachment's original folder from the Linux desktop viewer. Keep the viewer open and reject a closed attachment session. |
-| Scheduled Telegram attachment | Explicitly review the time and caption of one prepared photo, video or document. A correlated queue receipt confirms scheduling. The message first appears in ordinary History after Telegram delivers it. |
+| Scheduled Telegram attachment | Explicitly review the time, caption and selected reply of one prepared photo, video or document. A correlated queue receipt confirms scheduling. The message first appears in ordinary History after Telegram delivers it. |
 | Scheduled Telegram album | Review the order, caption, selected reply and local time of a prepared photo/video album. A confirmed receipt lists every original member in order. The scheduled members stay outside ordinary History until Telegram delivers them. |
-| Scheduled Telegram queue | Edit the time of eligible formatted and link-preview text without losing its appearance. Replace text with a plain draft after explicit review. Send now or delete an eligible queued attachment, while keeping its content read-only. Protected special or grouped entries remain visible. |
+| Scheduled Telegram queue | Edit the time of eligible formatted and link-preview text without losing its appearance. Replace text with a plain draft after explicit review. Send now or delete an eligible attachment or one selected ordinary photo or video album member, while keeping its content read-only. Protected special entries remain visible. |
 | Silent attachment sends | Choose to send an individual prepared file or an album without sound during attachment review. An album can use the current selected reply after explicit review. Ordinary sends retain their default delivery settings. |
 | Telegram media captions | Add, edit or remove the caption of an outgoing photo, video, GIF, audio or document. Keep the original file, album membership and locally downloaded bytes. |
 | Desktop notification policy | Apply global quiet hours and the optional exception for verified incoming mentions or replies. A separate silent category still suppresses sound when the mention bypasses another category's suppression. Toggle direct, group and channel notifications independently. An explicit per-chat opt-in still respects quiet hours. |
@@ -66,7 +66,7 @@ tags belong to the person linked to those chats.
 
 | Area | Work to verify or complete from the old UI |
 |---|---|
-| Composer and message actions | Explicit reply routing for newly scheduled single attachments and management of special or grouped Telegram queue entries. |
+| Composer and message actions | Determine which additional special Telegram queue entries support an exact send-now or delete acknowledgement. |
 | Media | Automatic MAX downloads for photo, video, audio and album items without trusted size metadata. |
 | Desktop and privacy | Include the gallery photo and sticker caches in the overall storage total. Verify primary tray activation in the packaged app. |
 | Files and backups | Default save folder and optional per-file prompt. Desktop backup and restore, including the legacy options for cache, sessions and secrets. Verify the standalone AppImage produced from a passing Linux artifact. |
