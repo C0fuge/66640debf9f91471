@@ -5,8 +5,8 @@ import type { AccountSummary, CoreClient, MediaAccess, MediaJob, MediaJobPage, M
 import { attachmentBytes } from "./AttachmentSummary";
 import { outcomeUnknown } from "./actions";
 import { albumAttachments, selectAlbumAttachment } from "./albumAttachments";
-import { acknowledgeOldMediaIntent, cancelMediaReceipt, isMediaJobPage, learnMediaPage, mediaCancelNeedsRead, mediaJobError,
-  mediaPermissions, observedMediaScopes, pendingMediaIntents, sameMediaTarget, startMediaIntent, terminalMediaStates, type MediaIntent } from "./mediaJobs";
+import { acknowledgeOldMediaIntent, cancelMediaReceipt, isMediaJobPage, learnMediaPage, mediaCancelNeedsRead, mediaJobError, mediaJobProgress,
+  mediaPermissions, observedMediaScopes, pendingMediaIntents, sameMediaReceipt, sameMediaTarget, startMediaIntent, terminalMediaStates, type MediaIntent } from "./mediaJobs";
 import { failureText, threadId } from "./shared";
 import { useAccountReads } from "./useAccountReads";
 
@@ -45,8 +45,6 @@ function JobRow({ job, client, disabled, showMember, cancel, check }: {
 }) {
   const { t, renderNotice, locale } = useLocale();
   const done = attachmentBytes(job.doneBytes, locale), total = attachmentBytes(job.totalBytes, locale);
-  const determinate = done !== null && total !== null && BigInt(job.totalBytes!) > 0n && BigInt(job.doneBytes!) <= BigInt(job.totalBytes!);
-  const progress = determinate ? Number(BigInt(job.doneBytes!) * 1000n / BigInt(job.totalBytes!)) : undefined;
   const labels: Record<MediaJob["state"], string> = { queued: "Queued", running: job.kind === "download" ? "Downloading" : "Saving copy",
     choosing: "Choosing destination", committing: "Finishing copy", cancelling: "Cancellation requested; waiting for completion",
     succeeded: job.kind === "download" ? "Download completed" : "Saved a new copy", failed: "Failed", cancelled: "Cancelled", unknown: "Outcome unknown" };
@@ -56,7 +54,7 @@ function JobRow({ job, client, disabled, showMember, cancel, check }: {
       {showMember && job.attachmentId && <> · <span dir="auto">{t("Attachment {number}", { number: job.attachmentId })}</span></>}</strong>
     <span role="status">{renderNotice(labels[job.state])}</span>
     {(done !== null || total !== null) && <span>{done ?? t("Progress unknown")}{total !== null && ` / ${total}`}</span>}
-    {!terminalMediaStates.has(job.state) && <progress max={1000} value={progress} aria-label={job.kind === "download" ? t("Download progress") : t("Save copy progress")} />}
+    {!terminalMediaStates.has(job.state) && <progress max={1000} value={mediaJobProgress(job)} aria-label={job.kind === "download" ? t("Download progress") : t("Save copy progress")} />}
     {error && <p>{renderNotice(error)}</p>}
     {job.state === "unknown" && !error && <p>{t("The result is unknown. A saved copy may already exist; review before another action.")}</p>}
     <div className="message-action-buttons">
@@ -87,8 +85,7 @@ function MediaJobsDialog({ selection, client, plugin, account, mediaAccess, chan
     if (!active()) return null;
     if (!isMediaJobPage(next, thread, requestKey)) throw { code: "unavailable" };
     const job = next.jobs[0];
-    if (job && (job.sessionId !== expected.sessionId || job.kind !== expected.kind
-      || !sameMediaTarget(job, expected) || "id" in expected && job.id !== expected.id)) throw { code: "unavailable" };
+    if (job && !sameMediaReceipt(job, expected)) throw { code: "unavailable" };
     learnMediaPage(client, thread, next);
     setPage(current => current?.sessionId === next.sessionId ? { ...current, remainingRequestKeys: next.remainingRequestKeys } : { ...next, jobs: [], nextCursor: null });
     if (job) { focus.current = job; setFocused(job); }
@@ -104,8 +101,7 @@ function MediaJobsDialog({ selection, client, plugin, account, mediaAccess, chan
     setPage(next);
     const current = focus.current;
     if (current) {
-      const job = next.jobs.find(job => job.id === current.id && job.sessionId === current.sessionId
-        && job.kind === current.kind && job.requestKey === current.requestKey && sameMediaTarget(job, current));
+      const job = next.jobs.find(job => sameMediaReceipt(job, current));
       if (job) { focus.current = job; setFocused(job); }
       else if (current.sessionId === next.sessionId) await lookup(current, active);
       else { focus.current = null; setFocused(null); }

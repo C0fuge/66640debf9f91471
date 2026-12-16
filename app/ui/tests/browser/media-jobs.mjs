@@ -197,6 +197,141 @@ try {
   ]);
   assert.equal(await page.locator("a[href^='file:'], img, video, iframe").count(), 0);
   assert.equal((await starts()).length, 3);
+
+  const viewerRequests = () => page.evaluate(() => window.mediaJobsFixture.requests());
+  const viewerPhoto = () => page.getByRole("listitem", { name: "Attachment 1" })
+    .getByRole("button", { name: "Open saved media", exact: true });
+  const downloadAndOpen = () => panel().getByRole("button", { name: "Download and open", exact: true });
+  const closeViewer = () => panel().getByRole("button", { name: "Close viewer", exact: true }).click();
+  async function openAlbumFixture(query = "?album=1") {
+    await page.goto(new URL(query, server.resolvedUrls.local[0]).href);
+    await page.getByRole("button", { name: "Alpha, Fixture, connected", exact: true }).click();
+    await page.getByRole("button").filter({ hasText: "Alpha attachments" }).click();
+  }
+  async function startViewerDownload(older = false) {
+    await openAlbumFixture(older ? "?album=1&older=1" : undefined);
+    if (older) {
+      await page.getByText("Mixed album caption", { exact: true }).waitFor();
+      assert.equal(await viewerPhoto().count(), 0, "the older target is outside the latest History window");
+      await page.getByRole("button", { name: "Pinned messages", exact: true }).click();
+      await panel().getByRole("button", { name: "Open saved message", exact: true }).click();
+      await page.getByRole("button", { name: "Back to latest saved messages", exact: true }).waitFor();
+    }
+    const before = (await viewerRequests()).length;
+    await viewerPhoto().click();
+    await panel().getByText("This attachment is not saved here.", { exact: true }).waitFor();
+    assert.deepEqual((await viewerRequests()).slice(before).map(request => request.method), ["openCachedMedia"],
+      "opening an uncached attachment does not read jobs or start a download");
+    await downloadAndOpen().click();
+    await panel().getByText("Downloading", { exact: true }).waitFor();
+    assert.equal(await panel().getByRole("progressbar", { name: "Download progress" }).getAttribute("value"), "428");
+    await page.waitForFunction(() => window.mediaJobsFixture.requests()
+      .some(request => request.method === "listMediaJobs" && request.params.requestKey !== null));
+    const [start] = await starts();
+    assert.deepEqual([start.params.thread, start.params.messageId, start.params.attachmentId], [originalThread, "album", "photo:14"]);
+    assert.equal(start.params.sessionId, "fixture-session");
+    return start.params.requestKey;
+  }
+
+  const requestKey = await startViewerDownload();
+  if (process.env.CH_SCREENSHOT_DIR) await panel().screenshot({ path: join(process.env.CH_SCREENSHOT_DIR, "cached-viewer-download.png") });
+  await page.evaluate(() => window.mediaJobsFixture.finishAlbumDownload("photo:14"));
+  await panel().getByRole("img", { name: "Saved image" }).waitFor();
+  const completed = await viewerRequests();
+  assert.deepEqual(completed.map(request => request.method),
+    ["openCachedMedia", "listMediaJobs", "startMediaDownload", "listMediaJobs", "listMediaJobs", "openCachedMedia"]);
+  assert.deepEqual(completed.filter(request => request.method === "listMediaJobs").map(request => request.params),
+    [null, requestKey, requestKey].map(key => ({ thread: originalThread, cursor: null, requestKey: key })));
+  const reopened = completed.at(-1).params;
+  assert.deepEqual(reopened, { ...completed[0].params, galleryFingerprint: reopened.galleryFingerprint });
+  assert.equal(JSON.parse(reopened.galleryFingerprint).at(-1), "photo:14");
+  await closeViewer();
+
+  await startViewerDownload();
+  await page.evaluate(() => window.mediaJobsFixture.finishAlbumDownload("photo:14", "wrongJob"));
+  await panel().getByText("The download outcome is unknown. Check Attachment jobs.", { exact: true }).waitFor();
+  assert.equal((await previewRequests()).length, 1, "an alternate job cannot authorize opening even when bytes are present");
+  assert.equal((await starts()).length, 1);
+  await closeViewer();
+
+  await startViewerDownload();
+  await page.evaluate(() => window.mediaJobsFixture.finishAlbumDownload("photo:14", "wrongGeneration"));
+  await panel().getByText("This saved attachment changed or the viewer is busy. Close and open it again.", { exact: true }).waitFor();
+  assert.deepEqual((await previewRequests()).map(request => request.method), ["openCachedMedia", "openCachedMedia", "closeCachedMedia"]);
+  assert.equal(await page.evaluate(() => window.mediaJobsFixture.previewSources()), 0,
+    "a different native History generation closes before requesting source bytes");
+  await closeViewer();
+
+  await startViewerDownload(true);
+  const historyReads = (await viewerRequests()).filter(request => request.method === "history").length;
+  await page.evaluate(() => {
+    window.mediaJobsFixture.holdWindowProof();
+    window.mediaJobsFixture.finishAlbumDownload("photo:14");
+  });
+  await page.waitForFunction(() => window.mediaJobsFixture.windowProofWaiting());
+  assert.equal((await previewRequests()).length, 1, "the viewer waits for a verified window before reopening");
+  await page.evaluate(() => window.mediaJobsFixture.releaseWindowProof());
+  await panel().getByRole("img", { name: "Saved image" }).waitFor();
+  const olderRequests = await viewerRequests();
+  const pinnedThread = { ...originalThread, topicId: null };
+  const exactWindow = { thread: pinnedThread, messageId: "album", limit: 50 };
+  assert.deepEqual(olderRequests.filter(request => request.method === "openCachedMessage").map(request => request.params), [
+    { ...exactWindow, context: "fixture-pin" }, exactWindow, exactWindow,
+  ]);
+  assert.equal(olderRequests.filter(request => request.method === "history").length, historyReads,
+    "download completion does not replace the exact window with latest History");
+  await panel().getByRole("button", { name: "Next attachment", exact: true }).click();
+  await panel().getByText("Older neighbor.png", { exact: true }).waitFor();
+  await downloadAndOpen().click();
+  await panel().getByText("Downloading", { exact: true }).waitFor();
+  const neighborStart = (await starts()).at(-1).params;
+  assert.deepEqual([neighborStart.thread, neighborStart.messageId, neighborStart.attachmentId], [originalThread, "album", "photo:15"]);
+  await page.evaluate(() => window.mediaJobsFixture.finishAlbumDownload("photo:15"));
+  await panel().getByRole("img", { name: "Saved image" }).waitFor();
+  assert.equal(JSON.parse((await previewRequests()).at(-1).params.galleryFingerprint).at(-1), "photo:15");
+  await closeViewer();
+  await page.getByRole("button", { name: "Back to latest saved messages", exact: true }).waitFor();
+  assert.equal(await viewerPhoto().count(), 1);
+
+  await startViewerDownload(true);
+  await page.evaluate(() => window.mediaJobsFixture.editOlderCaption());
+  await closeViewer();
+  await page.getByText("Updated older caption", { exact: true }).waitFor();
+  const recoveredWindow = (await viewerRequests()).filter(request => request.method === "openCachedMessage");
+  assert.deepEqual(recoveredWindow.map(request => request.params), [{ ...exactWindow, context: "fixture-pin" }, exactWindow],
+    "closing a pending viewer replays the deferred refresh without another account event");
+  assert.equal((await previewRequests()).length, 1, "recovering history cannot reopen the attachment");
+
+  await openAlbumFixture("?album=1&oversized=1");
+  await viewerPhoto().click();
+  await panel().getByText("This attachment is not saved here. Download it explicitly first, then open it again.", { exact: true }).waitFor();
+  assert.equal(await downloadAndOpen().count(), 0, "the combined action respects the viewer size limit");
+  await closeViewer();
+  await page.getByRole("listitem", { name: "Attachment 1" }).getByRole("button", { name: "Attachment actions", exact: true }).click();
+  const manualDownload = panel().getByRole("button", { name: "Download attachment", exact: true });
+  await page.waitForFunction(() => [...document.querySelectorAll("dialog button")]
+    .some(button => button.textContent === "Download attachment" && !button.disabled));
+  assert.equal(await manualDownload.isEnabled(), true, "the separate job can still download an oversized viewer attachment");
+  assert.deepEqual(await starts(), []);
+  await close();
+
+  await startViewerDownload();
+  await page.evaluate(() => window.mediaJobsFixture.finishAlbumDownload("photo:14", "held"));
+  await page.waitForFunction(() => window.mediaJobsFixture.proofWaiting());
+  await closeViewer();
+  await page.getByRole("button", { name: "Beta, Fixture, connected", exact: true }).click();
+  await page.getByRole("button").filter({ hasText: "Beta attachments" }).click();
+  await viewerPhoto().click();
+  await downloadAndOpen().waitFor();
+  await page.evaluate(async () => {
+    window.mediaJobsFixture.releaseProof();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.deepEqual((await previewRequests()).map(request => [request.method, request.params.thread?.accountId]),
+    [["openCachedMedia", "Alpha"], ["openCachedMedia", "Beta"]], "a late confirmation cannot issue an open in either account");
+  assert.equal((await starts()).length, 1);
+  assert.equal(await panel().getByRole("img", { name: "Saved image" }).count(), 0);
+  await closeViewer();
   assert.deepEqual(errors, []);
-  console.log("Explicit attachment jobs, scoped recovery, native-provider gate, late cancellation and per-member album actions passed Chromium checks.");
+  console.log("Explicit attachment jobs, scoped recovery, late cancellation, album actions and viewer download passed Chromium checks.");
 } finally { await browser?.close(); await server.close(); }

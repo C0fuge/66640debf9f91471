@@ -34,6 +34,17 @@ export function sameMediaTarget(a: MediaTarget, b: MediaTarget) {
   return sameThread(a.thread, b.thread) && a.messageId === b.messageId && a.attachmentId === b.attachmentId;
 }
 
+export function sameMediaReceipt(job: MediaJob, expected: MediaJob | MediaIntent) {
+  return job.sessionId === expected.sessionId && job.requestKey === expected.requestKey && job.kind === expected.kind
+    && sameMediaTarget(job, expected) && (!("id" in expected) || job.id === expected.id);
+}
+
+export function mediaJobProgress(job: MediaJob) {
+  if (job.doneBytes === null || job.totalBytes === null) return undefined;
+  const done = BigInt(job.doneBytes), total = BigInt(job.totalBytes);
+  return total > 0n && done <= total ? Number(done * 1000n / total) : undefined;
+}
+
 export function isMediaJob(value: unknown): value is MediaJob {
   if (!isObject(value) || !isObject(value.thread)) return false;
   return opaque(value.id) && opaque(value.sessionId) && typeof value.requestKey === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value.requestKey)
@@ -118,8 +129,7 @@ export function mediaCancelNeedsRead(client: CoreClient, job: MediaJob) { return
 export async function cancelMediaReceipt(client: CoreClient, job: MediaJob): Promise<MediaJob> {
   try {
     const next = await client.cancelMediaJob({ thread: job.thread, sessionId: job.sessionId, jobId: job.id });
-    if (!isMediaJob(next) || next.id !== job.id || next.sessionId !== job.sessionId || next.requestKey !== job.requestKey
-      || next.kind !== job.kind || !sameMediaTarget(next, job)) throw invalidReply();
+    if (!isMediaJob(next) || !sameMediaReceipt(next, job)) throw invalidReply();
     return next;
   } catch (cause) {
     if (outcomeUnknown(cause) || failureCode(cause) === undefined) ledger(client).uncertainCancels.add(cancelKey(job));

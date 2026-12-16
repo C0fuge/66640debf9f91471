@@ -72,6 +72,34 @@ test("open is one exact read, source is adapter-local, and invalidation requests
   const viewer=cachedMediaView(client,target());await viewer.open(()=>true);assert.deepEqual(calls,[{thread,selection:target().selection}]);
   assert.equal(viewer.snapshot().source,"ch-media://localhost/"+"c".repeat(32));viewer.invalidate();assert.equal(viewer.snapshot().source,null);assert.equal(closed.length,1);viewer.invalidate();assert.equal(closed.length,1);
 });
+test("reopening a downloaded attachment requires the original native History generation before reading bytes", async () => {
+  for (const generation of ["12:1", "12:2", undefined]) {
+    const selected = target();
+    const calls: unknown[] = [], closed: string[] = [];
+    let reads = 0;
+    const opened = descriptor();
+    const client = core({
+      openCachedMedia: async params => {
+        calls.push(params);
+        if (calls.length === 1) throw { code: "not_found" };
+        return generation === undefined ? opened : { ...opened, historyGeneration: generation };
+      },
+      cachedMediaSource: async value => { ++reads; return nativeImageSource(value); },
+      closeCachedMedia: async ({ sessionId }) => { closed.push(sessionId); return null; },
+    });
+    const viewer = cachedMediaView(client, selected);
+    await viewer.open(() => true);
+    await viewer.openDownloaded("12:1", () => true);
+    assert.deepEqual(calls, [
+      { thread, selection: selected.selection },
+      { thread, selection: selected.selection, galleryFingerprint: selected.fingerprint },
+    ]);
+    assert.equal(reads, generation === "12:1" ? 1 : 0);
+    assert.equal(!!viewer.snapshot().source, generation === "12:1");
+    if (generation === "12:1") viewer.invalidate();
+    assert.deepEqual(closed, [opened.sessionId]);
+  }
+});
 test("album preview carries original scoped History selection and exact member",async()=>{
   const photo={...message.attachment!,attachmentId:"photo:2"},video={...photo,kind:"video",attachmentId:"video:2",mime:"video/webm"};
   const album={...message,attachment:null,attachments:[photo,video]};

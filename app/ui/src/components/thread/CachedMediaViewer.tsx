@@ -5,7 +5,9 @@ import { attachmentBytes } from "./AttachmentSummary";
 import { cachedMediaMoveObserved, cachedMediaObserved, cachedMediaView, type CachedMediaTarget, type cachedGalleryHistory } from "./cachedMedia";
 import { CachedImageCanvas } from "./CachedImageCanvas";
 import { cachedMediaPlayer } from "./cachedMediaPlayer";
+import { mediaJobError, mediaJobProgress, terminalMediaStates } from "./mediaJobs";
 import { useCachedFullscreen } from "./useCachedFullscreen";
+import { viewerDownload, type ViewerDownloadSelection, type ViewerDownloadStatus } from "./viewerDownload";
 import "./cached-media.css";
 
 export type CachedViewerAction = "show" | "save" | "forward" | "delete";
@@ -20,10 +22,11 @@ interface ViewerProps {
   history: ReturnType<typeof cachedGalleryHistory>;
   actions: (target: CachedMediaTarget) => readonly CachedViewerAction[];
   prepareAction: (action: CachedViewerAction, target: CachedMediaTarget) => (() => boolean) | null;
+  prepareDownload: (target: CachedMediaTarget) => ViewerDownloadSelection | null;
   close: () => void;
 }
 
-export function CachedMediaViewer({ client, target, gallery, page, history, actions, prepareAction, close }: ViewerProps) {
+export function CachedMediaViewer({ client, target, gallery, page, history, actions, prepareAction, prepareDownload, close }: ViewerProps) {
   const { t, renderNotice, locale } = useLocale();
   const heading = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -39,6 +42,8 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
   const fullscreen = useCachedFullscreen(controller);
   const [, render] = useState(0);
   const [watching, setWatching] = useState(false);
+  const [downloadStatus, setDownloadStatus] = useState<ViewerDownloadStatus>(null);
+  const download = useMemo(() => viewerDownload(client, setDownloadStatus), [client]);
   const nativePending = useRef<CachedMediaDescriptor | null>(null);
   const [nativeAction, setNativeAction] = useState<{
     descriptor: CachedMediaDescriptor;
@@ -60,6 +65,8 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
   }
   function revoke(notice?: string) {
     revoked.current = true;
+    download.detach();
+    setDownloadStatus(null);
     fullscreen.leave();
     disarmAudio();
     clearPlayer();
@@ -89,8 +96,8 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
     live.current = true;
     element.showModal();
     fullscreen.stage.current?.focus();
-    return () => { live.current = false; disarmAudio(); clearPlayer(); element.close(); };
-  }, [clearPlayer, fullscreen.stage]);
+    return () => { live.current = false; download.detach(); disarmAudio(); clearPlayer(); element.close(); };
+  }, [clearPlayer, download, fullscreen.stage]);
 
   useEffect(() => controller.subscribe(() => render(value => value + 1)), [controller]);
   useEffect(() => {
@@ -100,11 +107,12 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
     void (async () => {
       try {
         const unsubscribe = await client.subscribe(change => {
+          if (disposed) return;
           // Account/run events alone do not revoke this offline cached attachment.
-          if (!disposed && (change.kind === "reset" || change.kind === "storageUnavailable"
-            || change.kind === "historyClear" && change.accountId === target.thread.accountId && change.chatId === target.thread.chatId)) {
+          if (change.kind === "reset" || change.kind === "storageUnavailable"
+            || change.kind === "historyClear" && change.accountId === target.thread.accountId && change.chatId === target.thread.chatId) {
             revoke("The cached viewer is no longer available. Close it and open the attachment again.");
-          }
+          } else download.observe(change);
         });
         if (disposed) { unsubscribe(); return; }
         stop = unsubscribe;
@@ -115,7 +123,7 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
       }
     })();
     return () => { disposed = true; stop?.(); clearPlayer(); controller.invalidate(controller.snapshot().notice); };
-  }, [client, controller]);
+  }, [client, controller, download]);
 
   function closeViewer() {
     if (nativePending.current) return;
@@ -143,6 +151,8 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
     const valid = () => live.current && !revoked.current && move.revision === history.revision()
       && history.current(observed.current) && cachedMediaMoveObserved(move.from, move.to, observed.current);
     if (!valid()) return;
+    download.detach();
+    setDownloadStatus(null);
     disarmAudio();
     const continuation = keepPlaying && to.audioKind ? { to, valid } : null;
     continuousAudio.current = continuation;
@@ -153,6 +163,40 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
     });
   }
   const { descriptor, source } = state;
+  const offerDownload = watching && state.missing && !revoked.current && !downloadStatus && prepareDownload(state.target);
+  function downloadReady(original: CachedMediaTarget) {
+    const snapshot = controller.snapshot();
+    return live.current && !revoked.current && snapshot.target === original && snapshot.missing && !snapshot.busy
+      && !pending.current && cachedMediaObserved(original, observed.current, true);
+  }
+  const canStartDownload = () => downloadReady(state.target) && history.current(observed.current);
+  useEffect(() => {
+    if (!downloadReady(state.target)) return;
+    const open = download.takeOpen(history.current(observed.current));
+    if (!open) return;
+    const current = () => open.current() && live.current && !revoked.current
+      && controller.snapshot().target === state.target && cachedMediaObserved(state.target, observed.current, true);
+    void (async () => {
+      try {
+        let proof = observed.current;
+        while (current() && !history.current(proof) && open.refresh) {
+          const refreshed = await open.refresh(current).catch(() => null);
+          if (refreshed === undefined) continue;
+          if (!refreshed) {
+            if (current()) setDownloadStatus("Download completed. Close the viewer and open the attachment again.");
+            return;
+          }
+          proof = refreshed;
+        }
+        if (current() && history.current(proof)) await controller.openDownloaded(open.generation, current);
+      } finally { open.release(); }
+    })();
+  }, [controller, download, downloadStatus, history, page, state.target, state.missing, state.busy]);
+  const downloadJob = typeof downloadStatus === "object" ? downloadStatus : null;
+  const downloadNotice = typeof downloadStatus === "string" ? downloadStatus : downloadJob &&
+    (downloadJob.state === "succeeded" ? "Download completed" : downloadJob.state === "failed" ? mediaJobError(downloadJob) || "Failed"
+      : downloadJob.state === "cancelled" ? "Cancelled" : downloadJob.cancelRequested ? "Cancellation requested; waiting for completion"
+      : downloadJob.state === "queued" ? "Queued" : "Downloading");
   function canHandoff() {
     return live.current && !revoked.current && watching && !state.busy && !pending.current && !nativePending.current && !handingOff.current
       && !!descriptor && !!source && controller.snapshot().descriptor === descriptor
@@ -263,7 +307,12 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
         {state.target.name && <p className="cached-media-name" dir="auto">{state.target.name}</p>}
         {!watching && !state.notice && <p role="status">{t("Preparing the cached viewer…")}</p>}
         {state.busy && <p role="status">{t(handingOff.current ? "Closing saved attachment…" : "Opening saved attachment…")}</p>}
-        {state.notice && <p role="status">{renderNotice(state.notice)}</p>}
+        {state.notice && !(state.missing && downloadStatus) && <p role="status">
+          {offerDownload ? t("This attachment is not saved here.") : renderNotice(state.notice)}
+        </p>}
+        {!descriptor && downloadNotice && <p role="status">{renderNotice(downloadNotice)}</p>}
+        {downloadJob && !terminalMediaStates.has(downloadJob.state) &&
+          <progress max={1000} value={mediaJobProgress(downloadJob)} aria-label={t("Download progress")} />}
         {currentNativeAction?.kind === "copy" && currentNativeAction.status === "done" && <p role="status">{t("Image copied")}</p>}
         {currentNativeAction?.status === "failed" && <p role="status">{t(currentNativeAction.kind === "copy"
           ? "Could not copy the image." : "Could not open the saved folder.")}</p>}
@@ -286,6 +335,13 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
         </>}
       </div>
       <footer>
+        {offerDownload && <button type="button"
+          aria-disabled={state.busy || !history.current(page) || !cachedMediaObserved(state.target, page, true)}
+          onClick={event => {
+            if (!event.nativeEvent.isTrusted || !canStartDownload()) return;
+            fullscreen.stage.current?.focus();
+            void download.start(offerDownload, canStartDownload);
+          }}>{t("Download and open")}</button>}
         {(availableActions.length > 0 || canCopy || canShowFolder) && <div className="cached-media-actions">
           {canCopy && <button type="button" disabled={currentNativeAction?.status === "pending"}
             onClick={event => { if (event.nativeEvent.isTrusted) void runNativeAction("copy"); }}>{t("Copy image")}</button>}

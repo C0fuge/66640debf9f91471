@@ -14,7 +14,7 @@ export interface StickerThumbnailTarget {purpose:"stickerThumbnail";accountId:st
 export interface ProfilePhotoTarget {purpose:"profilePhoto";accountId:string;userId:string;photoContext:string}
 export interface StickerClipTarget {purpose:"stickerClip";accountId:string;stickerId:string;clipContext:string}
 export interface EmojiMediaTarget {purpose:"emoji";accountId:string;source:EmojiSource}
-type CachedMediaOpenTarget = CachedMediaTarget & {galleryFingerprint?: string};
+type CachedMediaOpenTarget = CachedMediaTarget & {galleryFingerprint?: string; historyGeneration?: string};
 type CachedMediaPurpose = EmojiMediaTarget | StickerThumbnailTarget | StickerClipTarget | ProfilePhotoTarget | (SavedGifSelection & {purpose:"savedGif"});
 function validPurposeDescriptor(target:CachedMediaPurpose,value:CachedMediaDescriptor){
   switch(target.purpose){
@@ -228,6 +228,9 @@ export function cachedMediaWork(client:CoreClient){
           ...(target.galleryFingerprint===undefined?{}:{galleryFingerprint:target.galleryFingerprint})});
         if(isObject(opened)&&cachedMediaToken(opened.sessionId))nativeId=opened.sessionId;
         if(!validCachedMedia(opened)||"purpose" in target&&!validPurposeDescriptor(target,opened))throw {code:"internal"};
+        if (!("purpose" in target) && target.historyGeneration !== undefined && opened.historyGeneration !== target.historyGeneration) {
+          throw { code: "conflict" };
+        }
         const descriptor=Object.freeze({...opened});if(!current()){await close();return null;}onDescriptor(close);
         if(typeof client.cachedMediaSource!=="function")throw {code:"unsupported"};
         resource=await client.cachedMediaSource(descriptor);
@@ -240,7 +243,7 @@ export function cachedMediaWork(client:CoreClient){
 }
 export function cachedMediaView(client:CoreClient,initialTarget:CachedMediaTarget){
   let epoch=0,descriptor:CachedMediaDescriptor|null=null,resource:CachedMediaSource|null=null,closeSession:SessionClose|null=null,notice="",opening=false;
-  let retired: SessionClose | null = null, target = initialTarget, navigationBlocked = false;
+  let retired: SessionClose | null = null, target = initialTarget, navigationBlocked = false, missing = false;
   const listeners=new Set<()=>void>(),work=cachedMediaWork(client),changed=()=>listeners.forEach(listener=>listener());
   // UI boundaries pause/remove src/load BEFORE calling invalidate/decodeFailed.
   // Unadopted late resources have never been attached to a player element.
@@ -250,10 +253,10 @@ export function cachedMediaView(client:CoreClient,initialTarget:CachedMediaTarge
     resource = null; descriptor = null; closeSession = null;
     disposeMediaResource(previous);
   }
-  function clear(reason=""){++epoch;detach();notice=reason;changed();if(retired)void retired();}
-  async function load(input: CachedMediaTarget, current: () => boolean, clearPlayer?: () => void) {
+  function clear(reason=""){++epoch;detach();notice=reason;missing=false;changed();if(retired)void retired();}
+  async function load(input: CachedMediaTarget, current: () => boolean, clearPlayer?: () => void, historyGeneration?: string) {
     if (opening || work.busy() || !current() || (clearPlayer ? navigationBlocked : !!descriptor)) return;
-    const original=++epoch;opening=true;notice="";
+    const original=++epoch;opening=true;notice="";missing=false;
     const active=()=>original===epoch&&current();
     if (clearPlayer) { clearPlayer(); detach(); }
     changed();
@@ -273,7 +276,7 @@ export function cachedMediaView(client:CoreClient,initialTarget:CachedMediaTarge
       changed();
       return true;
     });
-    const request = clearPlayer ? { ...input, galleryFingerprint: input.fingerprint } : input;
+    const request = clearPlayer || historyGeneration !== undefined ? { ...input, galleryFingerprint: input.fingerprint, historyGeneration } : input;
     try{const opened=await work.open(request,active,close=>{closeSession=close;},undefined,beforeOpen);
       if(opened===null)return;
       if(!active()){disposeMediaResource(opened.resource);await opened.close();return;}
@@ -281,7 +284,10 @@ export function cachedMediaView(client:CoreClient,initialTarget:CachedMediaTarge
     }catch(cause){
       if(!active())return;retired=closeSession??retired;closeSession=null;
       switch(failureCode(cause)){
-        case "not_found":notice="This attachment is not saved here. Download it explicitly first, then open it again.";break;
+        case "not_found":
+          missing=historyGeneration===undefined;
+          notice=missing?"This attachment is not saved here. Download it explicitly first, then open it again.":"Could not open this saved attachment.";
+          break;
         case "conflict":notice="This saved attachment changed or the viewer is busy. Close and open it again.";break;
         case "unsupported":notice="This saved media format, size or platform is unsupported.";break;
         default:notice="Could not open this saved attachment.";
@@ -289,7 +295,7 @@ export function cachedMediaView(client:CoreClient,initialTarget:CachedMediaTarge
     }finally{opening=false;changed();}
   }
   return {
-    snapshot:()=>({target,descriptor,source:resource?.url??null,notice,busy:opening||work.busy(),navigationBlocked}),
+    snapshot:()=>({target,descriptor,source:resource?.url??null,notice,busy:opening||work.busy(),navigationBlocked,missing}),
     subscribe(listener:()=>void){listeners.add(listener);const stop=work.subscribe(listener);return()=>{listeners.delete(listener);stop();};},
     invalidate:clear,
     closeForHandoff(clearPlayer: () => void) {
@@ -303,6 +309,7 @@ export function cachedMediaView(client:CoreClient,initialTarget:CachedMediaTarge
     },
     decodeFailed(){clear("This saved file cannot be displayed or played by this app.");},
     open:(current:()=>boolean)=>load(target,current),
+    openDownloaded:(historyGeneration:string,current:()=>boolean)=>load(target,current,undefined,historyGeneration),
     move:(next:CachedMediaTarget,current:()=>boolean,clearPlayer:()=>void)=>load(next,current,clearPlayer),
   };
 }

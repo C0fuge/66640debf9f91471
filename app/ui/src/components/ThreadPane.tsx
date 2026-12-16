@@ -1,5 +1,6 @@
 import { AtSign, ChevronRight, Heart, MessageCircle } from "lucide-react";
 import { validHistoryGeneration } from "../core/clearHistory";
+import { cachedMediaByteLimit } from "../core/mediaSource";
 import { validServiceAction } from "../core/serviceActions";
 import { channelCommentCount } from "../core/channelComments";
 import { chatActivityFor } from "../core/chatActivity";
@@ -37,7 +38,7 @@ import { AlbumAttachments, AttachmentSummary, attachmentRevealKey } from "./thre
 import { MessagePreview } from "../preferences/MessagePreview";
 import { useStreamerMode } from "../preferences/PreferencesProvider";
 import { EditHistoryPanel } from "./thread/EditHistoryPanel";
-import { albumAttachments } from "./thread/albumAttachments";
+import { albumAttachments, selectAlbumAttachment } from "./thread/albumAttachments";
 import { PollPanel, PollSummary, type PollSelection } from "./thread/PollCard";
 import { AttachmentActions, MediaJobsPanel, type MediaSelection } from "./thread/MediaJobsPanel";
 import { ReactionPanel, ReactionSummary, type ReactionSelection } from "./thread/ReactionPanel";
@@ -47,8 +48,10 @@ import { mediaKinds } from "./thread/sharedMedia";
 import { ScheduledMessagesPanel } from "./thread/ScheduledMessagesPanel";
 import { PinnedPanel } from "./thread/PinnedPanel";
 import { CachedSearchPanel } from "./thread/CachedSearchPanel";
+import { validCachedHistory } from "./thread/cachedSearch";
 import { CachedMediaViewer, type CachedViewerAction } from "./thread/CachedMediaViewer";
-import { cachedGalleryHistory,cachedMediaGallery,cachedMediaMessage,cachedMediaTarget,cachedMediaWork,type CachedMediaTarget } from "./thread/cachedMedia";
+import { cachedGalleryHistory,cachedMediaGallery,cachedMediaMessage,cachedMediaObserved,cachedMediaOwnerChanged,
+  cachedMediaTarget,cachedMediaWork,type CachedMediaTarget } from "./thread/cachedMedia";
 import { mediaPermissions } from "./thread/mediaJobs";
 import { previewNavigation } from "./thread/previewNavigation";
 import { ProfileCard, profileAvailable } from "./profiles/ProfileCard";
@@ -219,6 +222,7 @@ function ServicePinButton({ description, disabled, open }: { description: string
 
 type ServicePinMode = "original" | "cached" | null;
 type ScrollTarget = { bottom: true } | { key: string; inset: number } | { unread: string };
+type DownloadHistoryHold = { deferred: number; covered: number; pending?: Promise<HistoryPage | null | undefined> };
 
 const readHistoryStaleNotice = "Saved history changed. Reload it before marking the conversation read.";
 
@@ -287,6 +291,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   const navigationEpoch = useRef(0);
   const attention = useMemo(() => unreadAttentionSession(client), [client]);
   const retainedTargetWindow = useRef(false);
+  const downloadHistoryHold = useRef<DownloadHistoryHold | null>(null);
   const attentionAvailable = unreadAttention === true && account?.enabled === true && account.phase === "running"
     && account.state === "connected" && !account.reconnecting && plugin?.phase === "running"
     && typeof client.listUnreadAttention === "function" && typeof client.openUnreadAttention === "function"
@@ -339,7 +344,10 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
       && regularConversation(viewport) && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 48;
   }
   function beginNavigation(active: () => boolean = () => true, preserveAutomatic = false) {
-    if (!preserveAutomatic) cancelAutomaticRead();
+    if (!preserveAutomatic) {
+      cancelAutomaticRead();
+      downloadHistoryHold.current = null;
+    }
     retainedTargetWindow.current = false;
     const epoch = ++navigationEpoch.current;
     return () => active() && epoch === navigationEpoch.current;
@@ -391,14 +399,16 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     activeViewer.current = null;
     setViewer(null);
   }
-  useLayoutEffect(() => () => { activeViewer.current = null; }, [client]);
   const viewerWork=useMemo(()=>cachedMediaWork(client),[client]);
   const galleryHistory=useMemo(()=>cachedGalleryHistory(thread),[client,thread.accountId,thread.chatId,thread.topicId]);
   type GalleryOrigin = { target: CachedMediaTarget; revision: number; epoch: number };
   const galleryActionEpoch = useRef(0);
+  const downloadEpoch = useRef(0);
+  useLayoutEffect(() => () => { activeViewer.current = null; ++downloadEpoch.current; downloadHistoryHold.current = null; }, [client]);
   const galleryOrigins = useRef(new WeakMap<object, GalleryOrigin>());
   const galleryAccess = useRef(galleryActionDetails);
-  useLayoutEffect(() => { galleryAccess.current = galleryActionDetails; });
+  const downloadAccess = useRef(galleryDownloadTarget);
+  useLayoutEffect(() => { galleryAccess.current = galleryActionDetails; downloadAccess.current = galleryDownloadTarget; });
 
   const [,renderViewer]=useState(0);
   useEffect(()=>viewerWork.subscribe(()=>renderViewer(value=>value+1)),[viewerWork]);
@@ -521,7 +531,13 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   async function readCached(active: () => boolean, background = false) {
     // Count and history ingestion notices can arrive during an exact jump.
     // Keep that explicitly selected window when the conversation list refreshes.
-    if (background && retainedTargetWindow.current) return;
+    const held = () => {
+      if (!background) return false;
+      const hold = downloadHistoryHold.current;
+      if (hold) hold.deferred = galleryHistory.revision();
+      return retainedTargetWindow.current || !!hold;
+    };
+    if (held()) return;
     if (skipFirstRead.current) { skipFirstRead.current = false; return; }
     const pending = background ? openReadCurrent.current : null;
     const current = beginNavigation(active, background);
@@ -533,7 +549,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     if (original) original.used = true;
     try {
       const next = await client.history({ thread, window: { kind: "latest" }, limit: latestLimit.current });
-      if (!current()) return;
+      if (!current() || held()) return;
       const items = distinctItems(next.items);
       setCachedFocus(false);
       focusRow.current = null;
@@ -552,6 +568,9 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   }
   function observeHistory(change: CoreChange) {
     galleryHistory.observe(change);
+    if (change.kind === "account" && change.accountId === thread.accountId && downloadHistoryHold.current) {
+      downloadHistoryHold.current.deferred = galleryHistory.revision();
+    }
     if (change.kind === "reset" || change.kind === "storageUnavailable" || change.kind === "inventory"
       || change.kind === "ghostMode" || change.kind === "preferences" || change.kind === "appLockChanged"
       || change.kind === "accountVoiceCaptureReset" && change.accountId === thread.accountId
@@ -587,6 +606,10 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     if (change.kind === "appLockChanged" || change.kind === "accountActivityReset" && change.accountId === thread.accountId) {
       ++pinNavigationEpoch.current;
       retainedTargetWindow.current = false;
+    }
+    if (change.kind === "appLockChanged" || change.kind === "accountSignOutInvalidated" && change.accountId === thread.accountId
+      || (change.kind === "topics" || change.kind === "historyClear") && change.accountId === thread.accountId && change.chatId === thread.chatId) {
+      ++downloadEpoch.current;
     }
     if (change.kind === "reset" || change.kind === "storageUnavailable" || change.kind === "inventory"
       || change.kind === "accountActivityReset" && change.accountId === thread.accountId
@@ -640,6 +663,8 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   }, [readOnOpen, reads.reload]);
   useEffect(() => watchLocalHistory(client, thread, () => {
     cancelAutomaticRead();
+    ++downloadEpoch.current;
+    downloadHistoryHold.current = null;
     galleryHistory.invalidate(); attention.invalidate(); retainedTargetWindow.current = false; reads.reload();
   }), [client, thread, reads.reload, galleryHistory, attention]);
   useLayoutEffect(() => {
@@ -1057,6 +1082,79 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     return { page, exact, message, source, deletion, allowed };
   }
 
+  function galleryDownloadTarget(target: CachedMediaTarget) {
+    if (typeof client.listMediaJobs !== "function" || account?.accountId !== target.thread.accountId
+      || account.pluginId !== plugin?.pluginId || threadId(target.thread) !== threadId(thread)) return null;
+    const message = cachedMediaMessage(target, page);
+    if (!message || !mediaPermissions(client, plugin, account, mediaAccess, message, target.attachmentId).download) return null;
+    const attachment = target.attachmentId === undefined ? message.attachment : selectAlbumAttachment(message, target.attachmentId);
+    // The fingerprint-checked reader supports the image/video gallery and audio playlist kinds.
+    if (!attachment || !["photo", "video", "voice", "music"].includes(attachment.kind)
+      || Number(attachment.bytes) > cachedMediaByteLimit) return null;
+    return { target: { thread: { ...target.thread, topicId: message.topicId }, messageId: message.messageId,
+      attachmentId: target.attachmentId }, generation: page?.historyGeneration };
+  }
+
+  function prepareViewerDownload(target: CachedMediaTarget) {
+    const original = activeViewer.current;
+    const selected = galleryDownloadTarget(target);
+    if (!original || original !== viewer || !selected || !validHistoryGeneration(selected.generation)) return null;
+    const generation = selected.generation;
+    const epoch = galleryActionEpoch.current;
+    const authority = downloadEpoch.current;
+    const navigation = navigationEpoch.current;
+    const anchorId = page?.target ?? target.selection.messageId;
+    const anchor = cachedFocus ? page?.items.find(item => item.kind === "message" && item.message.messageId === anchorId) : null;
+    const retain = anchor?.kind === "message" && typeof client.openCachedMessage === "function";
+    const scopeCurrent = () => {
+      const observed = downloadAccess.current(target);
+      return galleryActionEpoch.current === epoch && downloadEpoch.current === authority
+        && observed?.generation === generation && (!retain || navigationEpoch.current === navigation);
+    };
+    const current = () => activeViewer.current === original && scopeCurrent();
+    const token: DownloadHistoryHold = { covered: -1, deferred: -1 };
+    // Reread the entire bounded window around the original jump. A proof for
+    // a single row would leave its gallery neighbors unverified.
+    const readWindow = retain
+      ? async (active: () => boolean, forOpen: boolean) => {
+        const revision = galleryHistory.revision();
+        const proof = await client.openCachedMessage({ thread, messageId: anchorId, limit: 50 });
+        if (!active() || !validCachedHistory(proof, thread, anchorId) || proof.historyGeneration !== generation
+          || cachedMediaOwnerChanged(target, proof.ownerContext) || forOpen && !cachedMediaObserved(target, proof, true)
+          || !proof.items.some(item => item.kind === "message"
+            && item.message.messageId === anchorId && item.message.rowKey === anchor.message.rowKey
+            && item.message.topicId === anchor.message.topicId && !item.message.deleted)) return null;
+        if (galleryHistory.revision() !== revision) return undefined;
+        token.covered = revision;
+        return applyPage(proof, proof.items, revision, { prepending: true });
+      } : undefined;
+    const refresh = readWindow ? async (active: () => boolean) => {
+      const pending = readWindow(active, true);
+      token.pending = pending;
+      try { return await pending; }
+      finally { if (token.pending === pending) token.pending = undefined; }
+    } : undefined;
+    const hold = readWindow ? () => {
+      downloadHistoryHold.current = token;
+      return () => {
+        if (downloadHistoryHold.current !== token) return;
+        downloadHistoryHold.current = null;
+        if (token.deferred <= token.covered) return;
+        // A release can be caused by closing the viewer. Recover the deferred
+        // cache refresh only while the original conversation window is current.
+        const recover = () => !downloadHistoryHold.current && scopeCurrent()
+          && (!activeViewer.current || activeViewer.current === original);
+        void (async () => {
+          await token.pending?.catch(() => null);
+          while (recover()) {
+            if (await readWindow(recover, false).catch(() => null) !== undefined) return;
+          }
+        })();
+      };
+    } : undefined;
+    return { target: selected.target, generation, current, refresh, retain: hold };
+  }
+
   function currentGalleryAction(origin: GalleryOrigin, kind: CachedViewerAction, resolve = galleryAccess.current) {
     if (galleryHistory.revision() !== origin.revision || galleryActionEpoch.current !== origin.epoch) return null;
     const current = resolve(origin.target);
@@ -1355,7 +1453,8 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
         available={canReadEmoji && reads.subscribed}/>
     </AccountDialog>}
     {viewer && <CachedMediaViewer key={viewer.id} client={client} target={viewer.target} gallery={viewer.gallery} page={page} history={galleryHistory}
-      actions={target => galleryActionDetails(target)?.allowed ?? []} prepareAction={prepareGalleryAction} close={closeViewer} />}
+      actions={target => galleryActionDetails(target)?.allowed ?? []} prepareAction={prepareGalleryAction}
+      prepareDownload={prepareViewerDownload} close={closeViewer} />}
     {reaction && <ReactionPanel selection={reaction} client={client} plugin={plugin} account={account} unavailable={reactionUnavailable} close={() => setReaction(null)} />}
     {forwardSource && forwardSupported(client) && <ForwardMessageDialog client={client} source={forwardSource} additionalSources={additionalForwards}
       available={canForward && reads.subscribed && !reloadRequired && gallerySelectionCurrent(forwardSource, "forward", galleryActionDetails)}

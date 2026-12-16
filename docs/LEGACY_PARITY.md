@@ -19,7 +19,8 @@ tags belong to the person linked to those chats.
 | Unread and scroll position | Open the conversation at the first unread cached incoming message. Mark an incomplete interval explicitly when the visible page runs out. Show the top message's date while scrolling, and hide it when idle. |
 | Unread mentions and reactions | In a supported Telegram chat or topic, open the exact unread targets in the order returned by the connector. A completed review clears the applicable badge after a matching platform acknowledgement. Ghost mode and incomplete lists allow navigation without clearing the badge. |
 | Telegram albums | Group adjacent observed photo/video messages and preserve actions and cached navigation for each member. Send staged photo and MP4 files immediately as one ordered group with a single caption. Adopt the returned group atomically, and leave the stages reusable when local validation fails before dispatch. |
-| Cached gallery | Move between the observed photo/video attachments in the same contiguous topic interval. Require the exact attachment owner and close the previous file before opening another. Use the existing explicit download action when the bytes are missing. |
+| Cached gallery | Move between the observed photo/video attachments in the same contiguous topic interval. Require the exact attachment owner and close the previous file before opening another. |
+| Download from the media viewer | Choose **Download and open** for an uncached photo, video, voice note or song. Follow progress from its exact job, then open the same attachment after a confirmed completion if its original viewer and conversation are still current. |
 | Saved photo controls | Fit, zoom, pan and rotate a decoded photo with pointer controls or the original shortcuts. Reset the transform when opening another attachment. |
 | Saved gallery full screen | Open the current saved photo or video in the browser's full-screen mode. Leave with Escape and keep the same viewer and file. Navigate cached attachments with arrow or page keys, and use M, J/L or Space on the current video. |
 | Saved gallery actions | Focus the open attachment's original message, save a copy of the exact selected attachment, or open the original message's forward or delete confirmation after the viewer's close is acknowledged. |
@@ -55,8 +56,8 @@ tags belong to the person linked to those chats.
 | Area | Work to verify or complete from the old UI |
 |---|---|
 | Composer and message actions | Scheduled attachments and management of formatted or link-preview entries in the Telegram queue. |
-| Media | Uncached media loading, a persistent player outside the current viewer, and per-chat-kind download policies. |
-| Desktop and privacy | Inline notification reply and mark-read actions. Review passcode, tray, activity history and cache controls against the old workflows. |
+| Media | A persistent player outside the current viewer and per-chat-kind download policies. |
+| Desktop and privacy | Inline notification reply and mark-read actions. Complete saved tray preferences, icon toggle, unread badge and startup hidden in tray. Review passcode, activity history and cache controls against the old workflows. |
 | Appearance and installation | Per-chat wallpaper and a standalone AppImage. |
 | Transition | Verify backups and an offline import from the owner's actual data. Confirm the remote identities before rebinding archived conversations. Test sign-in, sync, send and notifications on both actual accounts. |
 
@@ -65,13 +66,22 @@ synthetic run verifies the build and its exercised workflows.
 
 ## Verified Linux checkpoint
 
+Run `49880272645` passed 822 UI tests and the Python, Rust and native WebKit
+checks for source `23134620`. It covers a single original review for selection
+forwarding, Telegram’s hide-sender option, the notification Reply composer
+handoff and native composer Paste with files. The corresponding Linux package
+verified 162 manifest entries and both executables.
+
 Run `49755197157` passed the UI, Python, Rust and native WebKit checks for
 source `02a3c110`. It covers automatic read on mobile reopen, linked Telegram
 mentions and their profile lookup, folder-rule and scheduling fixture fixes,
 Linux keyboard shortcuts, file-manager clipboard preparation and per-chat
 notification sounds. The Linux package verified 162 manifest entries and both
 executables. In an isolated packaged run, Ctrl+M issued the X11 iconify request
-and Ctrl+Q exited successfully.
+and Ctrl+Q exited successfully. Both Linux clipboard file formats prepared
+byte-identical attachments with the draft and outbox untouched. With a private
+tray host, window close hid the same window that the tray menu restored, and
+tray Quit exited successfully.
 
 Run `48711665148` passed the UI, Python, Rust and native WebKit checks for
 source `e3507787`. The run covers scheduled text, unread targets and automatic

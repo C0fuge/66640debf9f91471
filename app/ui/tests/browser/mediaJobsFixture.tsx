@@ -12,9 +12,11 @@ import type { ChatSummary, CoreChange, CoreClient, CoreRequest, MediaJob, MediaS
 import "../../src/styles.css";
 
 // Synthetic receipts only: no native chooser, local file, bytes or account access.
-const albumMode = new URLSearchParams(location.search).has("album");
+const route = new URLSearchParams(location.search);
+const albumMode = route.has("album"), olderMode = route.has("older"), oversized = route.has("oversized");
 const plugin = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running" as const,
-  capabilities: { "media.download": true, ...(albumMode ? { "media.attachments": true } : {}) }, authMethods: [], settingsSchema: null };
+  capabilities: { "media.download": true, ...(albumMode ? { "media.attachments": true } : {}),
+    ...(olderMode ? { "pins.list": true } : {}) }, authMethods: [], settingsSchema: null };
 const accounts = ["Alpha", "Beta"].map(accountId => ({ accountId, pluginId: "fixture", label: accountId,
   enabled: true, phase: "running" as "running" | "stopped", state: "connected", reconnecting: false }));
 const listeners = new Set<(change: CoreChange) => void>();
@@ -24,8 +26,15 @@ let saveCopy = albumMode, serial = 0, copies = 0;
 let first: { params: MediaStart; reject: (cause: unknown) => void } | null = null;
 let firstUsed = albumMode;
 let changeAlbum = false;
+let olderCaption = "Album caption";
+let completionProof: "normal" | "wrongJob" | "held" | "wrongGeneration" = "normal";
+let releaseProof: (() => void) | null = null;
+let holdWindowProof = false;
+let releaseWindowProof: (() => void) | null = null;
+let previewSources = 0;
 const deleted = new Set<string>();
 const sessionId = "fixture-session";
+const generation = "12:1";
 const previewSession = "c".repeat(32);
 const previewImage = new Blob([Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0BsAAAAASUVORK5CYII="),
   char => char.charCodeAt(0))], { type: "image/png" });
@@ -45,10 +54,12 @@ function records(accountId: string): Message[] {
       width: null, height: null, durationSeconds: null, hasSpoiler: true } };
   if (albumMode) {
     const photo = { ...message.attachment!, kind: "photo", attachmentId: "photo:14", name: "Album photo.png", mime: "image/png",
-      bytes: String(previewImage.size), hasSpoiler: false };
+      bytes: oversized ? "67108865" : String(previewImage.size), hasSpoiler: false };
     const video = { ...message.attachment!, kind: "video", attachmentId: "video:14", name: "Album video.mp4", mime: "video/mp4", durationSeconds: 11 };
+    const neighbor = olderMode ? { ...photo, attachmentId: "photo:15", name: "Older neighbor.png" }
+      : changeAlbum ? { ...video, name: "Edited video.mp4" } : video;
     const album = { ...message, rowKey: "5", messageId: "album", direction: "in" as const, senderName: "Fixture sender",
-      text: "Album caption", mediaKind: null, attachment: null, attachments: [photo, changeAlbum ? { ...video, name: "Edited video.mp4" } : video] };
+      text: olderCaption, mediaKind: null, attachment: null, attachments: [photo, neighbor] };
     return [{ ...album, rowKey: "6", messageId: "mixed", text: "Mixed album caption", attachments: undefined, attachmentCount: 3 }, album];
   }
   return [message, { ...message, rowKey: "2", messageId: "local:pending", topicId: null, text: "Pending attachment", deleted: false, delivery: "sending", replyTo: null },
@@ -93,13 +104,17 @@ const client: CoreClient = {
   readGroupMetadata: async () => { throw Error("Unexpected group metadata read"); },
   setGroupTitle: async () => { throw Error("Unexpected group title change"); },
   setGroupAbout: async () => { throw Error("Unexpected group description change"); },
-  ...(albumMode ? { cachedMediaSource: async descriptor => blobMediaSource(descriptor, previewImage) } : {}),
+  ...(albumMode ? { cachedMediaSource: async descriptor => { ++previewSources; return blobMediaSource(descriptor, previewImage); } } : {}),
   openCachedMedia: async params => {
     requests.push({ method: "openCachedMedia", params: structuredClone(params) });
-    if (!albumMode || params.attachmentId !== "photo:14" || !jobs.some(job => job.state === "succeeded" && job.attachmentId === params.attachmentId)) {
+    if (!albumMode || !(params.attachmentId === "photo:14" || olderMode && params.attachmentId === "photo:15")
+      || !jobs.some(job => job.state === "succeeded"
+      && job.thread.accountId === params.thread.accountId && job.thread.chatId === params.thread.chatId
+      && job.messageId === params.selection.messageId && job.attachmentId === params.attachmentId)) {
       throw { code: "not_found" };
     }
-    return { sessionId: previewSession, kind: "image", mime: previewImage.type, byteLength: String(previewImage.size) };
+    return { sessionId: previewSession, kind: "image", mime: previewImage.type, byteLength: String(previewImage.size),
+      historyGeneration: completionProof === "wrongGeneration" ? "12:2" : generation };
   },
   closeCachedMedia: async params => {
     requests.push({ method: "closeCachedMedia", params: structuredClone(params) });
@@ -151,7 +166,11 @@ const client: CoreClient = {
   editScheduledMessage: unused,
   deleteScheduledMessage: unused,
   sendScheduledMessageNow: unused,
-  listPinnedMessages: unused,
+  listPinnedMessages: async params => {
+    if (!olderMode) return unused();
+    const album = records(params.thread.accountId).at(-1)!;
+    return { thread: params.thread, nextCursor: null, items: [{ ...album, attachment: null, cachedContext: "fixture-pin" }] };
+  },
   startFileSelection: async () => { throw { code: "unsupported" }; },
   listFileStages: async () => ({ sessionId: "0".repeat(32), items: [], nextCursor: null, remainingRequestKeys: 4096 }),
   cancelFileSelection: async () => { throw { code: "unsupported" }; },
@@ -161,8 +180,14 @@ const client: CoreClient = {
   subscribe: async listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
   inventory: async () => structuredClone({ plugins: [plugin], accounts, composerAccess: { chooseFile: false }, mediaAccess: { saveCopy } }),
   listChats: async ({ accountId }) => [chat(accountId)],
-  history: async ({ thread }) => ({ items: records(thread.accountId).map(message => ({ kind: "message" as const, message })),
-    moreOlder: false, moreNewer: false, ownerContext: albumMode ? ownerContext(thread.accountId) : null }),
+  history: async params => {
+    const { thread } = params;
+    const messages = records(thread.accountId);
+    if (olderMode) requests.push(structuredClone({ method: "history", params }));
+    return { items: (olderMode ? messages.slice(0, 1) : messages).map(message => ({ kind: "message" as const, message })),
+      moreOlder: false, moreNewer: false, ownerContext: albumMode ? ownerContext(thread.accountId) : null,
+      historyGeneration: albumMode ? generation : null };
+  },
   listOutbox: async () => [],
   listMediaJobs: async params => {
     requests.push(structuredClone({ method: "listMediaJobs", params }));
@@ -175,8 +200,13 @@ const client: CoreClient = {
       offset = decoded[1];
     }
     const rows = params.requestKey === null ? filtered.slice(offset, offset + 16) : filtered.filter(job => job.requestKey === params.requestKey);
-    return structuredClone({ sessionId, jobs: rows, nextCursor: params.requestKey === null && offset + 16 < filtered.length ? JSON.stringify([key, offset + 16]) : null,
+    const result = structuredClone({ sessionId, jobs: rows, nextCursor: params.requestKey === null && offset + 16 < filtered.length ? JSON.stringify([key, offset + 16]) : null,
       remainingRequestKeys: 4096 - jobs.length });
+    if (params.requestKey !== null && result.jobs[0]?.state === "succeeded") {
+      if (completionProof === "wrongJob") result.jobs[0].id = "different-job";
+      if (completionProof === "held") await new Promise<void>(resolve => { releaseProof = resolve; });
+    }
+    return result;
   },
   startMediaDownload: async params => {
     requests.push(structuredClone({ method: "startMediaDownload", params }));
@@ -199,17 +229,41 @@ const client: CoreClient = {
     emit(params.thread.accountId); return structuredClone(job);
   },
   fillGap: unused, enqueueText: unused, editText: unused, deleteMessages: unused, pinMessage: unused, unpinMessage: unused,
-  votePoll: unused, closePoll: unused, refreshPoll: unused, cancelOutbox: unused, retryOutbox: unused, openCachedMessage: unused, search: unused,
+  votePoll: unused, closePoll: unused, refreshPoll: unused, cancelOutbox: unused, retryOutbox: unused, search: unused,
+  openCachedMessage: async params => {
+    requests.push(structuredClone({ method: "openCachedMessage", params }));
+    const { thread, messageId, context, limit } = params;
+    if (!olderMode || messageId !== "album" || thread.topicId !== null || limit !== 50
+      || context !== "fixture-pin" && context !== undefined) return unused();
+    const message = records(thread.accountId).at(-1)!;
+    if (context === undefined && holdWindowProof) {
+      holdWindowProof = false;
+      await new Promise<void>(resolve => { releaseWindowProof = resolve; });
+    }
+    return { items: [{ kind: "message", message }], moreOlder: false, moreNewer: true,
+      historyGeneration: generation, target: messageId, ownerContext: ownerContext(thread.accountId) };
+  },
   addAccount: unused, getSettings: unused, saveSettings: unused, getAuthStep: unused, beginAuth: unused, submitAuth: unused, cancelAuth: unused,
 };
 const fixture = {
-  requests: () => structuredClone(requests), copies: () => copies,
+  requests: () => structuredClone(requests), copies: () => copies, previewSources: () => previewSources,
+  editOlderCaption() { olderCaption = "Updated older caption"; emit("Alpha"); },
   loseFirst() { first!.reject({ code: "unavailable", outcomeUnknown: true }); },
   admitFirst() { reserve(first!.params, "download"); }, // No notification: explicit key recovery must find it.
   finishDownload() { const job = jobs.find(job => job.requestKey === first!.params.requestKey)!; job.state = "succeeded"; job.doneBytes = "7"; emit("Alpha"); },
-  finishAlbumDownload(attachmentId: string) {
+  finishAlbumDownload(attachmentId: string, proof: typeof completionProof = "normal") {
+    completionProof = proof;
     const job = jobs.find(job => job.kind === "download" && job.attachmentId === attachmentId)!;
     job.state = "succeeded"; job.doneBytes = "7"; emit(job.thread.accountId);
+  },
+  proofWaiting: () => releaseProof !== null,
+  releaseProof() { releaseProof?.(); releaseProof = null; },
+  holdWindowProof() { holdWindowProof = true; },
+  windowProofWaiting: () => releaseWindowProof !== null,
+  releaseWindowProof() {
+    emit("Alpha");
+    releaseWindowProof?.();
+    releaseWindowProof = null;
   },
   provider(value: boolean) { saveCopy = value; listeners.forEach(listener => listener({ kind: "inventory" })); },
   settleChooser() {

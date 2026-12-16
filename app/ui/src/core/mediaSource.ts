@@ -5,13 +5,14 @@ import { failure,isObject } from "./adapters/client";
 export const cachedMediaToken=(value:unknown):value is string=>typeof value==="string"&&/^[a-f0-9]{32}$/.test(value);
 export const emojiAnimationMime="application/vnd.contact-hub.emoji+json";
 export const reactionAnimationMime="application/vnd.contact-hub.reaction+json";
+export const cachedMediaByteLimit = 64 * 1024 * 1024;
 const animationLimits={ [emojiAnimationMime]:524288, [reactionAnimationMime]:2097152 };
 type AnimationMime = keyof typeof animationLimits;
 const formats:Record<CachedMediaDescriptor["kind"],ReadonlySet<string>>={image:new Set(["image/jpeg","image/png","image/webp"]),audio:new Set(["audio/mp4","audio/webm","audio/ogg","audio/mpeg","audio/wav"]),video:new Set(["video/mp4","video/webm"]),animation:new Set([emojiAnimationMime,reactionAnimationMime])};
 export function validCachedMedia(value:unknown):value is CachedMediaDescriptor{
   if(!isObject(value)||!(Object.keys(value).length===4&&!Object.hasOwn(value,"historyGeneration")||Object.keys(value).length===5&&Object.hasOwn(value,"historyGeneration")&&(value.historyGeneration===null||validHistoryGeneration(value.historyGeneration)))||!cachedMediaToken(value.sessionId)||!(value.kind==="image"||value.kind==="audio"||value.kind==="video"||value.kind==="animation")
     ||typeof value.mime!=="string"||!formats[value.kind].has(value.mime)||typeof value.byteLength!=="string"||!(/^[1-9]\d{0,19}$/).test(value.byteLength))return false;
-  const kindLimit=value.kind==="animation"?animationLimits[value.mime as AnimationMime]:67108864;
+  const kindLimit=value.kind==="animation"?animationLimits[value.mime as AnimationMime]:cachedMediaByteLimit;
   return BigInt(value.byteLength)<=BigInt(kindLimit);
 }
 export function validStickerThumbnail(value:unknown):value is CachedMediaDescriptor{
