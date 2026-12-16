@@ -33,7 +33,7 @@ function actualHit(element: HTMLElement, x: number, y: number) {
 }
 
 type Batch = { notice: NativeDropNotice; tokens: Map<number, string> };
-type PasteFocus = { id: string; life: AbortController };
+type PasteFocus = { id: string; life: AbortController; bounds: NativeDropBounds | null };
 interface View {
   scope: NativeDropScope;
   life: AbortController;
@@ -88,13 +88,16 @@ export function useNativeFileDrop({ desktop, composer, pasteTarget, historyDropS
       } : editorBounds;
       const owner = current ??= { scope: { thread: { ...thread }, sessionId: sessionId!, viewId: crypto.randomUUID().replaceAll("-", "") },
         life: new AbortController(), bounds: null, confirmed: false, scale: 0, active: null, receiving: null, spent: new Set(), pasteFocus: null };
-      if (!force && owner.bounds && owner.scale === view.devicePixelRatio && JSON.stringify(owner.bounds) === JSON.stringify(bounds)) return;
+      if (!force && owner.bounds && owner.scale === view.devicePixelRatio && JSON.stringify(owner.bounds) === JSON.stringify(bounds)) {
+        updatePasteFocus();
+        return;
+      }
       owner.scale = view.devicePixelRatio;
       owner.bounds = bounds;
       void desktop!.arm(owner.scope, bounds).then(accepted => {
         if (mounted && owner === current && owner.bounds === bounds) {
           owner.confirmed = accepted;
-          setPasteFocus(accepted && pastedIntoComposer(), force);
+          setPasteFocus(accepted && editorHasFocus(), force);
         }
       }, () => {
         if (owner === current && owner.bounds === bounds) {
@@ -103,21 +106,29 @@ export function useNativeFileDrop({ desktop, composer, pasteTarget, historyDropS
         }
       });
     }
-    function pastedIntoComposer() {
+    function editorHasFocus() {
+      // Native menus temporarily blur the document while its textarea stays active.
+      // GTK separately cancels the clipboard authority when the actual window loses focus.
       return !!textarea && textarea.isConnected && !textarea.readOnly && !textarea.disabled
-        && document.visibilityState === "visible" && document.hasFocus() && document.activeElement === textarea;
+        && document.visibilityState === "visible" && document.activeElement === textarea;
     }
+    const pastedIntoComposer = () => editorHasFocus() && document.hasFocus();
     function setPasteFocus(enabled: boolean, reaffirm = false) {
       const owner = current;
       if (!mounted || !owner) return;
+      const bounds = enabled && textarea ? surfaceBounds(textarea) : null;
       if (!!owner.pasteFocus !== enabled) {
         owner.pasteFocus?.life.abort();
-        owner.pasteFocus = enabled ? { id: crypto.randomUUID().replaceAll("-", ""), life: new AbortController() } : null;
-      } else if (!reaffirm || !enabled) return;
-      void desktop!.setPasteFocus(owner.scope.viewId, owner.pasteFocus?.id ?? null).catch(() => {});
+        owner.pasteFocus = enabled ? { id: crypto.randomUUID().replaceAll("-", ""), life: new AbortController(), bounds } : null;
+      } else if (owner.pasteFocus && (reaffirm || JSON.stringify(owner.pasteFocus.bounds) !== JSON.stringify(bounds))) {
+        owner.pasteFocus.bounds = bounds;
+      } else return;
+      void desktop!.setPasteFocus(owner.scope.viewId, owner.pasteFocus?.id ?? null, bounds).catch(() => {});
     }
-    const updatePasteFocus = () => setPasteFocus(current?.confirmed === true && pastedIntoComposer());
-    const blurPasteFocus = () => setPasteFocus(false);
+    const updatePasteFocus = () => setPasteFocus(current?.confirmed === true && editorHasFocus());
+    const blurPasteFocus = (event: FocusEvent) => {
+      if (event.relatedTarget || document.activeElement !== textarea || document.hasFocus()) setPasteFocus(false);
+    };
     function receive(notice: NativeDropNotice) {
       const owner = current;
       if (!mounted || !owner?.confirmed || owner.scope.viewId !== notice.viewId || owner.spent.has(notice.batchId)
@@ -126,7 +137,9 @@ export function useNativeFileDrop({ desktop, composer, pasteTarget, historyDropS
       const paste = notice.pasteFocusId === undefined ? null : owner.pasteFocus;
       const admitted = notice.pasteFocusId !== undefined
         ? paste?.id === notice.pasteFocusId && pastedIntoComposer()
-        : actualHit(element!, notice.x, notice.y) || !!history && actualHit(history, notice.x, notice.y);
+          && (notice.x === undefined || (!!textarea && notice.y !== undefined && actualHit(textarea, notice.x, notice.y)))
+        : notice.x !== undefined && notice.y !== undefined
+          && (actualHit(element!, notice.x, notice.y) || !!history && actualHit(history, notice.x, notice.y));
       if (!admitted) {
         owner.spent.add(notice.batchId);
         if (owner.receiving?.notice.batchId === notice.batchId) owner.receiving = null;
@@ -172,6 +185,7 @@ export function useNativeFileDrop({ desktop, composer, pasteTarget, historyDropS
     const updateWindow = () => measure(true);
     const resize = new ResizeObserver(updateGeometry);
     resize.observe(element);
+    if (textarea) resize.observe(textarea);
     if (history) resize.observe(history);
     resize.observe(document.documentElement);
     view.addEventListener("resize", updateWindow);
@@ -182,7 +196,6 @@ export function useNativeFileDrop({ desktop, composer, pasteTarget, historyDropS
     textarea?.addEventListener("focus", updatePasteFocus);
     textarea?.addEventListener("blur", blurPasteFocus);
     view.addEventListener("focus", updatePasteFocus);
-    view.addEventListener("blur", blurPasteFocus);
     void desktop.listen(receive).then(unlisten => {
       if (!mounted) { unlisten(); return; }
       stop = unlisten;
@@ -201,7 +214,6 @@ export function useNativeFileDrop({ desktop, composer, pasteTarget, historyDropS
       textarea?.removeEventListener("focus", updatePasteFocus);
       textarea?.removeEventListener("blur", blurPasteFocus);
       view.removeEventListener("focus", updatePasteFocus);
-      view.removeEventListener("blur", blurPasteFocus);
       stop?.();
       if (current) release(current);
     }

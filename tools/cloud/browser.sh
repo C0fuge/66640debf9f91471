@@ -18,8 +18,16 @@ if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
   python3 tools/cloud/ubuntu_sources.py /etc/apt/sources.list.d/ubuntu.sources "$ubuntu_sources"
   apt_options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
     -o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
-  sudo timeout --signal=TERM --kill-after=15s 3m apt-get "${apt_options[@]}" \
-    -o APT::Update::Error-Mode=any update
+  # A signed release can reach the mirror before its matching index. Retry
+  # the whole update so apt obtains a consistent release and package list.
+  for attempt in 1 2; do
+    if sudo timeout --signal=TERM --kill-after=15s 3m apt-get "${apt_options[@]}" \
+      -o APT::Update::Error-Mode=any update; then
+      break
+    fi
+    if [ "$attempt" -eq 2 ]; then exit 1; fi
+    sleep 20
+  done
   sudo timeout --signal=TERM --kill-after=15s 5m apt-get "${apt_options[@]}" \
     install -y --no-install-recommends ffmpeg
 fi

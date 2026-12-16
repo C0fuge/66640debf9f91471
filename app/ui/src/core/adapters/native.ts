@@ -32,11 +32,11 @@ function nativeFileDropAdapter(invokeCore: (command: string, args: Record<string
       if (!owner || !Number.isSafeInteger(current)) return false;
       return await invokeCore("disarm_native_file_drop", { viewId, documentId: owner, sequence: current }) === true;
     },
-    async setPasteFocus(viewId, focusId) {
+    async setPasteFocus(viewId, focusId, bounds) {
       const current = ++pasteSequence;
       const owner = await documentId();
-      if (!owner || !Number.isSafeInteger(current)) return false;
-      return await invokeCore("set_native_file_paste_focus", { viewId, focusId, documentId: owner, sequence: current }) === true;
+      if (!owner || !Number.isSafeInteger(current) || (bounds !== null && !validNativeDropBounds(bounds))) return false;
+      return await invokeCore("set_native_file_paste_focus", { viewId, focusId, bounds, documentId: owner, sequence: current }) === true;
     },
     async discard(viewId, batchId) {
       const owner = await documentId();

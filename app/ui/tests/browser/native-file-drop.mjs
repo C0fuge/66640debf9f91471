@@ -252,7 +252,38 @@ try {
   await waitIdle();
   await field.focus();
   await page.waitForFunction(() => window.fileFixture.nativePasteFocus());
-  const [accepted] = offer(await pasteFocus(), 32);
+  const fieldBounds = await field.boundingBox();
+  assert.ok(fieldBounds);
+  const x = fieldBounds.x + fieldBounds.width / 2, y = fieldBounds.y + fieldBounds.height / 2;
+  const focus = await pasteFocus();
+  // WebKit's native menu grab emits blur while the textarea remains the active element.
+  await field.evaluate(element => {
+    const hasFocus = document.hasFocus;
+    document.hasFocus = () => false;
+    try { element.dispatchEvent(new FocusEvent("blur")); }
+    finally { document.hasFocus = hasFocus; }
+  });
+  assert.equal(await pasteFocus(), focus);
+  assert.ok((await requests("set_native_file_paste_focus")).some(call => call.focusId === focus
+    && call.bounds.left < x && call.bounds.right > x && call.bounds.top < y && call.bounds.bottom > y));
+  const [outsideMenu] = offer(focus, 32);
+  await emit({ ...outsideMenu, x, y: fieldBounds.y - 5 });
+  const [coveredMenu] = offer(focus, 33);
+  await page.evaluate(({ x, y }) => {
+    const cover = document.createElement("div");
+    cover.id = "fixture-cover-paste-point";
+    Object.assign(cover.style, { position: "fixed", zIndex: "10000", left: (x - 5) + "px", top: (y - 5) + "px", width: "10px", height: "10px" });
+    document.body.appendChild(cover);
+  }, { x, y });
+  await emit({ ...coveredMenu, x, y });
+  await page.evaluate(() => document.getElementById("fixture-cover-paste-point").remove());
+  const discarded = await requests("discard_native_file_drop_batch");
+  assert.ok(discarded.some(call => call.batchId === outsideMenu.batchId));
+  assert.ok(discarded.some(call => call.batchId === coveredMenu.batchId));
+  assert.equal((await stages()).length, 1);
+  const [accepted] = offer(focus, 34);
+  accepted.x = x;
+  accepted.y = y;
   await emit(accepted);
   await waitStages(2);
   await finish();

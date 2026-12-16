@@ -6,13 +6,13 @@ const coordinateLimit = 32768;
 export interface NativeDropBounds { left: number; top: number; right: number; bottom: number }
 export interface NativeDropScope { thread: ThreadKey; sessionId: string; viewId: string }
 export type NativeDropNotice = { viewId: string; batchId: string; dropId: string; total: number; index: number } & (
-  { x: number; y: number; pasteFocusId?: never } | { pasteFocusId: string; x?: never; y?: never }
+  { x: number; y: number; pasteFocusId?: string } | { pasteFocusId: string; x?: never; y?: never }
 );
 export interface NativeFileDrop {
   listen: (listener: (notice: NativeDropNotice) => void) => Promise<() => void>;
   arm: (scope: NativeDropScope, bounds: NativeDropBounds) => Promise<boolean>;
   disarm: (viewId: string) => Promise<boolean>;
-  setPasteFocus: (viewId: string, focusId: string | null) => Promise<boolean>;
+  setPasteFocus: (viewId: string, focusId: string | null, bounds: NativeDropBounds | null) => Promise<boolean>;
   discard: (viewId: string, batchId: string) => Promise<boolean>;
   stage: (scope: NativeDropScope, dropId: string, requestKey: string) => Promise<unknown>;
 }
@@ -31,6 +31,7 @@ export function validNativeDropBounds(value: NativeDropBounds) {
 export function validNativeDropNotice(value: unknown): value is NativeDropNotice {
   const keys = ["viewId", "batchId", "dropId", "total", "index"];
   return ((closed(value, [...keys, "x", "y"]) && coordinate(value.x) && coordinate(value.y))
+    || (closed(value, [...keys, "pasteFocusId", "x", "y"]) && nativeDropId(value.pasteFocusId) && coordinate(value.x) && coordinate(value.y))
     || (closed(value, [...keys, "pasteFocusId"]) && nativeDropId(value.pasteFocusId)))
     && nativeDropId(value.viewId) && nativeDropId(value.batchId) && nativeDropId(value.dropId)
     && typeof value.total === "number" && Number.isInteger(value.total) && value.total >= 1 && value.total <= nativeDropLimit

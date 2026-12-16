@@ -27,10 +27,11 @@ pub(crate) fn set_native_file_paste_focus(
     view_id: String,
     sequence: u64,
     focus_id: Option<String>,
+    bounds: Option<NativeDropBounds>,
 ) -> bool {
     trusted_app(&window).is_some_and(|app| {
         (focus_id.is_none() || available(&window))
-            && app.set_native_file_paste_focus(&document_id, &view_id, sequence, focus_id)
+            && app.set_native_file_paste_focus(&document_id, &view_id, sequence, focus_id, bounds)
     })
 }
 

@@ -1,13 +1,19 @@
 use std::{
     cell::{Cell, RefCell},
+    ffi::CStr,
     path::PathBuf,
     rc::Rc,
+    time::{Duration, Instant},
 };
 
-use ch_app::NativePasteActivation;
-use gtk::{Clipboard, SelectionData, gdk, glib, prelude::*};
+use ch_app::{NativePasteActivation, NativePasteContext, NativePastePoint};
+use gtk::{Clipboard, SelectionData, gdk, gio, glib, prelude::*};
 use tauri::WebviewWindow;
 use tokio_util::sync::CancellationToken;
+use webkit2gtk::{
+    ContextMenu, ContextMenuAction, ContextMenuExt, ContextMenuItem, ContextMenuItemExt,
+    HitTestResult, HitTestResultExt, WebView, WebViewExt,
+};
 
 use crate::native_file_drop::{available, emit_notices, trusted_app};
 
@@ -28,6 +34,62 @@ struct PendingRead(Rc<ClipboardGeneration>);
 impl Drop for PendingRead {
     fn drop(&mut self) {
         self.0.reading.set(false);
+    }
+}
+
+struct ClipboardOffer {
+    generation: Rc<ClipboardGeneration>,
+    format: &'static str,
+    composer: NativePasteContext,
+}
+
+#[derive(Clone)]
+struct ClipboardPaste {
+    clipboard: Clipboard,
+    generation: Rc<RefCell<Rc<ClipboardGeneration>>>,
+    window: WebviewWindow,
+}
+impl ClipboardPaste {
+    fn offer(&self, point: Option<NativePastePoint>) -> Option<ClipboardOffer> {
+        let generation = self.generation.borrow().clone();
+        let format = generation.format.get()?;
+        let app = trusted_app(&self.window).filter(|_| available(&self.window))?;
+        if generation.reading.get() {
+            return None;
+        }
+        let composer = app.native_file_paste_context(generation.life.clone(), point)?;
+        Some(ClipboardOffer {
+            generation,
+            format,
+            composer,
+        })
+    }
+
+    fn start(&self, offer: ClipboardOffer) -> bool {
+        let Some(activation) = trusted_app(&self.window)
+            .filter(|_| available(&self.window))
+            .and_then(|app| app.activate_native_file_paste(offer.composer))
+        else {
+            return false;
+        };
+        if offer.generation.reading.replace(true) {
+            return false;
+        }
+        let window = self.window.clone();
+        request_files(
+            &self.clipboard,
+            offer.format,
+            activation,
+            PendingRead(offer.generation),
+            move |activation, paths| {
+                if available(&window)
+                    && let Some(app) = trusted_app(&window)
+                {
+                    emit_notices(&window, app.capture_native_file_paste(activation, &paths));
+                }
+            },
+        );
+        true
     }
 }
 
@@ -57,7 +119,7 @@ fn choose_file_format(targets: impl IntoIterator<Item = impl AsRef<str>>) -> Opt
 fn observe_clipboard(clipboard: &Clipboard, current: &RefCell<Rc<ClipboardGeneration>>) {
     let observed = Rc::new(ClipboardGeneration::default());
     current.replace(observed.clone()).life.cancel();
-    // Targets reveal available formats. File contents are requested by an admitted key press.
+    // Targets reveal available formats. File contents require an admitted native action.
     clipboard.request_contents(&gdk::Atom::intern("TARGETS"), move |_, targets| {
         let format = clipboard_format(targets);
         glib::idle_add_local_once(move || {
@@ -65,6 +127,124 @@ fn observe_clipboard(clipboard: &Clipboard, current: &RefCell<Rc<ClipboardGenera
                 observed.format.set(format);
             }
         });
+    });
+}
+
+#[derive(Default)]
+struct MenuFocus {
+    open: Cell<bool>,
+    grabbed: Cell<bool>,
+    selected: Cell<bool>,
+}
+
+fn stock_label(item: &ContextMenuItem) -> Option<&str> {
+    // GTK3 WebKit releases before 2.52 expose the localized stock label through GtkAction.
+    // SAFETY: the live menu item owns the returned action, which owns the borrowed label.
+    unsafe {
+        let action = webkit2gtk::ffi::webkit_context_menu_item_get_action(item.as_ptr());
+        if action.is_null() {
+            return None;
+        }
+        let label = gtk::ffi::gtk_action_get_label(action);
+        if label.is_null() {
+            None
+        } else {
+            CStr::from_ptr(label).to_str().ok()
+        }
+    }
+}
+
+fn menu_point(event: &gdk::Event, zoom: f64) -> Option<Option<NativePastePoint>> {
+    if event.is_send_event() {
+        return None;
+    }
+    if let Some(button) = event.downcast_ref::<gdk::EventButton>() {
+        let (x, y) = button.position();
+        return Some(Some(NativePastePoint {
+            x: x / zoom,
+            y: y / zoom,
+        }));
+    }
+    let key = event.downcast_ref::<gdk::EventKey>()?;
+    (key.keyval() == gdk::keys::constants::Menu
+        || key.keyval() == gdk::keys::constants::F10
+            && key.state().contains(gdk::ModifierType::SHIFT_MASK))
+    .then_some(None)
+}
+
+fn wait_for_menu_focus(
+    webview: glib::WeakRef<WebView>,
+    paste: ClipboardPaste,
+    offer: ClipboardOffer,
+) {
+    // GtkMenu dismisses and activates its action before the original WebView receives focus again.
+    let mut offer = Some(offer);
+    let deadline = Instant::now() + Duration::from_millis(300);
+    glib::timeout_add_local(Duration::from_millis(10), move || {
+        let Some(webview) = webview.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        if Instant::now() >= deadline || !offer.as_ref().is_some_and(|offer| offer.composer.live())
+        {
+            return glib::ControlFlow::Break;
+        }
+        if !webview.has_focus() {
+            return glib::ControlFlow::Continue;
+        }
+        if let Some(offer) = offer.take() {
+            paste.start(offer);
+        }
+        glib::ControlFlow::Break
+    });
+}
+
+fn setup_paste_menu(webview: &WebView, paste: ClipboardPaste, focus: Rc<MenuFocus>) {
+    webview.connect_context_menu_dismissed({
+        let focus = focus.clone();
+        move |_| focus.open.set(false)
+    });
+    // Some WebKit context-menu invocations carry no GDK event. Keep those stock menus.
+    webview.connect_local("context-menu", false, move |values| {
+        let setup = || {
+            let webview = values[0].get::<WebView>().ok()?;
+            let menu = values[1].get::<ContextMenu>().ok()?;
+            let event = values[2].get::<Option<gdk::Event>>().ok()??;
+            let hit = values[3].get::<HitTestResult>().ok()?;
+            if !webview.has_focus() || !hit.context_is_editable() {
+                return None;
+            }
+            let point = menu_point(&event, webview.zoom_level())?;
+            let (index, stock) = menu
+                .items()
+                .into_iter()
+                .enumerate()
+                .find(|(_, item)| item.stock_action() == ContextMenuAction::Paste)?;
+            let index = i32::try_from(index).ok()?;
+            let label = stock_label(&stock)?;
+            let offer = Cell::new(Some(paste.offer(point)?));
+            let action = gio::SimpleAction::new("contact-hub-paste-files", None);
+            let webview = webview.downgrade();
+            let paste = paste.clone();
+            let focus = focus.clone();
+            action.connect_activate({
+                let focus = focus.clone();
+                move |_, _| {
+                    if let Some(offer) = offer.take() {
+                        focus.selected.set(true);
+                        wait_for_menu_focus(webview.clone(), paste.clone(), offer);
+                    }
+                }
+            });
+            let replacement = ContextMenuItem::from_gaction(&action, label, None);
+            focus.open.set(true);
+            focus.selected.set(false);
+            menu.remove(&stock);
+            menu.insert(&replacement, index);
+            Some(())
+        };
+        let _ = setup();
+        // Let WebKit display the original menu, with the single stock item replaced where eligible.
+        Some(false.to_value())
     });
 }
 
@@ -144,6 +324,7 @@ pub(crate) fn install(window: &WebviewWindow) -> tauri::Result<()> {
         };
         let clipboard = Clipboard::for_display(&display, &gdk::SELECTION_CLIPBOARD);
         let generation = Rc::new(RefCell::new(Rc::new(ClipboardGeneration::default())));
+        let menu = Rc::new(MenuFocus::default());
         let owner_changed = clipboard.connect_local("owner-change", false, {
             let generation = generation.clone();
             move |values| {
@@ -158,17 +339,26 @@ pub(crate) fn install(window: &WebviewWindow) -> tauri::Result<()> {
             let held = held.clone();
             let clipboard = clipboard.clone();
             let generation = generation.clone();
+            let menu = menu.clone();
             move |_, _| {
                 held.set(None);
-                observe_clipboard(&clipboard, &generation);
+                let menu_grab = menu.open.get()
+                    && gtk::grab_get_current().is_some_and(|widget| widget.is::<gtk::Menu>());
+                menu.grabbed.set(menu_grab);
+                if !menu_grab {
+                    observe_clipboard(&clipboard, &generation);
+                }
                 glib::Propagation::Proceed
             }
         });
         window.connect_focus_in_event({
             let clipboard = clipboard.clone();
             let generation = generation.clone();
+            let menu = menu.clone();
             move |_, _| {
-                observe_clipboard(&clipboard, &generation);
+                if !menu.grabbed.replace(false) || !menu.selected.get() {
+                    observe_clipboard(&clipboard, &generation);
+                }
                 glib::Propagation::Proceed
             }
         });
@@ -192,8 +382,15 @@ pub(crate) fn install(window: &WebviewWindow) -> tauri::Result<()> {
                 }
             }
         });
-        let webview = platform.inner().downgrade();
         observe_clipboard(&clipboard, &generation);
+        let paste = ClipboardPaste {
+            clipboard,
+            generation,
+            window: main,
+        };
+        let webview = platform.inner();
+        setup_paste_menu(&webview, paste.clone(), menu);
+        let webview = webview.downgrade();
         window.connect_key_press_event(move |_, event| {
             let mut modifiers = event.state();
             keymap.add_virtual_modifiers(&mut modifiers);
@@ -209,35 +406,10 @@ pub(crate) fn install(window: &WebviewWindow) -> tauri::Result<()> {
             if held.get() == Some(key) {
                 return glib::Propagation::Stop;
             }
-            let original = generation.borrow().clone();
-            let Some(format) = original.format.get() else {
-                return glib::Propagation::Proceed;
-            };
-            let Some(activation) = trusted_app(&main)
-                .filter(|_| available(&main))
-                .and_then(|app| app.begin_native_file_paste(original.life.clone()))
-                .filter(NativePasteActivation::live)
-            else {
-                return glib::Propagation::Proceed;
-            };
-            if original.reading.replace(true) {
+            if !paste.offer(None).is_some_and(|offer| paste.start(offer)) {
                 return glib::Propagation::Proceed;
             }
             held.set(Some(key));
-            let main = main.clone();
-            request_files(
-                &clipboard,
-                format,
-                activation,
-                PendingRead(original),
-                move |activation, paths| {
-                    if available(&main)
-                        && let Some(app) = trusted_app(&main)
-                    {
-                        emit_notices(&main, app.capture_native_file_paste(activation, &paths));
-                    }
-                },
-            );
             // The same press must not paste a file manager's plain-text export into the draft.
             glib::Propagation::Stop
         });

@@ -64,6 +64,8 @@ enum NativeGesture {
     Paste {
         #[serde(rename = "pasteFocusId")]
         focus: String,
+        #[serde(flatten, skip_serializing_if = "Option::is_none")]
+        point: Option<NativePastePoint>,
     },
 }
 impl NativeGesture {
@@ -78,17 +80,43 @@ impl NativeGesture {
 struct PasteFocus {
     id: String,
     life: CancellationToken,
+    bounds: Option<NativeDropBounds>,
+}
+impl PasteFocus {
+    fn contains(&self, point: Option<NativePastePoint>) -> bool {
+        point.is_none_or(|at| {
+            self.bounds
+                .is_some_and(|bounds| bounds.contains(at.x, at.y))
+        })
+    }
 }
 
-/// A pending clipboard read owns the exact composer focus and clipboard generation.
-pub struct NativePasteActivation {
+#[derive(Clone, Copy, Serialize)]
+pub struct NativePastePoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// A native menu or keyboard gesture retains its original focus and clipboard owner.
+pub struct NativePasteContext {
     focus: String,
     authority: Arc<DropAuthority>,
+    point: Option<NativePastePoint>,
+}
+impl NativePasteContext {
+    pub fn live(&self) -> bool {
+        self.authority.live()
+    }
+}
+
+/// A clipboard read may start only after the actual native paste action.
+pub struct NativePasteActivation {
+    context: NativePasteContext,
     expires: Instant,
 }
 impl NativePasteActivation {
     pub fn live(&self) -> bool {
-        self.authority.live() && Instant::now() < self.expires
+        self.context.live() && Instant::now() < self.expires
     }
 }
 
@@ -405,6 +433,7 @@ impl App {
         view: &str,
         sequence: u64,
         focus: Option<String>,
+        bounds: Option<NativeDropBounds>,
     ) -> bool {
         let mut state = self.native_file_drop.state();
         if state.document.as_deref() != Some(document)
@@ -413,6 +442,7 @@ impl App {
             || focus
                 .as_deref()
                 .is_some_and(|id| !crate::ingress::valid_id(id))
+            || bounds.is_some_and(|bounds| !bounds.valid())
         {
             return false;
         }
@@ -423,12 +453,10 @@ impl App {
         if armed.scope.view != view {
             return false;
         }
-        if armed
-            .paste_focus
-            .as_ref()
-            .map(|current| current.id.as_str())
-            == focus.as_deref()
+        if let Some(current) = &mut armed.paste_focus
+            && Some(current.id.as_str()) == focus.as_deref()
         {
+            current.bounds = bounds;
             return true;
         }
         if let Some(previous) = armed.paste_focus.take() {
@@ -448,15 +476,17 @@ impl App {
             armed.paste_focus = Some(PasteFocus {
                 id,
                 life: armed.life.child_token(),
+                bounds,
             });
         }
         true
     }
-    /// Called only by the native keyboard handler, never through an invoke command.
-    pub fn begin_native_file_paste(
+    /// Called only by native handlers, never through an invoke command.
+    pub fn native_file_paste_context(
         &self,
         clipboard: CancellationToken,
-    ) -> Option<NativePasteActivation> {
+        point: Option<NativePastePoint>,
+    ) -> Option<NativePasteContext> {
         if self.app_lock.is_locked() || self.stop.is_cancelled() || self.core.storage_failed() {
             return None;
         }
@@ -465,13 +495,38 @@ impl App {
         state.prune(now);
         let armed = state.armed.as_ref()?;
         let focus = armed.paste_focus.as_ref()?;
-        Some(NativePasteActivation {
+        if !focus.contains(point) {
+            return None;
+        }
+        let context = NativePasteContext {
             focus: focus.id.clone(),
-            expires: now + PASTE_READ_LIFETIME,
             authority: armed
                 .authority
                 .as_ref()?
                 .for_paste(focus.life.child_token(), clipboard),
+            point,
+        };
+        context.live().then_some(context)
+    }
+    pub fn activate_native_file_paste(
+        &self,
+        context: NativePasteContext,
+    ) -> Option<NativePasteActivation> {
+        if !context.live()
+            || self.app_lock.is_locked()
+            || self.stop.is_cancelled()
+            || self.core.storage_failed()
+        {
+            return None;
+        }
+        let state = self.native_file_drop.state();
+        let focus = state.armed.as_ref()?.paste_focus.as_ref()?;
+        if focus.id != context.focus || !focus.contains(context.point) {
+            return None;
+        }
+        Some(NativePasteActivation {
+            context,
+            expires: Instant::now() + PASTE_READ_LIFETIME,
         })
     }
     /// Complete a single original paste read. No renderer-supplied path is accepted.
@@ -494,9 +549,10 @@ impl App {
             &mut state,
             paths,
             NativeGesture::Paste {
-                focus: activation.focus,
+                focus: activation.context.focus,
+                point: activation.context.point,
             },
-            Some(activation.authority),
+            Some(activation.context.authority),
             now,
         )
     }
@@ -582,6 +638,32 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pointer_paste_notice_keeps_its_original_menu_position() {
+        let notice = |point| {
+            json!(NativeDropNotice {
+                view_id: "view".into(),
+                drop_id: "file".into(),
+                batch_id: "batch".into(),
+                index: 0,
+                total: 1,
+                gesture: NativeGesture::Paste {
+                    focus: "editor".into(),
+                    point
+                },
+            })
+        };
+        let mut keyboard = notice(None);
+        assert_eq!(keyboard["pasteFocusId"], "editor");
+        assert!(keyboard.get("x").is_none());
+        keyboard["x"] = json!(25.0);
+        keyboard["y"] = json!(40.0);
+        assert_eq!(
+            notice(Some(NativePastePoint { x: 25.0, y: 40.0 })),
+            keyboard
+        );
+    }
 
     #[test]
     fn untouched_batch_expires_but_claimed_batch_can_wait_for_the_original_scan() {
