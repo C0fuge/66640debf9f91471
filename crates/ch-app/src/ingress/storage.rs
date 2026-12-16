@@ -4,7 +4,7 @@ use ch_protocol::Flag;
 use std::path::Path;
 
 /// Original parent generation and optional topic incarnation of a file selection.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct StageTarget {
     chat: ch_db::HistoryGeneration,
     topic: Option<(i64, i64)>,

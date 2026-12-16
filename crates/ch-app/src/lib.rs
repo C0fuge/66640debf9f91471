@@ -47,7 +47,7 @@ mod ingress;
 #[cfg(target_os = "linux")]
 mod native_file_drop;
 #[cfg(target_os = "linux")]
-pub use native_file_drop::{NativeDropBounds, NativeDropNotice};
+pub use native_file_drop::{NativeDropBounds, NativeDropNotice, NativePasteActivation};
 mod file_dialog;
 pub use file_dialog::OpenFileDialog;
 mod file_import_origin;

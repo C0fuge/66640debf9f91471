@@ -1,6 +1,6 @@
-//! The original GTK file-drop event is the only source of file paths here.
+//! Native file gestures provide paths. The renderer handles scoped opaque offers.
 use crate::cached_media::trusted_window;
-use ch_app::{App, NativeDropBounds};
+use ch_app::{App, NativeDropBounds, NativeDropNotice};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tauri::{
@@ -8,7 +8,7 @@ use tauri::{
     webview::{PageLoadEvent, PageLoadPayload},
 };
 
-fn trusted_app(window: &WebviewWindow) -> Option<Arc<App>> {
+pub(crate) fn trusted_app(window: &WebviewWindow) -> Option<Arc<App>> {
     if !trusted_window(window) {
         return None;
     }
@@ -16,8 +16,32 @@ fn trusted_app(window: &WebviewWindow) -> Option<Arc<App>> {
         .try_state::<Arc<App>>()
         .map(|state| state.inner().clone())
 }
-fn available(window: &WebviewWindow) -> bool {
+pub(crate) fn available(window: &WebviewWindow) -> bool {
     window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true)
+}
+
+#[tauri::command]
+pub(crate) fn set_native_file_paste_focus(
+    window: WebviewWindow,
+    document_id: String,
+    view_id: String,
+    sequence: u64,
+    focus_id: Option<String>,
+) -> bool {
+    trusted_app(&window).is_some_and(|app| {
+        (focus_id.is_none() || available(&window))
+            && app.set_native_file_paste_focus(&document_id, &view_id, sequence, focus_id)
+    })
+}
+
+pub(crate) fn emit_notices(window: &WebviewWindow, notices: Vec<NativeDropNotice>) {
+    for notice in notices {
+        let _ = window.emit_to(
+            tauri::EventTarget::webview_window("main"),
+            "native-file-drop",
+            notice,
+        );
+    }
 }
 
 #[tauri::command]
@@ -118,14 +142,10 @@ pub(crate) fn window_event(window: &Window, event: &WindowEvent) {
             DragDropEvent::Drop { paths, position } => {
                 // The pinned Linux Wry handler supplies GDK widget coordinates. The
                 // runtime wraps them in PhysicalPosition without adjusting for scale.
-                let events = app.capture_native_file_drop(paths, position.x, position.y);
-                for event in events {
-                    let _ = main.emit_to(
-                        tauri::EventTarget::webview_window("main"),
-                        "native-file-drop",
-                        event,
-                    );
-                }
+                emit_notices(
+                    &main,
+                    app.capture_native_file_drop(paths, position.x, position.y),
+                );
             }
             DragDropEvent::Leave => app.leave_native_file_drop(),
             _ => {}

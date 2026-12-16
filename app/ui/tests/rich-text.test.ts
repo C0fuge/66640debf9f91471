@@ -24,7 +24,7 @@ test("text and untrusted metadata stay inert while supported child styles surviv
   const wrap = { offset: 0, length: text.length };
   const expected = "<strong>&lt;script&gt;</strong> &amp; 😀";
   for (const entity of [
-    { type: "future_entity" }, { type: "mention_name", userId: "1" },
+    { type: "future_entity" },
     { type: "custom_emoji", customEmojiId: "42" }, { type: "bank_card" },
     { type: "text_url", url: "javascript:alert(1)" },
   ]) {
@@ -32,6 +32,20 @@ test("text and untrusted metadata stay inert while supported child styles surviv
   }
   assert.equal(render("JS", [{ type: "text_url", offset: 0, length: 2, url: "https://example.test/" }]),
     '<span class="thread-reference">JS</span>');
+});
+
+test("a linked mention preserves escaped styles and only opens with an exact unambiguous user", () => {
+  const text = "<Alice>";
+  const mention = { type: "mention_name", offset: 0, length: text.length, userId: "9223372036854775807" };
+  const bold = { type: "bold", offset: 0, length: text.length };
+  assert.equal(render(text, [mention, bold]), '<span class="thread-reference"><strong>&lt;Alice&gt;</strong></span>');
+  const active = (entities: readonly TextEntity[]) => renderToStaticMarkup(createElement(RichText, {
+    text, entities, openMention: () => assert.fail("Rendering must never open the profile."),
+  }));
+  assert.equal(active([mention, bold]),
+    '<button type="button" class="thread-reference thread-mention"><strong>&lt;Alice&gt;</strong></button>');
+  assert.doesNotMatch(active([{ ...mention, userId: "9223372036854775808" }]), /<button/);
+  assert.doesNotMatch(active([mention, { ...mention, userId: "1" }]), /<button/);
 });
 
 test("a malformed, crossing or excessively nested range returns the entire original text", () => {

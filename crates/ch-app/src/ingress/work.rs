@@ -19,6 +19,7 @@ struct Run {
 }
 
 /// Exact account birth, original plugin run, storage and mounted view for a native drop.
+#[derive(Clone)]
 pub(crate) struct DropAuthority {
     owner: AccountRow,
     thread: Thread,
@@ -27,10 +28,15 @@ pub(crate) struct DropAuthority {
     connected: CancellationToken,
     run: Run,
     view: CancellationToken,
+    clipboard: Option<CancellationToken>,
 }
 impl DropAuthority {
+    pub(crate) fn for_paste(&self, focus: CancellationToken, clipboard: CancellationToken) -> Arc<Self> {
+        Arc::new(Self { view: focus, clipboard: Some(clipboard), ..self.clone() })
+    }
     pub(crate) fn live(&self) -> bool {
         !self.view.is_cancelled()
+            && self.clipboard.as_ref().is_none_or(|clipboard| !clipboard.is_cancelled())
             && !self.generation.is_cancelled()
             && !self.connected.is_cancelled()
             && !self.run.token.is_cancelled()
@@ -93,7 +99,7 @@ impl Service {
         let service = self.clone();
         let target_thread = thread.clone();
         let target = blocking(move || service.stage_target(&target_thread)).await?;
-        let authority = DropAuthority { owner, thread, target, generation, connected, run, view };
+        let authority = DropAuthority { owner, thread, target, generation, connected, run, view, clipboard: None };
         if self.stop.is_cancelled() || !authority.live() {
             return Err(Failure::Conflict);
         }

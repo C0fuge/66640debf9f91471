@@ -18,6 +18,10 @@ mod notifications;
 mod native_file_drop;
 #[cfg(target_os = "linux")]
 mod recording_capture;
+#[cfg(target_os = "linux")]
+mod window_shortcuts;
+#[cfg(target_os = "linux")]
+mod window_clipboard;
 
 #[cfg(target_os = "linux")]
 #[tauri::command]
@@ -78,6 +82,7 @@ fn main() {
         cached_media::show_cached_media_folder,
         native_file_drop::native_file_drop_document, native_file_drop::arm_native_file_drop, native_file_drop::disarm_native_file_drop,
         native_file_drop::stage_native_file_drop, native_file_drop::discard_native_file_drop_batch,
+        native_file_drop::set_native_file_paste_focus,
     ]);
     #[cfg(not(target_os = "linux"))]
     let builder=builder.invoke_handler(tauri::generate_handler![core_request,clear_history_request]);
@@ -126,8 +131,16 @@ fn main() {
             tauri_app.manage(app.clone());
             #[cfg(target_os = "linux")]
             if !is_demo {notifications::start(tauri_app.handle().clone(),app);}
-            if options.start_minimized && let Some(window) = tauri_app.get_webview_window("main") {
-                let _ = window.minimize();
+            if let Some(window) = tauri_app.get_webview_window("main") {
+                #[cfg(target_os = "linux")]
+                {
+                    let handle = tauri_app.handle().clone();
+                    window_shortcuts::install(&window.gtk_window()?, move || handle.exit(0));
+                    window_clipboard::install(&window)?;
+                }
+                if options.start_minimized {
+                    let _ = window.minimize();
+                }
             }
             Ok(())
         })

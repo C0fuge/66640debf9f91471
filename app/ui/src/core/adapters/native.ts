@@ -10,6 +10,7 @@ import { binaryMediaSource,nativeImageSource,validCachedMedia } from "../mediaSo
 const dropErrors = new Set<CoreFailure["code"]>(["invalid_request", "unsupported", "conflict", "not_found", "unavailable", "internal"]);
 function nativeFileDropAdapter(invokeCore: (command: string, args: Record<string, unknown>) => Promise<unknown>, listenCore: typeof listen): NativeFileDrop {
   let sequence = 0;
+  let pasteSequence = 0;
   let document: Promise<string | null> | null = null;
   const documentId = () => document ??= invokeCore("native_file_drop_document", {}).then(value => nativeDropId(value) ? value : null, () => null);
   const unknown = () => ({ ...failure("unavailable"), outcomeUnknown: true, retrySafe: false });
@@ -30,6 +31,12 @@ function nativeFileDropAdapter(invokeCore: (command: string, args: Record<string
       const owner = await documentId();
       if (!owner || !Number.isSafeInteger(current)) return false;
       return await invokeCore("disarm_native_file_drop", { viewId, documentId: owner, sequence: current }) === true;
+    },
+    async setPasteFocus(viewId, focusId) {
+      const current = ++pasteSequence;
+      const owner = await documentId();
+      if (!owner || !Number.isSafeInteger(current)) return false;
+      return await invokeCore("set_native_file_paste_focus", { viewId, focusId, documentId: owner, sequence: current }) === true;
     },
     async discard(viewId, batchId) {
       const owner = await documentId();

@@ -67,10 +67,11 @@ const nativeHandlers = new Set<(value: unknown) => void>();
 const nativeDocument = "d".repeat(32);
 let armed: { thread: ThreadKey; sessionId: string; viewId: string; bounds: NativeDropBounds } | null = null;
 let sequence = 0, failNative = false, holdNative = false;
+let pasteSequence = 0, pasteFocus: string | null = null;
 let nativeStatusFailure: "unavailable" | "conflict" | null = null;
 let releaseNative: (() => void) | null = null;
-const nativeTargets = new Map<string, { viewId: string; batchId: string; index: number }>();
-const nativeStages = new Map<string, { stage: FileStage; viewId: string }>();
+const nativeTargets = new Map<string, { viewId: string; batchId: string; index: number; pasteFocusId?: string }>();
+const nativeStages = new Map<string, { stage: FileStage; viewId: string; pasteFocusId?: string }>();
 const mockNativeListen: typeof listen = async (event, listener, options) => {
   if (event !== "native-file-drop" || JSON.stringify(options?.target) !== JSON.stringify({ kind: "WebviewWindow", label: "main" })) {
     throw Error("wrong native event target");
@@ -90,11 +91,25 @@ const native = createNativeClient(async (command, args) => {
       armed = args as unknown as NonNullable<typeof armed>;
     } else if (armed?.viewId === args.viewId) {
       armed = null;
+      pasteFocus = null;
       for (const [id, file] of nativeTargets) if (file.viewId === args.viewId) nativeTargets.delete(id);
       for (const { stage, viewId } of nativeStages.values()) {
         if (viewId === args.viewId && stage.state === "copying") stage.state = "cancelled";
       }
     }
+    return true;
+  }
+  if (command === "set_native_file_paste_focus") {
+    if (typeof args.sequence !== "number" || args.sequence <= pasteSequence) return false;
+    pasteSequence = args.sequence;
+    if (armed?.viewId !== args.viewId) return false;
+    const next = typeof args.focusId === "string" ? args.focusId : null;
+    if (pasteFocus === next) return true;
+    for (const [id, file] of nativeTargets) if (file.pasteFocusId && file.pasteFocusId === pasteFocus) nativeTargets.delete(id);
+    for (const record of nativeStages.values()) {
+      if (record.pasteFocusId && record.pasteFocusId === pasteFocus && record.stage.state === "copying") record.stage.state = "cancelled";
+    }
+    pasteFocus = next;
     return true;
   }
   if (command === "discard_native_file_drop_batch") {
@@ -104,6 +119,7 @@ const native = createNativeClient(async (command, args) => {
   if (command === "stage_native_file_drop") {
     const target = nativeTargets.get(String(args.dropId));
     if (!target || !armed || target.viewId !== armed.viewId || armed.viewId !== args.viewId
+      || target.pasteFocusId !== undefined && target.pasteFocusId !== pasteFocus
       || args.sessionId !== sessionId || !equal(args.thread as ThreadKey, armed.thread) || typeof args.requestKey !== "string"
       || [...nativeTargets.values()].some(file => file.batchId === target.batchId && file.index < target.index)) {
       return { ok:false, error:{ code:"conflict" } };
@@ -113,7 +129,7 @@ const native = createNativeClient(async (command, args) => {
     const stage: FileStage = { thread: structuredClone(armed.thread), sessionId, requestKey: args.requestKey,
       stageId: (++serial).toString(16).padStart(32, "0"), state: "copying", name: `desktop-file-${target.index + 1}.png`,
       bytes: "7", copiedBytes: "0", format: "png", outboxId: null, outboxRow: null, error: null };
-    nativeStages.set(stage.stageId, { stage, viewId: armed.viewId });
+    nativeStages.set(stage.stageId, { stage, viewId: armed.viewId, pasteFocusId: target.pasteFocusId });
     stages.unshift(stage);
     emit(stage.thread.accountId);
     if (holdNative) {
@@ -391,7 +407,7 @@ declare global { interface Window { fileFixture: {
   hold(): void; release(): void; capacity(): void; removalUnknown(): void; removalCaption(): string; clearRemovalFixture(): void; storageFailure(): void; reset(): void; draft(): string;
   holdImport(step: "begin" | "append" | "finish"): void; importHeld(): boolean; releaseImport(): void; loseFinish(): void;
   loseVoice(): void; holdVoice(): void; voiceHeld(): boolean; releaseVoice(): void; voiceReset(accountId: string): void; announce(accountId: string): void;
-  nativeCommands(): typeof nativeCommands; nativeArmed(): typeof armed;
+  nativeCommands(): typeof nativeCommands; nativeArmed(): typeof armed; nativePasteFocus(): typeof pasteFocus;
   emitNative(value: unknown): void; finishNative(): void; holdNative(): void; nativeHeld(): boolean; releaseNative(): void; failNative(): void;
   failNativeStatus(code: NonNullable<typeof nativeStatusFailure>): void; failNativeReceipt(outcomeUnknown: boolean): void;
 
@@ -399,9 +415,11 @@ declare global { interface Window { fileFixture: {
 window.fileFixture = {
   nativeCommands() { return structuredClone(nativeCommands); },
   nativeArmed() { return armed ? structuredClone(armed) : null; },
+  nativePasteFocus() { return pasteFocus; },
   emitNative(value) {
     const notice = value as NativeDropNotice;
-    if (notice && typeof notice.dropId === "string") nativeTargets.set(notice.dropId, { viewId: notice.viewId, batchId: notice.batchId, index: notice.index });
+    if (notice && typeof notice.dropId === "string") nativeTargets.set(notice.dropId,
+      { viewId: notice.viewId, batchId: notice.batchId, index: notice.index, pasteFocusId: notice.pasteFocusId });
     nativeHandlers.forEach(listener => listener(value));
   },
   finishNative() {

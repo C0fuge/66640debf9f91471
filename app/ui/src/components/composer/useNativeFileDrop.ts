@@ -7,6 +7,7 @@ import {
 
 export interface NativeDropOffer {
   scope: NativeDropScope;
+  source: "drop" | "paste";
   dropIds: readonly string[];
   current(): boolean;
   signal: AbortSignal;
@@ -31,20 +32,23 @@ function actualHit(element: HTMLElement, x: number, y: number) {
   return hit !== null && element.contains(hit) && !hit.closest("dialog[open]");
 }
 
-type Batch = Pick<NativeDropNotice, "batchId" | "total" | "x" | "y"> & { tokens: Map<number, string> };
+type Batch = { notice: NativeDropNotice; tokens: Map<number, string> };
+type PasteFocus = { id: string; life: AbortController };
 interface View {
   scope: NativeDropScope;
   life: AbortController;
   bounds: NativeDropBounds | null;
   confirmed: boolean;
   scale: number;
-  active: { x: number; y: number } | null;
+  active: Batch | null;
   receiving: Batch | null;
   spent: Set<string>;
+  pasteFocus: PasteFocus | null;
 }
 
-export function useNativeFileDrop({ desktop, composer, historyDropSurface, thread, sessionId, epoch, onOffer }: {
+export function useNativeFileDrop({ desktop, composer, pasteTarget, historyDropSurface, thread, sessionId, epoch, onOffer }: {
   desktop: NativeFileDrop | undefined; composer?: RefObject<HTMLElement | null>;
+  pasteTarget?: RefObject<HTMLTextAreaElement | null>;
   historyDropSurface?: RefObject<HTMLElement | null>; thread: ThreadKey;
   sessionId: string | null; epoch: number; onOffer: (offer: NativeDropOffer) => boolean;
 }) {
@@ -56,6 +60,7 @@ export function useNativeFileDrop({ desktop, composer, historyDropSurface, threa
     const element = composer?.current;
     if (!desktop || !element || !sessionId) return;
     const history = historyDropSurface?.current;
+    const textarea = pasteTarget?.current;
     const view = element.ownerDocument.defaultView!;
     const document = element.ownerDocument;
     let mounted = true, watching = false;
@@ -65,6 +70,7 @@ export function useNativeFileDrop({ desktop, composer, historyDropSurface, threa
     function release(owner: View) {
       if (current !== owner) return;
       current = null;
+      owner.pasteFocus?.life.abort();
       owner.life.abort();
       void desktop!.disarm(owner.scope.viewId).catch(() => {});
       if (mounted) queueMicrotask(() => measure());
@@ -81,54 +87,83 @@ export function useNativeFileDrop({ desktop, composer, historyDropSurface, threa
         right: Math.max(editorBounds.right, historyBounds.right), bottom: Math.max(editorBounds.bottom, historyBounds.bottom),
       } : editorBounds;
       const owner = current ??= { scope: { thread: { ...thread }, sessionId: sessionId!, viewId: crypto.randomUUID().replaceAll("-", "") },
-        life: new AbortController(), bounds: null, confirmed: false, scale: 0, active: null, receiving: null, spent: new Set() };
+        life: new AbortController(), bounds: null, confirmed: false, scale: 0, active: null, receiving: null, spent: new Set(), pasteFocus: null };
       if (!force && owner.bounds && owner.scale === view.devicePixelRatio && JSON.stringify(owner.bounds) === JSON.stringify(bounds)) return;
       owner.scale = view.devicePixelRatio;
       owner.bounds = bounds;
       void desktop!.arm(owner.scope, bounds).then(accepted => {
-        if (mounted && owner === current && owner.bounds === bounds) owner.confirmed = accepted;
-      }, () => { if (owner === current && owner.bounds === bounds) owner.confirmed = false; });
+        if (mounted && owner === current && owner.bounds === bounds) {
+          owner.confirmed = accepted;
+          setPasteFocus(accepted && pastedIntoComposer(), force);
+        }
+      }, () => {
+        if (owner === current && owner.bounds === bounds) {
+          owner.confirmed = false;
+          updatePasteFocus();
+        }
+      });
     }
+    function pastedIntoComposer() {
+      return !!textarea && textarea.isConnected && !textarea.readOnly && !textarea.disabled
+        && document.visibilityState === "visible" && document.hasFocus() && document.activeElement === textarea;
+    }
+    function setPasteFocus(enabled: boolean, reaffirm = false) {
+      const owner = current;
+      if (!mounted || !owner) return;
+      if (!!owner.pasteFocus !== enabled) {
+        owner.pasteFocus?.life.abort();
+        owner.pasteFocus = enabled ? { id: crypto.randomUUID().replaceAll("-", ""), life: new AbortController() } : null;
+      } else if (!reaffirm || !enabled) return;
+      void desktop!.setPasteFocus(owner.scope.viewId, owner.pasteFocus?.id ?? null).catch(() => {});
+    }
+    const updatePasteFocus = () => setPasteFocus(current?.confirmed === true && pastedIntoComposer());
+    const blurPasteFocus = () => setPasteFocus(false);
     function receive(notice: NativeDropNotice) {
       const owner = current;
       if (!mounted || !owner?.confirmed || owner.scope.viewId !== notice.viewId || owner.spent.has(notice.batchId)
         || owner.spent.size >= 4096) return;
       const discard = (batchId: string) => { void desktop!.discard(owner.scope.viewId, batchId).catch(() => {}); };
-      if (!actualHit(element!, notice.x, notice.y) && !(history && actualHit(history, notice.x, notice.y))) {
+      const paste = notice.pasteFocusId === undefined ? null : owner.pasteFocus;
+      const admitted = notice.pasteFocusId !== undefined
+        ? paste?.id === notice.pasteFocusId && pastedIntoComposer()
+        : actualHit(element!, notice.x, notice.y) || !!history && actualHit(history, notice.x, notice.y);
+      if (!admitted) {
         owner.spent.add(notice.batchId);
-        if (owner.receiving?.batchId === notice.batchId) owner.receiving = null;
+        if (owner.receiving?.notice.batchId === notice.batchId) owner.receiving = null;
         discard(notice.batchId);
         return;
       }
-      if (owner.receiving?.batchId !== notice.batchId) {
+      if (owner.receiving?.notice.batchId !== notice.batchId) {
         if (owner.receiving) {
-          owner.spent.add(owner.receiving.batchId);
-          discard(owner.receiving.batchId);
+          owner.spent.add(owner.receiving.notice.batchId);
+          discard(owner.receiving.notice.batchId);
         }
-        owner.receiving = { batchId: notice.batchId, total: notice.total, x: notice.x, y: notice.y, tokens: new Map() };
+        owner.receiving = { notice, tokens: new Map() };
       }
       const batch = owner.receiving;
-      if (batch.total !== notice.total || batch.x !== notice.x || batch.y !== notice.y
+      if (batch.notice.total !== notice.total || batch.notice.x !== notice.x || batch.notice.y !== notice.y
+        || batch.notice.pasteFocusId !== notice.pasteFocusId
         || batch.tokens.has(notice.index) || [...batch.tokens.values()].includes(notice.dropId)) {
-        owner.spent.add(batch.batchId);
-        discard(batch.batchId);
+        owner.spent.add(notice.batchId);
+        discard(notice.batchId);
         owner.receiving = null;
         return;
       }
       batch.tokens.set(notice.index, notice.dropId);
-      if (batch.tokens.size !== batch.total) return;
-      owner.spent.add(batch.batchId);
+      if (batch.tokens.size !== notice.total) return;
+      owner.spent.add(notice.batchId);
       owner.receiving = null;
-      if (owner.active) { discard(batch.batchId); return; }
+      if (owner.active) { discard(notice.batchId); return; }
       // Coordinates admit the original gesture. A claimed batch remains tied
       // to the same visible composer, even if its layout moves afterwards.
-      const guard = () => mounted && current === owner && owner.active === batch
-        && !owner.life.signal.aborted && surfaceBounds(element!) !== null;
+      const signal = paste?.life.signal ?? owner.life.signal;
+      const guard = () => mounted && current === owner && owner.active === batch && !signal.aborted
+        && surfaceBounds(element!) !== null && (!paste || (owner.pasteFocus === paste && pastedIntoComposer()));
       owner.active = batch;
-      if (!callback.current({ scope: owner.scope, dropIds: Array.from({ length: batch.total }, (_, index) => batch.tokens.get(index)!),
-        current: guard, signal: owner.life.signal, cancel: () => release(owner), discard: () => discard(batch.batchId),
+      if (!callback.current({ scope: owner.scope, source: paste ? "paste" : "drop", dropIds: Array.from({ length: notice.total }, (_, index) => batch.tokens.get(index)!),
+        current: guard, signal, cancel: () => release(owner), discard: () => discard(notice.batchId),
         done: () => { if (owner.active === batch) owner.active = null; } })) {
-        discard(batch.batchId);
+        discard(notice.batchId);
         owner.active = null;
       }
     }
@@ -143,6 +178,11 @@ export function useNativeFileDrop({ desktop, composer, historyDropSurface, threa
     view.visualViewport?.addEventListener("resize", updateWindow);
     view.addEventListener("scroll", updateGeometry, true);
     document.addEventListener("visibilitychange", updateGeometry);
+    document.addEventListener("visibilitychange", updatePasteFocus);
+    textarea?.addEventListener("focus", updatePasteFocus);
+    textarea?.addEventListener("blur", blurPasteFocus);
+    view.addEventListener("focus", updatePasteFocus);
+    view.addEventListener("blur", blurPasteFocus);
     void desktop.listen(receive).then(unlisten => {
       if (!mounted) { unlisten(); return; }
       stop = unlisten;
@@ -157,11 +197,16 @@ export function useNativeFileDrop({ desktop, composer, historyDropSurface, threa
       view.visualViewport?.removeEventListener("resize", updateWindow);
       view.removeEventListener("scroll", updateGeometry, true);
       document.removeEventListener("visibilitychange", updateGeometry);
+      document.removeEventListener("visibilitychange", updatePasteFocus);
+      textarea?.removeEventListener("focus", updatePasteFocus);
+      textarea?.removeEventListener("blur", blurPasteFocus);
+      view.removeEventListener("focus", updatePasteFocus);
+      view.removeEventListener("blur", blurPasteFocus);
       stop?.();
       if (current) release(current);
     }
     installed.current = dispose;
     return () => { if (installed.current === dispose) installed.current = null; dispose(); };
-  }, [composer, historyDropSurface, desktop, epoch, sessionId, thread.accountId, thread.chatId, thread.topicId]);
+  }, [composer, pasteTarget, historyDropSurface, desktop, epoch, sessionId, thread.accountId, thread.chatId, thread.topicId]);
   return invalidate;
 }

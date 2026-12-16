@@ -1211,7 +1211,7 @@ export const featureMessages = {
   "Checking history and outbox…": { en: "Checking history and outbox…", ru: "Проверка истории и очереди…" },
   "Checking saved file…": { en: "Checking saved file…", ru: "Проверка сохранённого файла…" },
   "Choices that will be removed": { en: "Choices that will be removed", ru: "Реакции, которые будут удалены" },
-  "Stopped requesting dropped files. Check the prepared files.": { en: "Stopped requesting dropped files. Check the prepared files.", ru: "Запросы на добавление файлов остановлены. Проверьте подготовленные файлы." },
+  "Stopped preparing files. Check the prepared files.": { en: "Stopped preparing files. Check the prepared files.", ru: "Запросы на добавление файлов остановлены. Проверьте подготовленные файлы." },
   "Drop files into the message composer.": { en: "Drop files into the message composer.", ru: "Перетащите файлы в поле сообщения." },
   "Paste or drop files into the message composer.": { en: "Paste or drop files into the message composer.", ru: "Вставьте или перетащите файлы в поле сообщения." },
   "Preparing pasted file {current} of {total}…": { en: "Preparing pasted file {current} of {total}…", ru: "Подготовка вставленного файла {current} из {total}…" },

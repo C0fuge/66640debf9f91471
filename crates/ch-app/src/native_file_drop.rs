@@ -1,4 +1,4 @@
-//! A local desktop drop grants only one file inspection for the mounted composer.
+//! A local attachment gesture grants one file inspection for the mounted composer.
 use crate::{
     App,
     ingress::DropAuthority,
@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 const MAX_FILES: usize = 10;
 const MAX_POINT: f64 = 32768.0;
 const DROP_LIFETIME: Duration = Duration::from_secs(30);
+const PASTE_READ_LIFETIME: Duration = Duration::from_secs(3);
 const MAX_SEQUENCE: u64 = (1 << 53) - 1;
 
 #[derive(Clone, Copy, Deserialize)]
@@ -49,8 +50,46 @@ pub struct NativeDropNotice {
     batch_id: String,
     index: usize,
     total: usize,
-    x: f64,
-    y: f64,
+    #[serde(flatten)]
+    gesture: NativeGesture,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(untagged)]
+enum NativeGesture {
+    Drop {
+        x: f64,
+        y: f64,
+    },
+    Paste {
+        #[serde(rename = "pasteFocusId")]
+        focus: String,
+    },
+}
+impl NativeGesture {
+    fn within(&self, bounds: NativeDropBounds) -> bool {
+        match self {
+            Self::Drop { x, y } => bounds.contains(*x, *y),
+            Self::Paste { .. } => true,
+        }
+    }
+}
+
+struct PasteFocus {
+    id: String,
+    life: CancellationToken,
+}
+
+/// A pending clipboard read owns the exact composer focus and clipboard generation.
+pub struct NativePasteActivation {
+    focus: String,
+    authority: Arc<DropAuthority>,
+    expires: Instant,
+}
+impl NativePasteActivation {
+    pub fn live(&self) -> bool {
+        self.authority.live() && Instant::now() < self.expires
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -65,13 +104,14 @@ struct Armed {
     bounds: NativeDropBounds,
     life: CancellationToken,
     authority: Option<Arc<DropAuthority>>,
+    paste_focus: Option<PasteFocus>,
 }
 struct CapturedBatch {
     id: String,
     files: VecDeque<(String, PathBuf)>,
     offer_expires_at: Option<Instant>,
-    x: f64,
-    y: f64,
+    gesture: NativeGesture,
+    paste_authority: Option<Arc<DropAuthority>>,
 }
 impl CapturedBatch {
     fn take(&mut self, id: &str) -> Option<PathBuf> {
@@ -90,6 +130,7 @@ impl CapturedBatch {
 struct State {
     document: Option<String>,
     sequence: u64,
+    paste_sequence: u64,
     armed: Option<Armed>,
     dragging: bool,
     pending: Option<CapturedBatch>,
@@ -103,12 +144,13 @@ impl State {
         self.pending = None;
     }
     fn prune(&mut self, now: Instant) {
-        if self
-            .pending
-            .as_ref()
-            .and_then(|batch| batch.offer_expires_at)
-            .is_some_and(|expires| expires <= now)
-        {
+        if self.pending.as_ref().is_some_and(|batch| {
+            batch.offer_expires_at.is_some_and(|expires| expires <= now)
+                || batch
+                    .paste_authority
+                    .as_ref()
+                    .is_some_and(|authority| !authority.live())
+        }) {
             self.pending = None;
         }
         if self
@@ -133,6 +175,7 @@ impl NativeDrops {
         if new_document {
             state.document = None;
             state.sequence = 0;
+            state.paste_sequence = 0;
         }
     }
     fn disarm(&self, document: &str, view: &str, sequence: u64) -> bool {
@@ -166,13 +209,30 @@ impl NativeDrops {
     fn capture(&self, paths: &[PathBuf], x: f64, y: f64, now: Instant) -> Vec<NativeDropNotice> {
         let mut state = self.state();
         state.prune(now);
-        if !std::mem::take(&mut state.dragging) || paths.is_empty() || paths.len() > MAX_FILES {
+        if !std::mem::take(&mut state.dragging) {
             return vec![];
         }
         let Some(armed) = &state.armed else {
             return vec![];
         };
-        if !armed.bounds.contains(x, y)
+        let gesture = NativeGesture::Drop { x, y };
+        if !gesture.within(armed.bounds) {
+            return vec![];
+        }
+        Self::offer(&mut state, paths, gesture, None, now)
+    }
+    fn offer(
+        state: &mut State,
+        paths: &[PathBuf],
+        gesture: NativeGesture,
+        paste_authority: Option<Arc<DropAuthority>>,
+        now: Instant,
+    ) -> Vec<NativeDropNotice> {
+        let Some(armed) = &state.armed else {
+            return vec![];
+        };
+        if paths.is_empty()
+            || paths.len() > MAX_FILES
             || paths
                 .iter()
                 .any(|path| !path.is_absolute() || path.as_os_str().as_encoded_bytes().len() > 4096)
@@ -211,16 +271,15 @@ impl NativeDrops {
                 batch_id: batch_id.clone(),
                 index,
                 total: paths.len(),
-                x,
-                y,
+                gesture: gesture.clone(),
             });
         }
         state.pending = Some(CapturedBatch {
             id: batch_id,
             files,
             offer_expires_at: Some(now + DROP_LIFETIME),
-            x,
-            y,
+            gesture,
+            paste_authority,
         });
         notices
     }
@@ -229,10 +288,12 @@ impl NativeDrops {
         state.prune(now);
         let armed = state.armed.as_ref().filter(|armed| &armed.scope == scope)?;
         let bounds = armed.bounds;
-        let authority = armed.authority.clone()?;
-        let batch = state.pending.as_mut().filter(|batch| {
-            batch.offer_expires_at.is_none() || bounds.contains(batch.x, batch.y)
-        })?;
+        let drop_authority = armed.authority.clone()?;
+        let batch = state
+            .pending
+            .as_mut()
+            .filter(|batch| batch.offer_expires_at.is_none() || batch.gesture.within(bounds))?;
+        let authority = batch.paste_authority.clone().unwrap_or(drop_authority);
         let path = batch.take(id)?;
         if batch.files.is_empty() {
             state.pending = None;
@@ -301,7 +362,7 @@ impl App {
             {
                 armed.bounds = bounds;
                 if state.pending.as_ref().is_some_and(|batch| {
-                    batch.offer_expires_at.is_some() && !bounds.contains(batch.x, batch.y)
+                    batch.offer_expires_at.is_some() && !batch.gesture.within(bounds)
                 }) {
                     state.pending = None;
                 }
@@ -314,6 +375,7 @@ impl App {
                 bounds,
                 life: life.clone(),
                 authority: None,
+                paste_focus: None,
             });
             life
         };
@@ -336,6 +398,107 @@ impl App {
     }
     pub fn disarm_native_file_drop(&self, document: &str, view: &str, sequence: u64) -> bool {
         crate::ingress::valid_id(view) && self.native_file_drop.disarm(document, view, sequence)
+    }
+    pub fn set_native_file_paste_focus(
+        &self,
+        document: &str,
+        view: &str,
+        sequence: u64,
+        focus: Option<String>,
+    ) -> bool {
+        let mut state = self.native_file_drop.state();
+        if state.document.as_deref() != Some(document)
+            || sequence <= state.paste_sequence
+            || sequence > MAX_SEQUENCE
+            || focus
+                .as_deref()
+                .is_some_and(|id| !crate::ingress::valid_id(id))
+        {
+            return false;
+        }
+        state.paste_sequence = sequence;
+        let Some(armed) = &mut state.armed else {
+            return false;
+        };
+        if armed.scope.view != view {
+            return false;
+        }
+        if armed
+            .paste_focus
+            .as_ref()
+            .map(|current| current.id.as_str())
+            == focus.as_deref()
+        {
+            return true;
+        }
+        if let Some(previous) = armed.paste_focus.take() {
+            previous.life.cancel();
+        }
+        if let Some(id) = focus {
+            if self.app_lock.is_locked()
+                || self.stop.is_cancelled()
+                || self.core.storage_failed()
+                || !armed
+                    .authority
+                    .as_ref()
+                    .is_some_and(|authority| authority.live())
+            {
+                return false;
+            }
+            armed.paste_focus = Some(PasteFocus {
+                id,
+                life: armed.life.child_token(),
+            });
+        }
+        true
+    }
+    /// Called only by the native keyboard handler, never through an invoke command.
+    pub fn begin_native_file_paste(
+        &self,
+        clipboard: CancellationToken,
+    ) -> Option<NativePasteActivation> {
+        if self.app_lock.is_locked() || self.stop.is_cancelled() || self.core.storage_failed() {
+            return None;
+        }
+        let now = Instant::now();
+        let mut state = self.native_file_drop.state();
+        state.prune(now);
+        let armed = state.armed.as_ref()?;
+        let focus = armed.paste_focus.as_ref()?;
+        Some(NativePasteActivation {
+            focus: focus.id.clone(),
+            expires: now + PASTE_READ_LIFETIME,
+            authority: armed
+                .authority
+                .as_ref()?
+                .for_paste(focus.life.child_token(), clipboard),
+        })
+    }
+    /// Complete a single original paste read. No renderer-supplied path is accepted.
+    pub fn capture_native_file_paste(
+        &self,
+        activation: NativePasteActivation,
+        paths: &[PathBuf],
+    ) -> Vec<NativeDropNotice> {
+        let now = Instant::now();
+        let mut state = self.native_file_drop.state();
+        state.prune(now);
+        if !activation.live()
+            || self.app_lock.is_locked()
+            || self.stop.is_cancelled()
+            || self.core.storage_failed()
+        {
+            return vec![];
+        }
+        NativeDrops::offer(
+            &mut state,
+            paths,
+            NativeGesture::Paste {
+                focus: activation.focus,
+            },
+            Some(activation.authority),
+            now,
+        )
     }
     pub fn discard_native_file_drop_batch(&self, document: &str, view: &str, batch: &str) -> bool {
         let mut state = self.native_file_drop.state();
@@ -431,8 +594,8 @@ mod tests {
                 ("b".into(), PathBuf::from("/synthetic/b.txt")),
             ]),
             offer_expires_at: Some(expires),
-            x: 25.0,
-            y: 40.0,
+            gesture: NativeGesture::Drop { x: 25.0, y: 40.0 },
+            paste_authority: None,
         };
         let mut state = State {
             pending: Some(batch()),

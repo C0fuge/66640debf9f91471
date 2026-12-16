@@ -30,6 +30,7 @@ try {
   const stages = () => requests("stage_native_file_drop");
   const emit = notice => page.evaluate(value => window.fileFixture.emitNative(value), notice);
   const finish = () => page.evaluate(() => window.fileFixture.finishNative());
+  const pasteFocus = () => page.evaluate(() => window.fileFixture.nativePasteFocus());
   const waitStages = count => page.waitForFunction(count =>
     window.fileFixture.nativeCommands().filter(entry => entry.command === "stage_native_file_drop").length === count, count);
   const waitIdle = () => page.waitForFunction(() => window.fileFixture.nativeArmed()
@@ -212,8 +213,56 @@ try {
   assert.equal((await calls("beginFileImport")).length, 1);
   assert.equal((await stages()).length, 1);
 
+  await page.goto(new URL("?import&nativeDrop", base).href);
+  await open();
+  const draft = "file:///synthetic/plain%20text.txt";
+  await field.focus();
+  await page.waitForFunction(() => window.fileFixture.nativePasteFocus());
+  await page.evaluate(text => navigator.clipboard.writeText(text), draft);
+  await page.keyboard.press("Control+v");
+  assert.equal(await field.inputValue(), draft);
+  assert.deepEqual(await stages(), []);
+  assert.deepEqual(await calls("beginFileImport"), []);
+
+  const originalFocus = await pasteFocus();
+  await field.blur();
+  await page.waitForFunction(() => window.fileFixture.nativePasteFocus() === null);
+  await field.focus();
+  await page.waitForFunction(id => window.fileFixture.nativePasteFocus() && window.fileFixture.nativePasteFocus() !== id, originalFocus);
+  const pasteView = await currentArm();
+  const offer = (focus, batch, total = 1) => Array.from({ length: total }, (_, index) => ({
+    viewId: pasteView.viewId, pasteFocusId: focus, batchId: id(batch), dropId: id(batch * 16 + index + 900), total, index,
+  }));
+  const [stale] = offer(originalFocus, 30);
+  await emit(stale);
+  assert.ok((await requests("discard_native_file_drop_batch")).some(call => call.batchId === stale.batchId));
+  assert.deepEqual(await stages(), []);
+
+  await page.evaluate(() => window.fileFixture.holdNative());
+  const pasted = offer(await pasteFocus(), 31, 2);
+  for (const notice of pasted) await emit(notice);
+  await page.waitForFunction(() => window.fileFixture.nativeHeld());
+  await status("Preparing pasted file 1 of 2…").waitFor();
+  await field.blur();
+  await page.waitForFunction(() => window.fileFixture.nativePasteFocus() === null);
+  await page.evaluate(() => window.fileFixture.releaseNative());
+  await status("Stopped preparing files. Check the prepared files.").waitFor();
+  assert.deepEqual((await stages()).map(stage => stage.dropId), [pasted[0].dropId]);
+
+  await waitIdle();
+  await field.focus();
+  await page.waitForFunction(() => window.fileFixture.nativePasteFocus());
+  const [accepted] = offer(await pasteFocus(), 32);
+  await emit(accepted);
+  await waitStages(2);
+  await finish();
+  await status("Files prepared. Review them before sending.").waitFor();
+  assert.equal(await field.inputValue(), draft);
+  assert.deepEqual((await stages()).map(stage => stage.dropId), [pasted[0].dropId, accepted.dropId]);
+  assert.deepEqual(await calls("enqueueFile"), []);
+
   assert.deepEqual(errors, []);
-  console.log("Native main-webview file-drop adapter, hit fencing, ordered receipts and cancellation passed Chromium.");
+  console.log("Native main-webview attachment offers, drop hits, paste focus, and ordered receipt cancellation passed Chromium.");
 } finally {
   await browser?.close();
   await server.close();

@@ -30,7 +30,7 @@ tags belong to the person linked to those chats.
 | Inbound composing indicators | Show received composing actions in the correct account and chat for at most six seconds from receipt. A Telegram group row names its latest composing member when the same account has that name saved. The open thread shows only its exact topic. Telegram can cancel an individual person's indicator. MAX uses its original chat-level typing event. Streamer mode uses generic labels. The view sends no status updates. |
 | Composer send keys | Keep Enter as the default send key. Save the Ctrl+Enter-only mode and verify plain Enter inserts a line break until the setting is changed again. |
 | Composer suggestions | Complete Unicode emoji from legacy shortcodes. Complete public usernames from the exact selected group when its connector supports mentions. Telegram can also link a member without a public username by their original user ID. Open the linked user’s profile from the saved timeline message. Preserve draft formatting and only suggest public handles in streamer mode. |
-| Composer file input | Paste an image or file into the editor, or drop files over the editor or message history. Prepare files in order in the original conversation and wait for an explicit send. Stop pending files on conversation change and allow review of any files already prepared. |
+| Composer file input | Paste an image, or use Ctrl+V in the focused Linux editor to prepare local files copied by a file manager as `text/uri-list` or `x-special/gnome-copied-files`. Drag files over the editor or message history. Prepare files in order in the original conversation and wait for an explicit send. Stop pending files on conversation change and allow review of any files already prepared. |
 | Voice recording | Record with the microphone, stop and listen, then explicitly send a native voice message in the original Telegram or MAX chat. Preserve the selected reply, stop recording when the chat or connection changes, and keep an unconfirmed send visible in the original chat after remount. |
 | Round-video recording | Record square camera footage with microphone audio in the desktop recording view, watch the round preview, and explicitly send a native video note in the original Telegram or MAX chat. Cap the video at one minute. Require the local AVC/AAC recorder and free all tracks after stop, cancel or a scope change. |
 | Send text silently | Send one text message or reply without sound when the current connector advertises support. Keep the one-shot setting in the admitted outbox item and retain the draft if admission cannot be confirmed. |
@@ -47,16 +47,17 @@ tags belong to the person linked to those chats.
 | Desktop notification policy | Apply global quiet hours and the optional exception for verified incoming mentions or replies. A separate silent category still suppresses sound when the mention bypasses another category's suppression. Toggle direct, group and channel notifications independently. An explicit per-chat opt-in still respects quiet hours. |
 | Desktop notification exceptions | Choose the general setting, always notify, or never notify in the original chat's options. Review and edit the same modes under Settings → Notifications → Exceptions. Keep the platform mute and custom sound on mode changes. Reject a saved form for a replaced chat. |
 | Settings search | Find available settings by English or Russian labels and keywords. Jump to the original section or field with the mouse or keyboard while retaining pending edits. |
+| Desktop window shortcuts | With the Linux window focused, minimize with Ctrl+M and quit with Ctrl+Q, including when close-to-tray is enabled. Closing the window still hides it when the tray is available. |
 | Desktop bundle | Install a verified Linux bundle into the user menu, update without replacing the active release before setup succeeds, opt into autostart, and uninstall while preserving application data. |
 
 ## Remaining legacy workflows
 
 | Area | Work to verify or complete from the old UI |
 |---|---|
-| Composer and message actions | File-manager clipboard formats, scheduled attachments and management of formatted or link-preview entries in the Telegram queue, and forwarding a selection of messages. |
+| Composer and message actions | File-manager paste through the native context menu, scheduled attachments and management of formatted or link-preview entries in the Telegram queue, and forwarding a selection of messages. |
 | Media | Uncached media loading, a persistent player outside the current viewer, and per-chat-kind download policies. |
 | Desktop and privacy | Per-chat notification sounds and notification reply and mark-read actions. Review passcode, tray, activity history and cache controls against the old workflows. |
-| Appearance and installation | Per-chat wallpaper, desktop shortcuts Ctrl+M (minimize) and Ctrl+Q (quit), and a standalone AppImage. |
+| Appearance and installation | Per-chat wallpaper and a standalone AppImage. |
 | Transition | Verify backups and an offline import from the owner's actual data. Confirm the remote identities before rebinding archived conversations. Test sign-in, sync, send and notifications on both actual accounts. |
 
 Keep the old app and its sessions available during the transition. A passing

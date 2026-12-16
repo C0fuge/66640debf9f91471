@@ -75,10 +75,11 @@ function StageRow({ client, stage, access, restricted, busy, mutate, album }: {
   </li>;
 }
 
-export function FileComposer({ client, chat, reply, importEnabled = false, importInput, nativeDropEnabled, composer, historyDropSurface, onActivity,
+export function FileComposer({ client, chat, reply, importEnabled = false, importInput, nativeDropEnabled, composer, pasteTarget, historyDropSurface, onActivity,
   blocked = false, onRecordingSession }: {
   client: CoreClient; chat: ChatSummary; reply?: ReplySelection | null; importEnabled?: boolean; importInput?: RefObject<FileImportInput | null>;
-  nativeDropEnabled?: boolean; composer?: RefObject<HTMLElement | null>; historyDropSurface?: RefObject<HTMLElement | null>;
+  nativeDropEnabled?: boolean; composer?: RefObject<HTMLElement | null>; pasteTarget?: RefObject<HTMLTextAreaElement | null>;
+  historyDropSurface?: RefObject<HTMLElement | null>;
   onActivity?: (active: boolean) => void;
   blocked?: boolean;
   onRecordingSession?: (sessionId: string | null) => void;
@@ -99,7 +100,7 @@ export function FileComposer({ client, chat, reply, importEnabled = false, impor
     && threadId(activeImport.thread) === threadId(thread) ? activeImport : null;
   const nativeChanges = useMemo(nativeDropChanges, [client, thread.accountId, thread.chatId, thread.topicId]);
   const nativeRun = useRef<NativeDropOffer | null>(null);
-  const [nativeProgress, setNativeProgress] = useState<{ source: "drop"; position: number; total: number; cancelling: boolean } | null>(null);
+  const [nativeProgress, setNativeProgress] = useState<{ source: "paste" | "drop"; position: number; total: number; cancelling: boolean } | null>(null);
   const progress = ownImport ?? nativeProgress;
   const importEpoch = useRef(0);
   const [observedImport, setObservedImport] = useState(-1);
@@ -197,7 +198,7 @@ export function FileComposer({ client, chat, reply, importEnabled = false, impor
     && reads.subscribed && observedImport === importEpoch.current;
   const nativeCurrent = useRef({ ready: nativeReady, sessionId: page?.sessionId });
   useLayoutEffect(() => { nativeCurrent.current = { ready: nativeReady, sessionId: page?.sessionId }; }, [nativeReady, page?.sessionId]);
-  const invalidateNativeDrop = useNativeFileDrop({ desktop: client.nativeFileDrop, composer, historyDropSurface, thread, epoch: observedImport,
+  const invalidateNativeDrop = useNativeFileDrop({ desktop: client.nativeFileDrop, composer, pasteTarget, historyDropSurface, thread, epoch: observedImport,
     sessionId: nativeReady ? page?.sessionId ?? null : null, onOffer: receiveNative });
 
   function receiveNative(offer: NativeDropOffer) {
@@ -214,7 +215,7 @@ export function FileComposer({ client, chat, reply, importEnabled = false, impor
       try {
         const result = await stageNativeBatch(client, offer, nativeChanges, () => active() && nativeCurrent.current.ready === true
           && nativeCurrent.current.sessionId === offer.scope.sessionId && epoch === importEpoch.current, position => {
-          setNativeProgress({ source: "drop", position, total: offer.dropIds.length, cancelling: false });
+          setNativeProgress({ source: offer.source, position, total: offer.dropIds.length, cancelling: false });
         });
         if (active()) setImportNotice(result);
       } finally {
@@ -318,7 +319,7 @@ export function FileComposer({ client, chat, reply, importEnabled = false, impor
       {importNotice && <div className="composer-status" role="status">
         <p>{t(importNotice.status === "ready" ? "Files prepared. Review them before sending."
           : importNotice.status === "cancelled" ? "File import cancelled."
-            : importNotice.status === "stopped" ? "Stopped requesting dropped files. Check the prepared files." : importNotice.status === "unknown"
+            : importNotice.status === "stopped" ? "Stopped preparing files. Check the prepared files." : importNotice.status === "unknown"
             ? "File import could not be confirmed. Check the prepared files before importing again." : "Could not import the file.")}</p>
         {importNotice.status !== "ready" && importNotice.completed > 0 && <p>{t("Previously prepared files are still available for review.")}</p>}
       </div>}

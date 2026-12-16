@@ -86,11 +86,10 @@ impl Fixture {
             .unwrap()
     }
     fn trace(&self) -> Vec<Value> {
-        fs::read_to_string(self.dir.path().join("events.jsonl"))
-            .unwrap_or_default()
-            .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
-            .collect()
+        let contents = fs::read_to_string(self.dir.path().join("events.jsonl")).unwrap_or_default();
+        // The peer can still be appending the last record during this read.
+        let complete = contents.rsplit_once('\n').map_or("", |(lines, _)| lines);
+        complete.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
     }
     fn count(&self, method: &str) -> usize {
         self.trace()
