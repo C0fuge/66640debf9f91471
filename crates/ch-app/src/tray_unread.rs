@@ -16,7 +16,7 @@ impl App {
             let (count, next_expiry) =
                 unread(db.conn(), settings.count_muted, now).map_err(ch_db::Error::from)?;
             Ok((
-                count,
+                u64::from(count),
                 next_expiry.map(|expiry| Duration::from_millis(expiry.saturating_sub(now) as u64)),
             ))
         })
@@ -29,7 +29,7 @@ fn unread(
     conn: &Connection,
     count_muted: bool,
     now: i64,
-) -> ch_db::rusqlite::Result<(u64, Option<i64>)> {
+) -> ch_db::rusqlite::Result<(u8, Option<i64>)> {
     // total() cannot overflow SQLite's integer accumulator. All values in
     // the displayed range are exact, and larger totals are displayed as 99+.
     conn.prepare_cached(
