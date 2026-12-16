@@ -1,16 +1,17 @@
 import { useLocale, translate, type Locale } from "../../i18n";
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { ChatSummary, CoreChange, CoreClient, FileStage, FileStagePage, Inventory, ReplySelection } from "../../core";
+import type { ComposerDraftReply } from "../../core/composerDraft";
 import { useNativeFileDrop, type NativeDropOffer } from "./useNativeFileDrop";
 import { nativeDropBusy, nativeDropChanges, stageNativeBatch, type NativeDropResult } from "./nativeDropTransfer";
-import { fileImportAvailable, recordingStageKind, validFileImportName } from "../../core/fileImport";
+import { fileImportAvailable, recordingStageKind, validFileImportName, validSentAlbumReceipt } from "../../core/fileImport";
 import { validSchedulePlan } from "../../core/textSchedule";
 import { fileImportQueue, maxFilesPerImport, type FileImportInput, type FileImportSource } from "./fileImport";
-import { PlannedSendTime, ScheduleSendDialog } from "./ScheduleTextDialog";
+import { PlannedSendTime, ScheduledReplyPreview, ScheduleSendDialog } from "./ScheduleTextDialog";
 import { failureText, threadId } from "../thread/shared";
 import { useAccountReads } from "../thread/useAccountReads";
 import { changeFile, fileAccess, fileAction, fileDraft, fileInProgress, invalidatesFileScheduleReview, isAlbumStage, isFileStagePage, learnFilePage,
-  pendingFileStarts, rememberFileDraft, reviewOldFileIntent, selectFile, stageNotice, validCaption, type FileSend } from "./fileIngress";
+  pendingFileStarts, rememberFileDraft, reviewOldFileIntent, scheduleStagedAlbum, selectFile, stageNotice, validCaption, type FileSend } from "./fileIngress";
 
 const labels: Record<FileStage["state"], string> = { choosing: "Choosing file…", copying: "Copying file…", ready: "Ready to send",
   verifying: "Checking saved file…", enqueuing: "Adding to outbox…", enqueued: "Added to outbox", admissionUnknown: "Admission unconfirmed",
@@ -21,17 +22,25 @@ function size(n: string | null, locale: Locale) {
 }
 type Access = ReturnType<typeof fileAccess>;
 interface AlbumDraft { pageKey: string; ids: string[]; caption: string; silent: boolean; replyTo: ReplySelection | null }
+interface AlbumScheduleReview { client: CoreClient; epoch: number; draft: AlbumDraft; stages: FileStage[]; reply: ComposerDraftReply | null }
+interface AlbumScheduleStatus { confirmed: boolean; scheduleAt: string; sessionId: string; stageIds: string[] }
+const albumScheduleUnknown = "Could not confirm album scheduling. Check Scheduled Messages before sending again.";
 function sameReply(a: ReplySelection, b: ReplySelection) {
   return a.messageId === b.messageId && a.rowKey === b.rowKey
     && a.ownerContext.accountId === b.ownerContext.accountId && a.ownerContext.sessionId === b.ownerContext.sessionId
     && a.ownerContext.contextToken === b.ownerContext.contextToken;
 }
 
+function samePreparedFile(a: FileStage, b: FileStage) {
+  return a.stageId === b.stageId && a.sessionId === b.sessionId && a.requestKey === b.requestKey
+    && a.name === b.name && a.bytes === b.bytes && a.format === b.format && threadId(a.thread) === threadId(b.thread);
+}
 
-function StageRow({ client, stage, access, restricted, busy, mutate, album, schedule }: {
+function StageRow({ client, stage, access, restricted, busy, mutate, album, schedule, albumSchedule }: {
   client: CoreClient; stage: FileStage; access: Access; restricted: boolean; busy: boolean;
   album?: { checked: boolean; full: boolean; toggle(): void };
   schedule: { available: boolean; epoch: number; title: string };
+  albumSchedule?: AlbumScheduleStatus;
   mutate: (stage: FileStage, kind: "send" | "cancel", intent?: FileSend & { scheduleAt?: string }, reviewEpoch?: number) => void;
 }) {
   const { t, renderNotice, locale } = useLocale();
@@ -52,25 +61,27 @@ function StageRow({ client, stage, access, restricted, busy, mutate, album, sche
     && (!draft.asFile || access.asFile) && (!draft.spoiler || access.spoiler) && (!draft.silent || access.silent);
   const canSchedule = send && access.schedule && schedule.available && !draft.silent;
   const currentReview = review && review.client === client && review.epoch === schedule.epoch && review.draft === draft
-    && review.stage.name === stage.name && review.stage.bytes === stage.bytes && review.stage.format === stage.format
-    && review.stage.requestKey === stage.requestKey && editable && !restricted && access.schedule;
+    && samePreparedFile(review.stage, stage) && editable && !restricted && access.schedule;
   useLayoutEffect(() => { if (review && !currentReview) setReview(null); }, [review, currentReview]);
   function closeSchedule() {
     setReview(null);
     requestAnimationFrame(() => { if (scheduleButton.current?.isConnected) scheduleButton.current.focus(); });
   }
   const canCancel = ["choosing", "copying", "ready", "verifying", "albumSent"].includes(stage.state) && !action?.pending
-    && action?.kind !== "cancel" && (action?.scheduleAt === undefined || action.acknowledged === true);
+    && (!action || action.kind === "send" && (action.scheduleAt === undefined || action.acknowledged === true));
   const notice = stageNotice(stage);
+  const status = albumSchedule?.confirmed && stage.state === "albumSent" ? "Album scheduled" : labels[stage.state];
   return <li className="composer-file-stage">
-    <div className="composer-outbox-row"><strong>{recording === "voice" ? t("Voice recording") : recording === "video_note" ? t("Round video recording") : stage.name ?? t("Selected file")}</strong><span>{renderNotice(labels[stage.state])}</span></div>
+    <div className="composer-outbox-row"><strong>{recording === "voice" ? t("Voice recording") : recording === "video_note" ? t("Round video recording") : stage.name ?? t("Selected file")}</strong><span>{renderNotice(status)}</span></div>
     {stage.bytes !== null && <div className="composer-file-meta">{size(stage.bytes, locale)}
       {stage.format !== null && <span> · {stage.format === "other" ? t("File") : t("{format} header", { format: stage.format.toUpperCase() })}</span>}</div>}
     {stage.state === "copying" && <div className="composer-status">{stage.copiedBytes === null ? t("Copy progress unavailable.") : stage.bytes === null ? t("Copied {done}", { done: size(stage.copiedBytes, locale) }) : t("Copied {done} of {total}", { done: size(stage.copiedBytes, locale), total: size(stage.bytes, locale) })}</div>}
-    {notice && <div className="composer-warning" role="status">{renderNotice(notice)}</div>}
-    {action?.scheduleAt && <div className="composer-file-meta">{t("Scheduled for")} <PlannedSendTime scheduleAt={action.scheduleAt} /></div>}
-    {action && !action.pending && !action.acknowledged && <div className="composer-warning" role="status">
-      {action.kind === "send" ? t("The send request could not be confirmed. Reload file status; it will not be repeated automatically.") : t("The cancel request could not be confirmed. Reload file status; it will not be repeated automatically.")}
+    {notice && !(albumSchedule && stage.state === "albumUnknown") && <div className="composer-warning" role="status">{renderNotice(notice)}</div>}
+    {action?.scheduleAt && !albumSchedule && <div className="composer-file-meta">{t("Scheduled for")} <PlannedSendTime scheduleAt={action.scheduleAt} /></div>}
+    {action && !action.pending && !action.acknowledged && !albumSchedule && <div className="composer-warning" role="status">
+      {action.kind === "scheduleAlbum" ? t(albumScheduleUnknown) : action.kind === "send"
+        ? t("The send request could not be confirmed. Reload file status; it will not be repeated automatically.")
+        : t("The cancel request could not be confirmed. Reload file status; it will not be repeated automatically.")}
     </div>}
     {draftError && <div className="composer-warning" role="alert">{renderNotice(draftError)}</div>}
     {album && stage.state === "ready" && <label><input type="checkbox" checked={album.checked}
@@ -109,7 +120,7 @@ function StageRow({ client, stage, access, restricted, busy, mutate, album, sche
 
 export function FileComposer({ client, chat, reply, importEnabled = false, importInput, nativeDropEnabled, composer, pasteTarget, historyDropSurface, onActivity,
   blocked = false, onRecordingSession }: {
-  client: CoreClient; chat: ChatSummary; reply?: ReplySelection | null; importEnabled?: boolean; importInput?: RefObject<FileImportInput | null>;
+  client: CoreClient; chat: ChatSummary; reply?: ComposerDraftReply | null; importEnabled?: boolean; importInput?: RefObject<FileImportInput | null>;
   nativeDropEnabled?: boolean; composer?: RefObject<HTMLElement | null>; pasteTarget?: RefObject<HTMLTextAreaElement | null>;
   historyDropSurface?: RefObject<HTMLElement | null>;
   onActivity?: (active: boolean) => void;
@@ -123,6 +134,9 @@ export function FileComposer({ client, chat, reply, importEnabled = false, impor
   const [notice, setNotice] = useState<string | null>(null);
   const [, changed] = useState(0);
   const [album, setAlbum] = useState<AlbumDraft | null>(null);
+  const [albumReview, setAlbumReview] = useState<AlbumScheduleReview | null>(null);
+  const [albumSchedule, setAlbumSchedule] = useState<AlbumScheduleStatus | null>(null);
+  const albumScheduleButton = useRef<HTMLButtonElement>(null);
   const sending = useRef(false);
   const cursor = useRef<string | null>(null);
   const { thread } = chat;
@@ -188,11 +202,30 @@ export function FileComposer({ client, chat, reply, importEnabled = false, impor
   const starts = pendingFileStarts(client, thread);
   const pageKey = page ? JSON.stringify([page.sessionId, threadId(thread), cursor.current]) : "";
   const albumDraft = album?.pageKey === pageKey ? album : null;
-  const albumIds = (albumDraft?.ids ?? []).filter(id => page?.items.some(stage => stage.stageId === id && stage.state === "ready" && isAlbumStage(stage, access.albumPlugin, access.albumVideo)));
-  const albumAvailable = !!client.sendStagedAlbum && page !== null && (access.canChoose || access.canImport && importEnabled || nativeDropEnabled && !!client.nativeFileDrop)
+  const albumStages = (albumDraft?.ids ?? []).flatMap(id => {
+    const stage = page?.items.find(stage => stage.stageId === id && stage.state === "ready" && isAlbumStage(stage, access.albumPlugin, access.albumVideo));
+    return stage ? [stage] : [];
+  });
+  const albumIds = albumStages.map(stage => stage.stageId);
+  const albumAvailable = !!client.sendStagedAlbum && page !== null && (access.canChoose || access.canImport && importEnabled || nativeDropEnabled === true && !!client.nativeFileDrop)
     && access.canSend && access.albumMax !== null;
   const albumReply = albumDraft?.replyTo;
   const staleAlbumReply = !!albumReply && (!access.albumReply || !reply || !sameReply(albumReply, reply));
+  const canSendAlbum = !blocked && albumAvailable && !reads.busy && reads.subscribed && chat.canPost !== false
+    && albumIds.length >= 2 && albumIds.length <= (access.albumMax ?? 0) && validCaption(albumDraft?.caption ?? "")
+    && (!albumDraft?.silent || access.silentAlbum) && !staleAlbumReply;
+  const canScheduleAlbum = canSendAlbum && scheduleAvailable && access.scheduleAlbum && !albumDraft?.silent
+    && albumStages.every(stage => !fileAction(client, stage) && stage.bytes !== null && BigInt(stage.bytes) <= BigInt(access.maxBytes ?? 0));
+  const currentAlbumReview = albumReview && albumReview.client === client && albumReview.epoch === scheduleEpoch.current
+    && albumReview.draft === albumDraft && albumAvailable && access.scheduleAlbum && !staleAlbumReply && chat.canPost !== false
+    && (!albumReview.reply || albumReview.reply.preview === reply?.preview && albumReview.reply.previewLabel === reply.previewLabel)
+    && albumReview.stages.length === albumStages.length && albumReview.stages.every((stage, index) => samePreparedFile(stage, albumStages[index]));
+  useLayoutEffect(() => { if (albumReview && !currentAlbumReview) setAlbumReview(null); }, [albumReview, currentAlbumReview]);
+
+  function closeAlbumReview() {
+    setAlbumReview(null);
+    requestAnimationFrame(() => { if (albumScheduleButton.current?.isConnected) albumScheduleButton.current.focus(); });
+  }
   function editAlbum(change: Partial<Omit<AlbumDraft, "pageKey">>) {
     setAlbum({ pageKey, ids: albumIds, caption: albumDraft?.caption ?? "", silent: albumDraft?.silent ?? false,
       replyTo: albumReply ?? null, ...change });
@@ -200,24 +233,36 @@ export function FileComposer({ client, chat, reply, importEnabled = false, impor
   function toggleAlbum(id: string) {
     editAlbum({ ids: albumIds.includes(id) ? albumIds.filter(item => item !== id) : [...albumIds, id] });
   }
-  function sendAlbum() {
+  function sendAlbum(scheduleAt?: string) {
     const send = client.sendStagedAlbum;
-    if (blocked || !page || !send || !albumAvailable || sending.current || albumIds.length < 2
-      || albumIds.length > (access.albumMax ?? 0) || !validCaption(albumDraft?.caption ?? "")
-      || albumDraft?.silent && !access.silentAlbum || staleAlbumReply) return;
+    if (!page || !send || !canSendAlbum || sending.current) return;
+    if (scheduleAt !== undefined && (!albumReview || !currentAlbumReview || !canScheduleAlbum
+      || albumReview.epoch !== scheduleEpoch.current || !validSchedulePlan(scheduleAt))) return;
+    const draft = scheduleAt === undefined ? albumDraft : albumReview?.draft;
+    const stages = scheduleAt === undefined ? albumStages : albumReview?.stages ?? [];
+    const input = { thread, sessionId: page.sessionId, stageIds: stages.map(stage => stage.stageId), caption: draft?.caption ?? "",
+      ...(draft?.replyTo ? { replyTo: draft.replyTo } : {}) };
     sending.current = true;
-    const input = { thread, sessionId: page.sessionId, stageIds: [...albumIds], caption: albumDraft?.caption ?? "",
-      ...(albumDraft?.silent ? { silent: true as const } : {}), ...(albumReply ? { replyTo: albumReply } : {}) };
     setNotice(null);
+    setAlbumSchedule(null);
+    setAlbumReview(null);
     const started = reads.run(async active => {
       try {
-        await send(input);
-        if (active()) { setAlbum(null); setNotice("Album sent"); }
+        if (scheduleAt === undefined) {
+          const receipt = await send({ ...input, ...(draft?.silent ? { silent: true as const } : {}) });
+          if (!validSentAlbumReceipt(receipt)) throw { outcomeUnknown: true };
+          if (active()) setNotice("Album sent");
+        } else {
+          const receipt = await scheduleStagedAlbum(client, stages, { ...input, scheduleAt });
+          if (active()) setAlbumSchedule({ confirmed: true, scheduleAt: receipt.scheduleAt, sessionId: input.sessionId, stageIds: input.stageIds });
+        }
+        if (active()) setAlbum(null);
       } catch (cause) {
         if (active()) {
           if (cause && typeof cause === "object" && "outcomeUnknown" in cause && cause.outcomeUnknown === true) {
             setAlbum(null);
-            setNotice("Could not confirm album delivery. Check the conversation before sending again.");
+            if (scheduleAt === undefined) setNotice("Could not confirm album delivery. Check the conversation before sending again.");
+            else setAlbumSchedule({ confirmed: false, scheduleAt, sessionId: input.sessionId, stageIds: input.stageIds });
           } else setNotice(failureText(cause));
         }
       } finally {
@@ -385,12 +430,28 @@ export function FileComposer({ client, chat, reply, importEnabled = false, impor
           {t("Use selected reply")}</label>}
         {staleAlbumReply && <span role="status">{t("Review the reply target again.")}</span>}
         {!validCaption(albumDraft?.caption ?? "") && <span role="status">{t("Caption is too long (up to 1,024 characters).")}</span>}
-        <button type="button" disabled={blocked || albumIds.length < 2 || reads.busy || chat.canPost === false || !reads.subscribed
-          || !validCaption(albumDraft?.caption ?? "") || albumDraft?.silent && !access.silentAlbum || staleAlbumReply} onClick={sendAlbum}>{t("Send album")}</button>
+        <button type="button" disabled={!canSendAlbum} onClick={() => sendAlbum()}>{t("Send album")}</button>
+        {access.scheduleAlbum && <button type="button" ref={albumScheduleButton} disabled={!canScheduleAlbum} onClick={event => {
+          if (event.nativeEvent.isTrusted && canScheduleAlbum && albumDraft && observedSchedule === scheduleEpoch.current) {
+            setAlbumReview({ client, epoch: scheduleEpoch.current, draft: albumDraft, stages: albumStages, reply: albumReply && reply ? reply : null });
+          }
+        }}>{t("Schedule album")}</button>}
       </div>}
+      {albumReview && currentAlbumReview && <ScheduleSendDialog label={t("Schedule album")} title={chat.title ?? ""}
+        enabled={canScheduleAlbum} close={closeAlbumReview} confirm={sendAlbum}>
+        {albumReview.reply && <ScheduledReplyPreview reply={albumReview.reply} />}
+        <div className="scheduled-confirmation">
+          <ol>{albumReview.stages.map(stage => <li key={stage.stageId} dir="auto">{stage.name ?? t("Selected file")}</li>)}</ol>
+          {albumReview.draft.caption && <p dir="auto">{albumReview.draft.caption}</p>}
+        </div>
+      </ScheduleSendDialog>}
+      {albumSchedule && <p className={albumSchedule.confirmed ? "composer-status" : "composer-warning"} role="status">
+        {t(albumSchedule.confirmed ? "Album scheduled" : albumScheduleUnknown)}{" · "}<PlannedSendTime scheduleAt={albumSchedule.scheduleAt} />
+      </p>}
       <ul className="composer-file-list">{page?.items.map(stage => <StageRow key={JSON.stringify([stage.sessionId, stage.stageId])}
         client={client} stage={stage} access={access} restricted={chat.canPost === false} busy={blocked || reads.busy || !reads.subscribed} mutate={mutate}
         schedule={{ available: scheduleAvailable, epoch: scheduleEpoch.current, title: chat.title ?? "" }}
+        albumSchedule={albumSchedule?.sessionId === stage.sessionId && albumSchedule.stageIds.includes(stage.stageId) ? albumSchedule : undefined}
         album={albumAvailable && isAlbumStage(stage, access.albumPlugin, access.albumVideo) ? {
           checked: albumIds.includes(stage.stageId), full: albumIds.length >= (access.albumMax ?? 0), toggle: () => toggleAlbum(stage.stageId),
         } : undefined} />)}</ul>

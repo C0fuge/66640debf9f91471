@@ -441,6 +441,35 @@ def check_scheduled_media(media, projected, spec):
         raise scheduled.fail()
 
 
+def check_source(spec):
+    if fingerprint(os.fstat(spec.stream.fileno()), spec.strict_source) != spec.fingerprint:
+        raise rpc.InvalidParams("The selected file changed during upload.", field="path")
+
+
+async def stage_scheduled_media(account, client, peer, spec, current, *, offset=0, total=None):
+    current()
+    check_source(spec)
+    uploaded = await upload_media(account, client, spec, offset=offset, total=total, current=current)
+    current()
+    # UploadMedia installs a concrete media identity without enqueuing a
+    # message. The delayed send and its original receipt must both use it.
+    media, stored = await store_media(client, peer, uploaded, spec)
+    current()
+    check_source(spec)
+    check_scheduled_media(stored, media_info(stored), spec)
+    expected = native_media_id(stored)
+    if expected is None or type(expected[1]) is not int or expected[1] == 0:
+        raise scheduled.fail()
+    return media, expected
+
+
+def confirm_scheduled_media(raw, result, input_media, expected, spec):
+    if (raw.invert_media or raw.offline or native_media_id(raw.media) != expected
+            or bool(raw.media.spoiler) != bool(input_media.spoiler)):
+        raise scheduled.fail()
+    check_scheduled_media(raw.media, result.media, spec)
+
+
 async def send_scheduled_file(account, client, p, current):
     when = scheduled.date_for_write(p.schedule_at)
     if (p.kind in ("voice", "video_note") or p.ttl_seconds is not None
@@ -464,21 +493,11 @@ async def send_scheduled_file(account, client, p, current):
         if not scheduled.exact_peer(peer, p.chat_id):
             raise scheduled.fail()
         await account.progress(0, size, direction="upload", force=True)
-        check_current()
-        uploaded = await upload_media(account, client, spec, current=check_current)
-        check_current()
-        # UploadMedia installs a concrete media identity without enqueuing a
-        # message. The delayed send and its original receipt must both use it.
-        media, stored = await store_media(client, peer, uploaded, spec)
-        check_scheduled_media(stored, media_info(stored), spec)
-        expected = native_media_id(stored)
-        if expected is None or type(expected[1]) is not int or expected[1] == 0:
-            raise scheduled.fail()
+        media, expected = await stage_scheduled_media(account, client, peer, spec, check_current)
 
         def check_input():
             check_current()
-            if fingerprint(os.fstat(stream.fileno()), spec.strict_source) != spec.fingerprint:
-                raise rpc.InvalidParams("The selected file changed during upload.", field="path")
+            check_source(spec)
 
         check_input()
         request = functions.messages.SendMediaRequest(
@@ -487,10 +506,7 @@ async def send_scheduled_file(account, client, p, current):
         try:
             response = await writer.send_scheduled_file(request, check_input)
             raw, result = scheduled_create.confirmed_message(response, p, request)
-            if (raw.invert_media or raw.offline or native_media_id(raw.media) != expected
-                    or bool(raw.media.spoiler) != bool(media.spoiler)):
-                raise scheduled.fail()
-            check_scheduled_media(raw.media, result.media, spec)
+            confirm_scheduled_media(raw, result, media, expected, spec)
             await account.progress(size, size, direction="upload", force=True)
             writer.check()
         except (Exception, asyncio.CancelledError):
@@ -501,48 +517,112 @@ async def send_scheduled_file(account, client, p, current):
     return dto.MessageResult(message=result)
 
 
-async def send_album(account, client, p):
-    if p.schedule_at is not None:
-        raise rpc.NotSupported("Scheduled Telegram albums are unavailable.", capability="send.album")
+async def prepare_album(client, p, stack, *, strict_source=False):
     if not 2 <= len(p.items) <= 10:
         raise rpc.InvalidParams("Select between two and ten album files.", field="items")
-    reply = reply_header(p)
     prepared = []
+    # Validate/open every item before the first upload or send operation.
+    for index, item in enumerate(p.items):
+        text, entities = item.caption, item.entities
+        if index == 0:
+            if p.caption is not None:
+                if text is not None:
+                    raise rpc.InvalidParams("Use one caption for the first album item.", field="caption")
+                text = p.caption
+            if p.entities is not None:
+                if entities is not None:
+                    raise rpc.InvalidParams("Use one entity list for the first album item.", field="entities")
+                entities = p.entities
+        text, entities = await caption(client, text, entities)
+        stream, size, filename = stack.enter_context(local_file(item.path))
+        if item.kind in ("voice", "video_note"):
+            raise rpc.NotSupported("Voice and video notes cannot be sent in albums.", capability="send.album")
+        spec = specification(stream, size, filename, item, strict_source=strict_source)
+        prepared.append((spec, text, entities))
+    kinds = {spec.kind for spec, _, _ in prepared}
+    if "document" in kinds and len(kinds) != 1:
+        raise rpc.NotSupported("Photo and video albums cannot contain documents.", capability="send.album")
+    return prepared
+
+
+async def stage_album(account, client, peer, prepared, total, *, current=None):
+    inputs, expected_media, offset = [], [], 0
+    for spec, text, entities in prepared:
+        if current is None:
+            uploaded = await upload_media(account, client, spec, offset=offset, total=total)
+            media, stored = await store_media(client, peer, uploaded, spec)
+            expected = native_media_id(stored)
+        else:
+            media, expected = await stage_scheduled_media(account, client, peer, spec, current, offset=offset, total=total)
+        inputs.append(tl.InputSingleMedia(media=media, message=text, entities=entities))
+        expected_media.append(expected)
+        offset += spec.size
+    if len({item.random_id for item in inputs}) != len(inputs):
+        raise rpc.Internal("Telegram album members do not have distinct request IDs.")
+    return inputs, expected_media
+
+
+async def send_album(account, client, p):
+    if p.schedule_at is not None:
+        raise rpc.NotSupported("Scheduled Telegram albums require an original sender.",
+                               capability=scheduled_create.ALBUM_CAPABILITY)
+    reply = reply_header(p)
     with ExitStack() as stack:
-        # Validate/open every item before the first upload or send operation.
-        for index, item in enumerate(p.items):
-            text, entities = item.caption, item.entities
-            if index == 0:
-                if p.caption is not None:
-                    if text is not None:
-                        raise rpc.InvalidParams("Use one caption for the first album item.", field="caption")
-                    text = p.caption
-                if p.entities is not None:
-                    if entities is not None:
-                        raise rpc.InvalidParams("Use one entity list for the first album item.", field="entities")
-                    entities = p.entities
-            text, entities = await caption(client, text, entities)
-            stream, size, filename = stack.enter_context(local_file(item.path))
-            if item.kind in ("voice", "video_note"):
-                raise rpc.NotSupported("Voice and video notes cannot be sent in albums.", capability="send.album")
-            prepared.append((specification(stream, size, filename, item), text, entities))
-        kinds = {spec.kind for spec, _, _ in prepared}
-        if "document" in kinds and len(kinds) != 1:
-            raise rpc.NotSupported("Photo and video albums cannot contain documents.", capability="send.album")
+        prepared = await prepare_album(client, p, stack)
         peer = await resolve_chat(client, p.chat_id)
         total = sum(spec.size for spec, _, _ in prepared)
         await account.progress(0, total, direction="upload", force=True)
-        inputs, expected_media, offset = [], [], 0
-        for spec, text, entities in prepared:
-            uploaded = await upload_media(account, client, spec, offset=offset, total=total)
-            media, stored = await store_media(client, peer, uploaded, spec)
-            inputs.append(tl.InputSingleMedia(media=media, message=text, entities=entities))
-            expected_media.append(native_media_id(stored))
-            offset += spec.size
-        if len({item.random_id for item in inputs}) != len(inputs):
-            raise rpc.Internal("Telegram album members do not have distinct request IDs.")
+        inputs, expected_media = await stage_album(account, client, peer, prepared, total)
         request = functions.messages.SendMultiMediaRequest(peer=peer, multi_media=inputs, reply_to=reply, silent=p.silent)
         response = await client(request)
         result = album_confirmations(p, response, inputs, expected_media)
         await account.progress(total, total, direction="upload", force=True)
     return dto.MessagesResult(messages=result)
+
+
+async def send_scheduled_album(account, client, p, current):
+    when = scheduled.date_for_write(p.schedule_at)
+    if p.reply_to is not None and (p.reply_to.quote_text is not None or p.reply_to.quote_offset is not None):
+        raise rpc.NotSupported("Scheduled Telegram albums support unquoted replies.",
+                               capability=scheduled_create.ALBUM_CAPABILITY)
+    reply = reply_header(p)
+    writer = round_video_transport.Writer(client, current)
+    original_data = account.data
+
+    def check_current():
+        writer.check()
+        scheduled.date_for_write(when)
+
+    with ExitStack() as stack:
+        prepared = await prepare_album(client, p, stack, strict_source=True)
+
+        def check_inputs():
+            check_current()
+            for spec, _, _ in prepared:
+                check_source(spec)
+
+        check_inputs()
+        peer = await resolve_chat(client, p.chat_id)
+        check_inputs()
+        if not scheduled.exact_peer(peer, p.chat_id):
+            raise scheduled.fail()
+        total = sum(spec.size for spec, _, _ in prepared)
+        await account.progress(0, total, direction="upload", force=True)
+        inputs, expected_media = await stage_album(account, client, peer, prepared, total, current=check_current)
+        check_inputs()
+        request = functions.messages.SendMultiMediaRequest(
+            peer=peer, multi_media=inputs, reply_to=reply, silent=p.silent, schedule_date=when)
+        scheduled.changed(account)
+        try:
+            response = await writer.send_scheduled_album(request, check_inputs)
+            confirmed = scheduled_create.confirmed_album(response, p, request)
+            for (raw, result), sent, expected, (spec, _, _) in zip(confirmed, inputs, expected_media, prepared, strict=True):
+                confirm_scheduled_media(raw, result, sent.media, expected, spec)
+            await account.progress(total, total, direction="upload", force=True)
+            writer.check()
+        except (Exception, asyncio.CancelledError):
+            raise scheduled.unknown() from None
+        finally:
+            if account.data is original_data:
+                scheduled.changed(account)
+    return dto.MessagesResult(messages=[item for _, item in confirmed])

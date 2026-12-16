@@ -15,7 +15,10 @@ try {
   const local = join(disposable, "drop-fixture.txt");
   await writeFile(local, bytes, { mode: 0o600 });
   const image = join(disposable, "drop-fixture.png");
-  await writeFile(image, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==", "base64"), { mode: 0o600 });
+  const secondImage = join(disposable, "second-fixture.png");
+  const fixtureImage = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==", "base64");
+  await writeFile(image, fixtureImage, { mode: 0o600 });
+  await writeFile(secondImage, fixtureImage, { mode: 0o600 });
 
   await server.listen();
   browser = await chromium.launch({ executablePath: process.env.CH_CHROMIUM, headless: true });
@@ -129,6 +132,7 @@ try {
   await stages.nth(1).check();
   await stages.nth(0).check();
   assert.deepEqual(await calls("sendStagedAlbum"), []);
+  assert.equal(await panel.getByRole("button", { name: "Schedule album", exact: true }).count(), 0);
   await panel.getByRole("checkbox", { name: "Send without sound", exact: true }).check();
   await panel.getByRole("checkbox", { name: "Use selected reply", exact: true }).check();
   await panel.getByRole("button", {name:"Send album", exact:true}).click();
@@ -198,6 +202,84 @@ try {
   await status("File import could not be confirmed. Check the prepared files before importing again.").waitFor();
   assert.deepEqual((await calls("finishFileImport")).map(call => call.importId), (await calls("cancelFileImport")).map(call => call.importId));
   assert.equal((await calls("beginFileImport")).length, 1);
+
+  await page.goto(new URL("?import&silentAlbum&scheduleAlbum", base).href);
+  await open();
+  await page.getByRole("button", { name: "Reply", exact: true }).click();
+  await field.fill("Keep the separate draft");
+  const readyAlbumFiles = () => panel.locator(".composer-file-stage").filter({ hasText: "Ready to send" });
+  async function prepareAlbum() {
+    await drop(image, secondImage);
+    for (const name of ["second-fixture.png", "drop-fixture.png"]) {
+      await readyAlbumFiles().filter({ hasText: name }).getByRole("checkbox", { name: "Add to album", exact: true }).check();
+    }
+  }
+  await prepareAlbum();
+  await panel.getByRole("checkbox", { name: "Use selected reply", exact: true }).check();
+  const scheduledCaption = "  <literal album caption> 😀  ";
+  await panel.getByLabel("Album caption", { exact: true }).fill(scheduledCaption);
+  const schedule = panel.getByRole("button", { name: "Schedule album", exact: true });
+  const silent = panel.getByRole("checkbox", { name: "Send without sound", exact: true });
+  await silent.check();
+  assert.equal(await schedule.isDisabled(), true);
+  await silent.uncheck();
+  const review = page.getByRole("dialog", { name: "Schedule album", exact: true });
+  const planned = await page.evaluate(() => {
+    const time = new Date(Math.floor((Date.now() + 3600000) / 60000) * 60000);
+    const pad = number => String(number).padStart(2, "0");
+    return { local: `${time.getFullYear()}-${pad(time.getMonth() + 1)}-${pad(time.getDate())}T${pad(time.getHours())}:${pad(time.getMinutes())}`,
+      unix: String(time.getTime()), iso: time.toISOString() };
+  });
+  const confirm = review.getByRole("button", { name: "Confirm scheduled send", exact: true });
+  const dateInput = review.getByLabel("Planned local date and time", { exact: true });
+  await schedule.click();
+  await dateInput.fill("2000-01-01T10:00");
+  assert.equal(await confirm.isDisabled(), true);
+  await review.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.deepEqual(await calls("sendStagedAlbum"), []);
+  await schedule.click();
+  await page.evaluate(() => window.fileFixture.cycleFileAccount("Alpha"));
+  await review.waitFor({ state: "hidden" });
+  assert.deepEqual(await calls("sendStagedAlbum"), []);
+  await schedule.click();
+  await dateInput.fill(planned.local);
+  assert.deepEqual(await review.locator("ol li").allTextContents(), ["second-fixture.png", "drop-fixture.png"]);
+  assert.equal(await review.locator(".scheduled-confirmation p").textContent(), scheduledCaption);
+  assert.match(await review.getByLabel("Selected reply").textContent(), /Source message for reply/);
+  assert.equal(await review.locator("time").getAttribute("datetime"), planned.iso);
+  await confirm.evaluate(button => button.click());
+  assert.deepEqual(await calls("sendStagedAlbum"), []);
+  if (process.env.CH_SCREENSHOT_DIR) {
+    await mkdir(process.env.CH_SCREENSHOT_DIR, { recursive: true });
+    await page.screenshot({ path: join(process.env.CH_SCREENSHOT_DIR, "scheduled-album-review.png") });
+  }
+  await confirm.click();
+  const accepted = panel.locator("p[role=status]").filter({ hasText: "Album scheduled" });
+  await accepted.waitFor();
+  assert.equal(await accepted.locator("time").getAttribute("datetime"), planned.iso);
+  const stagedAlbum = await calls("finishFileImport");
+  assert.deepEqual(await calls("sendStagedAlbum"), [{ thread: scope, sessionId: "1".repeat(32),
+    stageIds: [stagedAlbum[1].importId, stagedAlbum[0].importId], caption: scheduledCaption, scheduleAt: planned.unix,
+    replyTo: { messageId: "reply-target", rowKey: "1", ownerContext: { accountId: "Alpha", sessionId: "a".repeat(32), contextToken: "b".repeat(32) } } }]);
+  assert.equal(await field.inputValue(), "Keep the separate draft");
+
+  await prepareAlbum();
+  await panel.getByRole("checkbox", { name: "Use selected reply", exact: true }).check();
+  await page.evaluate(() => window.fileFixture.loseAlbumSchedule());
+  await schedule.click();
+  await dateInput.fill(planned.local);
+  await confirm.click();
+  const unknown = panel.locator("p[role=status]").filter({ hasText: "Could not confirm album scheduling." });
+  await unknown.waitFor();
+  assert.match(await composer.getByLabel("Selected reply").textContent(), /Source message for reply/);
+  await panel.getByRole("button", { name: "Reload file status", exact: true }).click();
+  assert.equal((await calls("sendStagedAlbum")).length, 2);
+  assert.deepEqual(await calls("enqueueFile"), []);
+  assert.equal(await readyAlbumFiles().count(), 2);
+  for (const row of await readyAlbumFiles().all()) {
+    assert.equal(await row.getByRole("button", { name: "Send file", exact: true }).isDisabled(), true);
+    assert.equal(await row.getByRole("checkbox", { name: "Add to album", exact: true }).isDisabled(), true);
+  }
 
   await page.goto(base);
   await open();

@@ -29,9 +29,11 @@ tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tauri = { version = "2.12", features = ["tray-icon"] }
+# Tauri enables AppIndicator. The same tray-icon crate prefers its SNI backend
+# when both features are enabled, supplying primary activation on Linux.
+tray-icon = { version = "=0.25.1", default-features = false, features = ["ksni"] }
 gtk = "=0.18.2"
 webkit2gtk = { version = "=2.0.2", features = ["v2_18"] }
-libloading = "=0.7.4"
 zbus = "=4.4.0"
 futures-util = "0.3"
 url = "=2.5.9"

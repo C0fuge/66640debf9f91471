@@ -12,7 +12,7 @@ use tauri::{
     AppHandle, Manager, Window, WindowEvent,
     image::Image,
     menu::{Menu, MenuItem},
-    tray::{TrayIcon, TrayIconBuilder},
+    tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
 };
 use tokio::{sync::broadcast::error::RecvError, time::Instant};
 use zbus::{Connection, Proxy, fdo::DBusProxy, names::BusName, proxy::CacheProperties};
@@ -28,7 +28,6 @@ struct Lifecycle {
     hidden: AtomicBool,
     startup_pending: AtomicBool,
     force_close_to_tray: bool,
-    _icon_dir: tempfile::TempDir,
 }
 
 pub(crate) fn install(
@@ -37,16 +36,6 @@ pub(crate) fn install(
     force_close_to_tray: bool,
     start_hidden: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // The pinned Linux tray library loads these same SONAMEs. Probe first so a
-    // missing runtime library leaves the window usable instead of panicking.
-    // SAFETY: fixed system library names, with no supplied paths or symbols.
-    let _library = unsafe {
-        libloading::Library::new("libayatana-appindicator3.so.1")
-            .or_else(|_| libloading::Library::new("libappindicator3.so.1"))?
-    };
-    let icon_dir = tempfile::Builder::new()
-        .prefix("contact-hub-tray-")
-        .tempdir()?;
     let icon = app
         .default_window_icon()
         .cloned()
@@ -66,11 +55,22 @@ pub(crate) fn install(
     let tray = TrayIconBuilder::with_id(TRAY)
         .icon(icon.clone())
         .menu(&menu)
-        .temp_dir_path(icon_dir.path())
         .on_menu_event(|app, event| match event.id().as_ref() {
             SHOW => show_window(app, true),
             QUIT => app.exit(0),
             _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if matches!(
+                event,
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                }
+            ) {
+                activate_window(tray.app_handle());
+            }
         })
         .build(app)?;
     app.manage(Lifecycle {
@@ -78,7 +78,6 @@ pub(crate) fn install(
         hidden: AtomicBool::new(false),
         startup_pending: AtomicBool::new(start_hidden),
         force_close_to_tray,
-        _icon_dir: icon_dir,
     });
 
     let stop = core.shutdown_signal();
@@ -107,15 +106,32 @@ pub(crate) fn window_event(window: &Window, event: &WindowEvent) {
 }
 
 fn hide_window(window: &Window, lifecycle: &Lifecycle) -> bool {
-    if !lifecycle.registered.load(Ordering::Acquire) {
-        return false;
-    }
     let Ok(window) = window.gtk_window() else {
         return false;
     };
+    hide_gtk_window(&window, lifecycle)
+}
+
+fn hide_gtk_window(window: &gtk::ApplicationWindow, lifecycle: &Lifecycle) -> bool {
+    if !lifecycle.registered.load(Ordering::Acquire) {
+        return false;
+    }
     window.hide();
     lifecycle.hidden.store(true, Ordering::Release);
     true
+}
+
+fn activate_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main")
+        && let Ok(window) = window.gtk_window()
+        && window.is_visible()
+        && window.is_active()
+        && let Some(lifecycle) = app.try_state::<Lifecycle>()
+        && hide_gtk_window(&window, &lifecycle)
+    {
+        return;
+    }
+    show_window(app, true);
 }
 
 #[tauri::command]
@@ -162,7 +178,7 @@ async fn watch_registration(app: &AppHandle, start_hidden: bool) {
         return;
     };
     if start_hidden {
-        // AppIndicator may still be registering when setup returns. Wait
+        // The tray service may still be registering when setup returns. Wait
         // briefly for our own item, then reveal if it never appears.
         let registered = tokio::time::timeout(BUS_TIMEOUT, async {
             loop {

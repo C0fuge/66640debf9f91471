@@ -5,14 +5,18 @@ use ch_core::{
     managed_stage::VerifiedStageBinding,
     runtime::AccountStorageBinding,
 };
+use ch_protocol::common::Timestamp;
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 
 impl crate::App {
     pub(crate) async fn send_staged_album(
         &self, thread: Thread, session: String, stage_ids: Vec<String>,
-        caption: String, silent: bool, selection: Option<crate::replies::Selection>,
+        caption: String, silent: bool, selection: Option<crate::replies::Selection>, schedule_at: Option<Timestamp>,
     ) -> Result<Value> {
+        if schedule_at.is_some_and(|date| silent || !ch_core::outbox::valid_text_schedule(date, ch_db::now_millis())) {
+            return Err(Failure::Invalid);
+        }
         let reply = if let Some(selection) = selection {
             let owner = self.text_admissions.replies.resolve(&thread.account_id, &selection)?;
             let binding = self.core.accounts().storage_binding_for_observation(&owner).await?;
@@ -34,7 +38,7 @@ impl crate::App {
         } else {
             None
         };
-        self.ingress.send_album(thread, session, stage_ids, album_sends::Intent { caption, silent, reply }).await
+        self.ingress.send_album(thread, session, stage_ids, album_sends::Intent { caption, silent, reply, schedule: None }, schedule_at).await
     }
 }
 
@@ -44,7 +48,8 @@ impl Service {
         thread: Thread,
         session: String,
         stage_ids: Vec<String>,
-        intent: album_sends::Intent,
+        mut intent: album_sends::Intent,
+        schedule_at: Option<Timestamp>,
     ) -> Result<Value> {
         self.session(&session)?;
         let count = stage_ids.len();
@@ -83,6 +88,16 @@ impl Service {
             || binding.owner().plugin_id != owner.plugin_id
         {
             return Err(Failure::Conflict);
+        }
+        let observed = binding.observation();
+        if let Some(date) = schedule_at {
+            if !host.supports_album_schedule(&owner.plugin_id, &owner.account_id) {
+                return Err(Failure::Unsupported);
+            }
+            let scope = fs::Scope { account: owner.account_id.clone(), plugin: owner.plugin_id.clone(),
+                account_created: owner.created_at, chat: thread.chat_id.clone(), topic: thread.topic_id.clone() };
+            intent.schedule = Some(album_sends::Schedule::capture(&self.core, observed.clone(), scope, date,
+                intent.reply.as_ref()).await.map_err(album_failure)?);
         }
         let (reply, result) = tokio::sync::oneshot::channel();
         {
@@ -131,6 +146,7 @@ impl Service {
                     .catch_unwind()
                     .await
                     .unwrap_or(Err(Failure::OutcomeUnknown));
+                let collect = matches!(&resolved, Ok(album_sends::Receipt::Scheduled { .. }));
                 let state = match resolved {
                     Ok(_) => State::AlbumSent,
                     Err(Failure::OutcomeUnknown) => State::AlbumUnknown,
@@ -141,14 +157,18 @@ impl Service {
                     for (seq, _) in &entries {
                         if let Some(entry) = ledger.entries.get_mut(seq) {
                             entry.state = state;
-                            entry.active = None;
+                            if !collect { entry.active = None; }
                         }
                     }
                 }
                 events::notify(&service.changes, &owner.account_id);
-                let _ = reply.send(
-                    resolved.map(|message_id| json!({"status":"sent","messageId":message_id})),
-                );
+                let _ = reply.send(resolved.map(|receipt| match receipt {
+                    album_sends::Receipt::Sent { message_id } => json!({"status":"sent","messageId":message_id}),
+                    album_sends::Receipt::Scheduled { schedule_at, scheduled_message_ids } => json!({"status":"scheduled",
+                        "scheduleAt":schedule_at.unix_millis().to_string(),"scheduledMessageIds":scheduled_message_ids}),
+                }));
+                if collect { service.collect_scheduled_album(observed, &entries).await; }
+
             }));
         }
         result.await.map_err(|_| Failure::OutcomeUnknown)?
@@ -162,7 +182,7 @@ impl Service {
         intent: album_sends::Intent,
         run: CancellationToken,
         active: CancellationToken,
-    ) -> Result<String> {
+    ) -> Result<album_sends::Receipt> {
         let slot = self
             .scan
             .clone()
@@ -179,11 +199,14 @@ impl Service {
         let thread = thread.clone();
         let scan_run = run.clone();
         let scan_active = active.clone();
+        let schedule = intent.schedule.clone();
         let proofs = blocking(move || {
             let (_slot, _reader) = (slot, reader);
             let (limit, caps) = service.eligible(&owner, &thread, None)?;
             let check = || {
-                if binding.is_revoked() || scan_run.is_cancelled() || scan_active.is_cancelled() {
+                if binding.is_revoked() || scan_run.is_cancelled() || scan_active.is_cancelled()
+                    || schedule.as_ref().is_some_and(|original| !original.live())
+                {
                     Err(fs::Error::Cancelled)
                 } else {
                     Ok(())
@@ -214,14 +237,52 @@ impl Service {
         .await?;
         album_sends::execute(self.core.clone(), proofs, intent, run, active)
             .await
-            .map_err(|error| match error {
-                album_sends::Error::Unknown => Failure::OutcomeUnknown,
-                album_sends::Error::InvalidVideo => Failure::Invalid,
-                album_sends::Error::Unavailable | album_sends::Error::Storage(_) => {
-                    Failure::Unavailable
+            .map_err(album_failure)
+    }
+
+    async fn collect_scheduled_album(
+        &self, observed: ch_core::runtime::AccountStorageObservation, entries: &[(u64, Binding)],
+    ) {
+        let binding = self.core.accounts().storage_binding_for_observation(&observed).await.ok();
+        for (seq, original) in entries {
+            let (closed, uncertain) = match binding.as_ref() {
+                Some(binding) if !self.stop.is_cancelled() => self.collect_album_stage(binding, original).await,
+                _ => (false, false),
+            };
+            let mut ledger = lock(&self.ledger);
+            ledger.unsettled_charge |= uncertain;
+            if let Some(entry) = ledger.entries.get_mut(seq) {
+                entry.active = None;
+                if closed {
+                    entry.state = State::Cancelled;
+                    entry.bound = None;
+                    entry.intent = None;
                 }
-                _ => Failure::Conflict,
-            })
+            }
+        }
+        self.inventory_changed();
+        events::notify(&self.changes, &observed.owner().account_id);
+    }
+
+    async fn collect_album_stage(&self, binding: &AccountStorageBinding, original: &Binding) -> (bool, bool) {
+        let publisher = self.core.stage_publisher();
+        let mut disposal = publisher.discard_ready(binding, original.manifest.clone()).await;
+        // A valid receipt may arrive just before the original Host flush or an
+        // unrelated catalog observer closes its last handle.
+        for _ in 0..3 {
+            if !matches!(disposal, Err(fs::Error::Busy)) || self.stop.is_cancelled() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            disposal = publisher.discard_ready(binding, original.manifest.clone()).await;
+        }
+        match disposal {
+            Ok(ch_core::managed_stage::ReadyDiscard::Fresh(closed)) => {
+                let exact = closed.validate_original(binding, &original.manifest, &original.path).is_ok();
+                (exact, !exact)
+            }
+            Ok(ch_core::managed_stage::ReadyDiscard::Historical | ch_core::managed_stage::ReadyDiscard::Retained)
+                | Err(fs::Error::Unknown) => (false, true),
+            Err(_) => (false, false),
+        }
     }
 
     pub(super) fn album_stage_status(
@@ -230,5 +291,14 @@ impl Service {
         stage: &str,
     ) -> ch_db::Result<StageStatus> {
         album_sends::stage_status(lock(&self.db).conn(), &owner.account_id, stage)
+    }
+}
+
+fn album_failure(error: album_sends::Error) -> Failure {
+    match error {
+        album_sends::Error::Unknown => Failure::OutcomeUnknown,
+        album_sends::Error::InvalidVideo => Failure::Invalid,
+        album_sends::Error::Unavailable | album_sends::Error::Storage(_) => Failure::Unavailable,
+        _ => Failure::Conflict,
     }
 }

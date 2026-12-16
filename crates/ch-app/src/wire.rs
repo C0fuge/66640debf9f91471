@@ -591,6 +591,8 @@ pub(crate) enum Request {
         #[serde(default)]
         silent: bool,
         reply_to: Option<crate::replies::Selection>,
+        #[serde(default, deserialize_with = "schedule_date")]
+        schedule_at: Option<ch_protocol::common::Timestamp>,
     },
     StartMediaDownload { thread: Thread, message_id: String, session_id: String, request_key: String, attachment_id: Option<String> },
     StartMediaSave { thread: Thread, message_id: String, session_id: String, request_key: String, attachment_id: Option<String> },
@@ -915,7 +917,7 @@ fn scheduled_send_raw_present(raw: &str) -> bool {
     use ch_protocol::group_create::RawMembers;
     serde_json::from_str::<RawMembers<'_>>(raw).is_ok_and(|fields| {
         fields.0.iter().any(|(name, value)| name == "method"
-            && serde_json::from_str::<String>(value.get()).is_ok_and(|method| matches!(method.as_str(), "enqueueText" | "enqueueFile")))
+            && serde_json::from_str::<String>(value.get()).is_ok_and(|method| matches!(method.as_str(), "enqueueText" | "enqueueFile" | "sendStagedAlbum")))
         && fields.0.iter().any(|(name, value)| name == "params"
             && serde_json::from_str::<RawMembers<'_>>(value.get())
                 .is_ok_and(|params| params.0.iter().any(|(key, _)| key == "scheduleAt")))
@@ -934,7 +936,8 @@ pub(crate) fn valid_scheduled_text_transport_frame(raw: &str) -> bool {
         && value["id"].as_str().is_some_and(|id| !id.is_empty() && id.len() <= 128)
         && matches!(serde_json::from_value::<Request>(value["request"].clone()),
             Ok(Request::EnqueueText { schedule_at: Some(_), silent: false, .. }
-                | Request::EnqueueFile { schedule_at: Some(_), silent: false, .. }))
+                | Request::EnqueueFile { schedule_at: Some(_), silent: false, .. }
+                | Request::SendStagedAlbum { schedule_at: Some(_), silent: false, .. }))
 }
 
 pub(crate) fn valid_unread_attention_transport_frame(raw: &str) -> bool {

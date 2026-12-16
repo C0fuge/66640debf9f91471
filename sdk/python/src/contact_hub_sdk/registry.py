@@ -8,7 +8,7 @@ from typing import Any
 
 from . import types as T
 
-API_VERSION = '1.19.0'
+API_VERSION = '1.20.0'
 CANCEL_METHOD = '$/cancelRequest'
 #: Timeout for requests without their own, both directions (spec 4.6, 12).
 DEFAULT_TIMEOUT_SECONDS = 60
@@ -81,7 +81,7 @@ METHODS: dict[str, MethodInfo] = {
     'messages.get': MethodInfo('messages.get', 'core_to_plugin', 'messages.get', 60, False, T.MessagesGetParams, T.MessagesGetResult, 'messages.json', ()),
     'messages.send': MethodInfo('messages.send', 'core_to_plugin', 'required', 60, False, T.MessagesSendParams, T.MessagesSendResult, 'messages.json', (GatedParam('entities', 'send.entities'), GatedParam('reply_to.quote_text', 'quote_reply'), GatedParam('reply_to.quote_offset', 'quote_reply'), GatedParam('comment_to', 'comments.send'), GatedParam('silent', 'send.silent'), GatedParam('schedule_at', 'send.schedule'), GatedParam('no_webpage', 'send.no_webpage'), GatedParam('effect_id', 'send.effects'),)),
     'messages.send_file': MethodInfo('messages.send_file', 'core_to_plugin', 'send.file', 600, True, T.MessagesSendFileParams, T.MessagesSendFileResult, 'messages.json', (GatedParam('entities', 'send.entities'), GatedParam('reply_to.quote_text', 'quote_reply'), GatedParam('reply_to.quote_offset', 'quote_reply'), GatedParam('as_file', 'send.as_file'), GatedParam('spoiler', 'send.spoiler'), GatedParam('kind', 'send.voice', 'voice'), GatedParam('kind', 'send.video_note', 'video_note'), GatedParam('silent', 'send.silent'), GatedParam('schedule_at', 'send.schedule'), GatedParam('ttl_seconds', 'send.ttl'),)),
-    'messages.send_album': MethodInfo('messages.send_album', 'core_to_plugin', 'send.album', 600, True, T.MessagesSendAlbumParams, T.MessagesSendAlbumResult, 'messages.json', (GatedParam('items[].entities', 'send.entities'), GatedParam('items[].spoiler', 'send.spoiler'), GatedParam('items[].as_file', 'send.as_file'), GatedParam('entities', 'send.entities'), GatedParam('reply_to.quote_text', 'quote_reply'), GatedParam('reply_to.quote_offset', 'quote_reply'), GatedParam('silent', 'send.silent'), GatedParam('schedule_at', 'send.schedule'),)),
+    'messages.send_album': MethodInfo('messages.send_album', 'core_to_plugin', 'send.album', 600, True, T.MessagesSendAlbumParams, T.MessagesSendAlbumResult, 'messages.json', (GatedParam('items[].entities', 'send.entities'), GatedParam('items[].spoiler', 'send.spoiler'), GatedParam('items[].as_file', 'send.as_file'), GatedParam('entities', 'send.entities'), GatedParam('reply_to.quote_text', 'quote_reply'), GatedParam('reply_to.quote_offset', 'quote_reply'), GatedParam('silent', 'send.silent'), GatedParam('schedule_at', 'send.schedule'), GatedParam('schedule_at', 'send.schedule_album'),)),
     'messages.edit': MethodInfo('messages.edit', 'core_to_plugin', 'edit', 60, False, T.MessagesEditParams, T.MessagesEditResult, 'messages.json', (GatedParam('entities', 'send.entities'), GatedParam('path', 'edit.media'),)),
     'messages.delete': MethodInfo('messages.delete', 'core_to_plugin', 'delete', 60, False, T.MessagesDeleteParams, T.MessagesDeleteResult, 'messages.json', (GatedParam('revoke', 'delete.for_me', False),)),
     'messages.forward': MethodInfo('messages.forward', 'core_to_plugin', 'forward', 60, False, T.MessagesForwardParams, T.MessagesForwardResult, 'messages.json', (GatedParam('drop_author', 'forward.drop_author'), GatedParam('silent', 'send.silent'), GatedParam('schedule_at', 'send.schedule'),)),

@@ -79,6 +79,7 @@ impl Record {
 
     pub(super) fn requires_raw_reply(&self) -> bool {
         self.scheduled.is_some() || self.attention.is_some()
+            || self.album.as_ref().is_some_and(|album| album.is_scheduled())
             || self.forward.as_ref().is_some_and(|frame| frame.requires_raw_reply())
     }
 
@@ -143,6 +144,10 @@ impl FramePublication for Record {
         self.forward.as_deref()
     }
 
+    fn scheduled_album_publication(&self) -> Option<&crate::album_sends::Frame> {
+        self.album.as_deref().filter(|album| album.is_scheduled())
+    }
+
     fn scheduled_publication(&self) -> Option<&ScheduledTextFrame> {
         self.scheduled.as_deref()
     }
@@ -160,7 +165,10 @@ impl FramePublication for Record {
         let mut pending = self.conn.pending();
         let same = self.is_pending(&pending);
         if same && !self.cancel.is_cancelled() && Instant::now() < self.deadline
-            && self.album.as_ref().is_none_or(|album| album.can_publish())
+            && self.album.as_ref().is_none_or(|album| {
+                if album.is_scheduled() { album.producer().same_connection(&self.conn.producer) }
+                else { album.can_publish() }
+            })
             && self.scheduled.as_ref().is_none_or(|scheduled| {
                 scheduled.live() && scheduled.producer().same_connection(&self.conn.producer)
             })
@@ -267,7 +275,11 @@ pub(super) fn acknowledged_inbox_echo(
 /// Validate the original method before the generic raw/typed projection can
 /// release its actual holder. An echoed message must belong to its retained chat.
 fn success(record: &Record, raw: &[u8]) -> bool {
-    if let Some(album) = &record.album { return album.confirmed(raw); }
+    if let Some(album) = &record.album {
+        return (!album.is_scheduled() || raw.len() <= 65536 && photo_raw::members(raw)
+            .is_some_and(|fields| matches!(fields.as_slice(), [(key, _)] if key == "messages")))
+            && album.confirmed(raw);
+    }
     use ch_protocol::methods::{MessageResult, MessagesResult, ScheduledSendNowResult};
     if let Some(scheduled) = &record.scheduled {
         return photo_raw::members(raw).is_some_and(|fields| fields.len() == 1)

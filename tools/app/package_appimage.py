@@ -129,8 +129,10 @@ def build(source, report, rust_artifact, output):
         env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "XDG_CACHE_HOME": str(cache),
                "TMPDIR": str(tmp), "LANG": "C.UTF-8"}
         appdir, version = stage_bundle(source, report, rust_artifact, work)
-        stage_launchers(appdir)
+        # uv probes an existing project .venv before exporting the lock. The
+        # packaged entry point accepts only the plugin's runtime invocation.
         stage_python(appdir, work, env)
+        stage_launchers(appdir)
         appimagetool = fetch(work, "appimagetool.AppImage")
         runtime = fetch(work, "runtime-x86_64")
         appimagetool.chmod(0o755)

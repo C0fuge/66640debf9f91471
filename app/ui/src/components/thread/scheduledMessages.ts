@@ -1,5 +1,5 @@
 import type { CoreClient, ScheduledMessagesView, ScheduledRow, ThreadKey } from "../../core";
-import { scheduledTime, validSchedulePlan } from "../../core/textSchedule";
+import { scheduledTime, telegramScheduledId, validSchedulePlan } from "../../core/textSchedule";
 import { outcomeUnknown } from "./actions";
 import { failureCode, failureText, threadId } from "./shared";
 
@@ -7,7 +7,6 @@ const object = (value: unknown): value is Record<string, unknown> => value !== n
 const exact = (value: Record<string, unknown>, keys: string[]) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const nullableText = (value: unknown) => value === null || typeof value === "string";
 const rowKeys = ["scheduledId", "scheduledAt", "text", "mediaKind", "unsupportedReason", "canManage"];
-export const scheduledId = (value: unknown): value is string => typeof value === "string" && /^[1-9]\d{0,9}$/.test(value) && BigInt(value) <= 2147483647n;
 export const canEditScheduledRow = (row: ScheduledRow) => row.canEdit ?? row.canManage;
 export { scheduledTime };
 export function scheduledText(value: string) {
@@ -28,7 +27,7 @@ export function validScheduledView(value: unknown, thread: ThreadKey): value is 
   const seen = new Set<string>();
   return value.items.every(row => {
     if (!object(row) || !(exact(row, rowKeys) || exact(row, [...rowKeys, "canEdit"]) && typeof row.canEdit === "boolean")
-      || !scheduledId(row.scheduledId) || seen.has(row.scheduledId) || !(row.scheduledAt === null || scheduledTime(row.scheduledAt))
+      || !telegramScheduledId(row.scheduledId) || seen.has(row.scheduledId) || !(row.scheduledAt === null || scheduledTime(row.scheduledAt))
       || !nullableText(row.text) || !nullableText(row.mediaKind) || !(row.unsupportedReason === null || row.unsupportedReason === "unsupportedMessage" || row.unsupportedReason === "unavailableTime")
       || typeof row.canManage !== "boolean") return false;
     const editable = row.canEdit ?? row.canManage, hasText = typeof row.text === "string" && scheduledText(row.text);

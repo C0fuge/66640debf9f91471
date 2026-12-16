@@ -321,6 +321,7 @@ impl Fixture {
         std::fs::create_dir_all(&dir).unwrap();
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ingress_plugin.py");
         let api = match plugin {
+            "telegram" if caps["send.schedule_album"] == true => "1.20.0",
             "telegram" if caps["send.schedule_file"] == true => "1.19.0",
             "max" => "1.18.0",
             "telegram" => "1.17.0",
@@ -1528,6 +1529,112 @@ async fn stage_album_input(f: &Fixture, app: &App, key: &str, bytes: &[u8]) -> S
         }
     }).await.unwrap();
     id.to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn scheduled_album_keeps_exact_order_and_reply_and_only_collects_confirmed_stages() {
+    for outcome in ["confirmed", "partial-scheduled-album", "lose-reply"] {
+        let confirmed = outcome == "confirmed";
+        let (f, app) = Fixture::new(json!({
+            "send.file":{"mp4_video":true}, "send.album":{"max":10,"layout":"grouped_messages"},
+            "send.schedule":true, "send.schedule_album":true,
+        })).await;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while call(&app, "inventory", json!({})).await["value"]["composerAccess"]["scheduleAlbum"] != true {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        app.core.ingest().with_ingest(|ingest| {
+            let db = ingest.db().conn();
+            let chat = ch_db::get_conversation(db, "fixture", "chat").unwrap().unwrap();
+            ch_db::insert_message(db, &ch_db::MessageRow { conversation_id: chat.id, topic_id: Some("topic".into()),
+                message_id: "201".into(), direction: "in".into(), text: Some("Unrelated History message".into()),
+                created_at: 20, sent_at: 20, ..Default::default() }).unwrap();
+        }).await.unwrap();
+        let history = call(&app, "history", json!({"thread":f.thread,"window":{"kind":"latest"},"limit":20})).await;
+        let parent = history["value"]["items"].as_array().unwrap().iter()
+            .map(|row| &row["message"]).find(|message| message["messageId"] == "201").unwrap();
+        let selected = json!({"messageId":"201","rowKey":parent["rowKey"],"ownerContext":history["value"]["ownerContext"]});
+        let photo = stage_album_input(&f, &app, "scheduled-photo", b"\xff\xd8\xffalbum fixture").await;
+        let video = stage_album_input(&f, &app, "scheduled-video", &telegram_mp4_fixture()).await;
+        let stage_ids = [video, photo];
+        let date = (ch_db::now_millis() / 1000 + 300) * 1000;
+        let mut request = f.scope(&app);
+        request["caption"] = json!("Scheduled album caption");
+        request["stageIds"] = json!(stage_ids);
+        request["scheduleAt"] = json!(date.to_string());
+        request["replyTo"] = selected;
+        let envelope = json!({"id":"schedule-album","request":{"method":"sendStagedAlbum","params":request}}).to_string();
+        assert!(crate::wire::valid_scheduled_text_transport_frame(&envelope));
+        let duplicate = envelope.replacen(r#""scheduleAt":"#, r#""schedule\u0041t":null,"scheduleAt":"#, 1);
+        assert!(!crate::wire::valid_scheduled_text_transport_frame(&duplicate));
+        let mut silent = request.clone();
+        silent["silent"] = json!(true);
+        assert_eq!(call(&app, "sendStagedAlbum", silent).await["error"]["code"], "invalid_request");
+        assert!(f.calls().is_empty());
+        if !confirmed { std::fs::write(f.root.path().join(outcome), b"").unwrap(); }
+        let result = call(&app, "sendStagedAlbum", request.clone()).await;
+        if confirmed {
+            assert_eq!(result["value"], json!({"status":"scheduled","scheduleAt":date.to_string(),
+                "scheduledMessageIds":["201","202"]}), "{result}");
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let closed = {
+                        let ledger = lock(&app.ingress.ledger);
+                        stage_ids.iter().all(|id| ledger.entries.get(&ledger.ids[id])
+                            .is_some_and(|entry| entry.state == State::Cancelled && entry.bound.is_none()))
+                    };
+                    if closed && app.ingress.store().unwrap().inventory().total.slots == 0 { break; }
+                    assert!(!app.core.storage_failed());
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).await.unwrap();
+        } else {
+            assert_eq!(result["error"]["outcomeUnknown"], true, "{result}");
+            assert_eq!(app.ingress.store().unwrap().inventory().total.slots, 2);
+            let items = f.page(&app, None).await["items"].as_array().unwrap().clone();
+            assert_eq!(items.len(), 2);
+            assert!(items.iter().all(|stage| stage["state"] == "albumUnknown"));
+            for stage in &stage_ids {
+                let mut discard = f.scope(&app);
+                discard["stageId"] = json!(stage);
+                assert_eq!(call(&app, "cancelFileSelection", discard).await["ok"], false);
+            }
+        }
+        let db = app.core.open_db().unwrap();
+        let original: (String, String, i64, Option<String>, Option<String>) = db.conn().query_row(
+            "SELECT stage_ids_json,reply_id,schedule_at,result_ids_json,grouped_id FROM managed_scheduled_album", [],
+            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
+        ).unwrap();
+        assert_eq!(serde_json::from_str::<Vec<String>>(&original.0).unwrap().as_slice(), stage_ids.as_slice());
+        assert_eq!((original.1.as_str(), original.2), ("201", date));
+        assert_eq!(original.3.as_deref(), confirmed.then_some(r#"["201","202"]"#));
+        assert_eq!(original.4.as_deref(), confirmed.then_some("-23"));
+        for mutation in [
+            "DELETE FROM managed_scheduled_album",
+            "DELETE FROM managed_album_attempt",
+            "DELETE FROM managed_album_member",
+            "UPDATE managed_album_member SET stage_id=stage_id",
+            "INSERT INTO managed_album_member(stage_id,attempt_id) SELECT '00000000000000000000000000000000',id FROM managed_album_attempt",
+        ] {
+            assert!(db.conn().execute(mutation, []).is_err(), "{mutation}");
+        }
+        let saved: (i64, String) = db.conn().query_row(
+            "SELECT (SELECT count(*) FROM message),text FROM message WHERE message_id='201'", [],
+            |row| Ok((row.get(0)?,row.get(1)?)),
+        ).unwrap();
+        assert_eq!(saved, (1, "Unrelated History message".into()));
+        drop(db);
+        assert_eq!(call(&app, "sendStagedAlbum", request).await["ok"], false);
+        let trace = f.calls();
+        assert_eq!(trace.len(), 1);
+        assert_eq!(trace[0]["scheduleAt"], json!(ch_protocol::common::Timestamp::from_unix_millis(date).unwrap()));
+        assert_eq!(trace[0]["replyTo"], "201");
+        assert_eq!(trace[0]["topicId"], "topic");
+        assert_eq!(trace[0]["files"][0]["kind"], "video");
+        assert_eq!(trace[0]["files"][1]["kind"], "photo");
+        app.shutdown().await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -1,4 +1,4 @@
-"""One original Telegram scheduled text or attachment confirmation."""
+"""One original Telegram scheduled text, file, or album confirmation."""
 import asyncio
 import re
 
@@ -13,7 +13,8 @@ from .send import random_id
 
 CAPABILITY = "send.schedule"
 FILE_CAPABILITY = "send.schedule_file"
-FILE_API = (1, 19, 0)
+ALBUM_CAPABILITY = "send.schedule_album"
+ATTACHMENT_APIS = {FILE_CAPABILITY: (1, 19, 0), ALBUM_CAPABILITY: (1, 20, 0)}
 _API_VERSION = re.compile(
     r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
     r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
@@ -42,15 +43,15 @@ def supports_native_api(plugin, minimum):
             and own[0] == core[0] == minimum[0] and own >= minimum and core >= minimum)
 
 
-def observe_file_api(plugin):
-    if not supports_native_api(plugin, FILE_API):
+def observe_native_api(plugin, minimum):
+    if not supports_native_api(plugin, minimum):
         return None
     init, manifest = plugin.init_params, plugin.manifest
     return init, init.api_version, plugin.core_api_version, manifest, plugin.api_version, plugin._conn
 
 
-def same_file_api(plugin, observed):
-    if observed is None or plugin._scheduled_file_api is not observed:
+def same_attachment_api(plugin, capability, observed):
+    if observed is None or plugin._scheduled_attachment_apis.get(capability) is not observed:
         return False
     init, raw_core, core, manifest, own, conn = observed
     return (plugin.init_params is init and init.api_version == raw_core and plugin.core_api_version == core
@@ -84,34 +85,28 @@ def observed_reply(raw, params, topic, reply):
         raise scheduled.fail()
 
 
-def confirmed_message(response, params, request):
+def creation_updates(response):
     values = scheduled.updates(response)
     if any(isinstance(row, (tl.UpdateNewMessage, tl.UpdateNewChannelMessage)) for row in values):
         raise scheduled.fail()
     messages = [row.message for row in values if type(row) is tl.UpdateNewScheduledMessage]
     mappings = [row for row in values if type(row) is tl.UpdateMessageID]
-    if len(messages) != 1:
-        raise scheduled.fail()
-    raw = messages[0]
+    return values, messages, mappings
+
+
+def confirmed_row(raw, params, request, sent):
     if not isinstance(raw, tl.Message):
-        raise scheduled.fail()
-    mid = scheduled.number(raw.id)
-    # The original RPC may return only the scheduled row. When Telegram also
-    # provides a mapping, it must refer to this request and that queue ID.
-    if mappings and (len(mappings) != 1 or mappings[0].random_id != request.random_id or mappings[0].id != mid):
-        raise scheduled.fail()
-    if scheduled.removed(values, params.chat_id, mid):
         raise scheduled.fail()
     if (raw.out is not True or not scheduled.exact_peer(raw.peer_id, params.chat_id)
             or scheduled.stamp(raw.date) != scheduled.stamp(request.schedule_date)
-            or raw.message != request.message or bool(raw.silent) != bool(request.silent)
+            or raw.message != sent.message or bool(raw.silent) != bool(request.silent)
             or raw.from_scheduled or raw.video_processing_pending
             or any(getattr(raw, field, None) is not None for field in (
-                "grouped_id", "saved_peer_id", "fwd_from", "via_bot_id", "via_business_bot_id",
+                "saved_peer_id", "fwd_from", "via_bot_id", "via_business_bot_id",
                 "quick_reply_shortcut_id", "reply_markup", "effect", "schedule_repeat_period",
                 "suggested_post", "paid_message_stars", "guestchat_via_from", "ttl_period", "rich_message"))):
         raise scheduled.fail()
-    scheduled.observed_entities(raw.entities, request.message, request.entities)
+    scheduled.observed_entities(raw.entities, sent.message, sent.entities)
     header = request.reply_to
     observed_reply(raw.reply_to, params, header.top_msg_id if header else None,
                    header.reply_to_msg_id if header else None)
@@ -123,7 +118,49 @@ def confirmed_message(response, params, request):
         # message. The receipt exposes a reply only for the selected target.
         result.reply_to = None
     result.is_scheduled = True
-    return raw, result
+    return result
+
+
+def confirmed_message(response, params, request):
+    values, messages, mappings = creation_updates(response)
+    if len(messages) != 1 or not isinstance(messages[0], tl.Message):
+        raise scheduled.fail()
+    raw = messages[0]
+    mid = scheduled.number(raw.id)
+    # The original RPC may return only the scheduled row. When Telegram also
+    # provides a mapping, it must refer to this request and that queue ID.
+    if (mappings and (len(mappings) != 1 or mappings[0].random_id != request.random_id or mappings[0].id != mid)
+            or raw.grouped_id is not None or scheduled.removed(values, params.chat_id, mid)):
+        raise scheduled.fail()
+    return raw, confirmed_row(raw, params, request, request)
+
+
+def confirmed_album(response, params, request):
+    values, messages, mappings = creation_updates(response)
+    inputs = request.multi_media
+    if not 2 <= len(inputs) <= 10 or len(messages) != len(inputs) or len(mappings) != len(inputs):
+        raise scheduled.fail()
+    ids = {mapping.random_id: scheduled.number(mapping.id) for mapping in mappings}
+    if set(ids) != {item.random_id for item in inputs} or len(set(ids.values())) != len(inputs):
+        raise scheduled.fail()
+    by_id = {}
+    group = None
+    for raw in messages:
+        if not isinstance(raw, tl.Message):
+            raise scheduled.fail()
+        mid, member_group = scheduled.number(raw.id), raw.grouped_id
+        if (mid in by_id or type(member_group) is not int or not member_group
+                or group is not None and member_group != group or scheduled.removed(values, params.chat_id, mid)):
+            raise scheduled.fail()
+        group = member_group
+        by_id[mid] = raw
+    if set(by_id) != set(ids.values()):
+        raise scheduled.fail()
+    result = []
+    for sent in inputs:
+        raw = by_id[ids[sent.random_id]]
+        result.append((raw, confirmed_row(raw, params, request, sent)))
+    return result
 
 
 def confirmation(response, params, request):

@@ -1,4 +1,4 @@
-# Contact Hub plugin API, version 1.19.0
+# Contact Hub plugin API, version 1.20.0
 
 This is the public contract between the Contact Hub core (the "host") and a
 messenger plugin. It is self-contained: with this document and the JSON Schemas in
@@ -173,6 +173,11 @@ The optional `media.download_bounded` capability in 1.19 enables a particular
 transfer size limit on the existing `media.download` request. Ordinary
 requests omit the limit and retain their previous behavior.
 
+Version 1.20.0 adds the optional boolean `send.schedule_album` capability
+to `messages.send_album` for exactly one grouped transfer to the scheduled
+queue. The existing `send.album` and `send.schedule` capabilities still apply.
+The desktop requires stable Core and plugin API at least 1.20 for this path.
+
 ## 1. Model and vocabulary
 
 - **Core / host**: the Contact Hub process. It spawns plugins, owns the database
@@ -325,7 +330,7 @@ this same mechanism, with no private shortcuts.
 | `id` | string, `^[a-z][a-z0-9_]{1,31}$` | yes | The platform id. Appears in `account_id`s, log names and `ext` namespaces. Immutable once published. |
 | `name` | string | yes | Human name of the platform ("Discord"). |
 | `version` | semver string | yes | The plugin's own version. |
-| `api_version` | semver string | yes | The API this plugin implements (this document: `1.19.0`). Compared by major version (§18). |
+| `api_version` | semver string | yes | The API this plugin implements (this document: `1.20.0`). Compared by major version (§18). |
 | `entry` | array of strings, ≥1 | yes | argv to spawn. `entry[0]` that starts with `./` is resolved against the plugin directory; otherwise it is looked up on `PATH`. The working directory is the plugin directory. |
 | `icon` | string | no | Path, relative to the plugin directory, of an SVG or PNG. |
 | `brand_color` | `#RRGGBB` | yes | Used for the platform badge. |
@@ -1254,11 +1259,15 @@ behavior. Album scheduling is a separate operation.
   outgoing message in submission order, with the same nonzero `grouped_id`.
   The desktop sends a photo and MP4 video selection as one album, including
   within a forum topic. Metadata for video items comes from the staged file.
-  The desktop sends albums immediately with one plain caption. The Telegram
-  plugin accepts explicit `reply_to` and `silent`; the desktop album composer
-  has no controls for these options. Telegram rejects `schedule_at` before
-  upload.
-  MAX uses `"single_message"` with every attachment on one message.
+
+With `send.schedule_album: true`, a supplied `schedule_at` selects one
+explicit future delivery for the group. The result has one distinct outgoing
+scheduled ID for every input in the exact original order, a shared nonzero
+group ID, and the original chat, topic, reply and planned time. The queue
+receipt does not enter ordinary History. A lost or ambiguous receipt remains
+unknown without another send. Telegram ordinary and silent album sends keep
+their existing behavior. MAX uses `"single_message"` with every attachment on
+one message.
 
 **`messages.edit`** (`edit`) — params: `account_id`, `chat_id`, `message_id`,
 `text?: string`, `entities?`, `path?: string` (`edit.media`: replace the media),
@@ -2435,6 +2444,7 @@ conformance suite calls each one.
 | `send.file` | `messages.send_file` | `{max_bytes: 2147483648, mp4_video?: boolean, source_release?: "on_success"}`. `mp4_video: true` opts in to native video for supported MP4 attachments selected by the desktop file picker. An explicit send-as-file still sends a document. The optional lifetime promise is separate from upload support (§15). |
 | `send.voice`, `send.video_note`, `send.spoiler`, `send.as_file`, `send.ttl` | the matching `send_file` options | |
 | `send.album` | `messages.send_album` | `{max: 10}` |
+| `send.schedule_album` | `schedule_at` on `messages.send_album` | Boolean 1.20 capability for an ordered grouped queue receipt. |
 | `edit` | `messages.edit` (text) | `{window_seconds: null}` (null = no limit) |
 | `edit.caption` | editing a media caption | |
 | `edit.media` | `path` on `messages.edit` | |
@@ -2675,7 +2685,7 @@ the same visibility warning.
 
 ## 18. Versioning and stability
 
-- `api_version` is **semver**. This document is `1.19.0`. The core and the plugin
+- `api_version` is **semver**. This document is `1.20.0`. The core and the plugin
   each state theirs in `initialize`; they are compatible when the **major** versions
   are equal. (The amendments listed under "Changes since the first draft" were made
   before anything shipped and did not bump the version.)

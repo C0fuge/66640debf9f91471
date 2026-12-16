@@ -59,10 +59,15 @@ impl App {
         let mut rows = Vec::with_capacity(accounts.len());
         #[cfg(target_os = "linux")]
         let mut schedule_file = false;
+        #[cfg(target_os = "linux")]
+        let mut schedule_album = false;
         for (a, info) in accounts {
             #[cfg(target_os = "linux")]
             {
                 schedule_file |= a.enabled && self.core.host().supports_file_schedule(&a.plugin_id, &a.account_id);
+                schedule_album |= a.enabled && self.core.host().supports_album_schedule(&a.plugin_id, &a.account_id)
+                    && self.core.host().plugin_state(&a.plugin_id).as_ref()
+                        .and_then(|state| ch_core::album_sends::album_limit(&a.plugin_id, state)).is_some();
             }
             plugins.entry(a.plugin_id.clone()).or_insert_with(||{
                 let old=stored.iter().find(|p|p.plugin_id==a.plugin_id);
@@ -89,6 +94,8 @@ impl App {
         composer_access.insert("scheduleText".into(), json!(true));
         #[cfg(target_os = "linux")]
         if schedule_file { composer_access.insert("scheduleFile".into(), json!(true)); }
+        #[cfg(target_os = "linux")]
+        if schedule_album { composer_access.insert("scheduleAlbum".into(), json!(true)); }
         #[cfg(target_os = "linux")]
         composer_access.insert("unreadAttention".into(), json!(true));
         #[cfg(target_os = "linux")]

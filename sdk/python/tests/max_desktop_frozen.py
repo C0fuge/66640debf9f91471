@@ -8,6 +8,7 @@ _ALBUM_FILENAME_SCHEMA = {"type": ["string", "null"]}
 _MAX_BYTES_SCHEMA = {"type": ["integer", "null"], "minimum": 1, "maximum": 2_147_483_648}
 _SELECTOR_GATE = [{"param": "attachment_id", "capability": "media.attachments"}]
 _BOUNDED_GATE = {"param": "max_bytes", "capability": "media.download_bounded"}
+_SCHEDULE_ALBUM_GATE = {"param": "schedule_at", "capability": "send.schedule_album"}
 _OPTIONAL_FIELD = '    #[serde(default, skip_serializing_if = "Option::is_none")]\n'
 _HISTORY = {
     "HistorySampleBeforeParams": (
@@ -28,6 +29,8 @@ def registry_view(methods):
             [*_SELECTOR_GATE, _BOUNDED_GATE],
         ):
             method = {key: value for key, value in method.items() if key != "gated_params"}
+        if method["name"] == "messages.send_album" and method["gated_params"][-1:] == [_SCHEDULE_ALBUM_GATE]:
+            method = {**method, "gated_params": method["gated_params"][:-1]}
         yield method
 
 

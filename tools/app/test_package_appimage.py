@@ -121,6 +121,35 @@ class AppImageRecipe(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "verified telegram manifest"):
             package_appimage.stage_launchers(self.appdir)
 
+    def test_build_exports_locked_dependencies_before_creating_plugin_entrypoints(self):
+        self.write_manifests()
+        output = self.scratch / "ContactHub.AppImage"
+
+        def dependency_stage(appdir, _work, _env):
+            for plugin in package_appimage.PLUGINS:
+                self.assertFalse((appdir / "plugins" / plugin / ".venv").exists())
+
+        def assemble(command, **_kwargs):
+            for plugin in package_appimage.PLUGINS:
+                entry = self.appdir / "plugins" / plugin / ".venv/bin/python"
+                self.assertTrue(os.access(entry, os.X_OK))
+            command[-1].write_bytes(b"synthetic AppImage")
+
+        def bundled_asset(work, name):
+            path = work / name
+            path.touch()
+            return path
+
+        with patch.object(package_appimage.platform, "system", return_value="Linux"), \
+             patch.object(package_appimage.platform, "machine", return_value="x86_64"), \
+             patch.object(package_appimage, "stage_bundle", return_value=(self.appdir, "1.0")), \
+             patch.object(package_appimage, "stage_python", side_effect=dependency_stage) as python, \
+             patch.object(package_appimage, "fetch", side_effect=bundled_asset), \
+             patch.object(package_appimage.subprocess, "run", side_effect=assemble):
+            package_appimage.build(None, None, None, output)
+        python.assert_called_once()
+        self.assertEqual(output.read_bytes(), b"synthetic AppImage")
+
 
 if __name__ == "__main__":
     unittest.main()

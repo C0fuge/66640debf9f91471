@@ -2,8 +2,8 @@
 
 The executables are built on Ubuntu 24.04. Run the bundle on an x86-64 desktop
 with compatible GTK 3 and WebKitGTK 4.1 libraries and a working Secret Service
-keyring. Linux tray support uses an AppIndicator library
-and a desktop panel with Status Notifier support. Install `uv` and Python 3.12+
+keyring. Tray mode requires a desktop panel with Status Notifier support when
+Contact Hub starts. Install `uv` and Python 3.12+
 before preparing the plugin environments. The setup downloads locked plugin
 dependencies and uses the Python interpreter already installed on the machine.
 

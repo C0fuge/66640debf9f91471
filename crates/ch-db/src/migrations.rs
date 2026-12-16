@@ -116,6 +116,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "0019_local_activity_read_frontier",
         sql: include_str!("../migrations/0019_local_activity_read_frontier.sql"),
     },
+    Migration {
+        version: 20,
+        name: "0020_scheduled_album_receipt",
+        sql: include_str!("../migrations/0020_scheduled_album_receipt.sql"),
+    },
 ];
 
 /// The newest schema version this build knows.

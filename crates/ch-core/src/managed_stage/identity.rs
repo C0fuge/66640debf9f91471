@@ -137,9 +137,15 @@ impl PublicationIdentity {
             AND NOT EXISTS(SELECT 1 FROM managed_ready_retained WHERE stage_id=?1 OR client_id=?2 OR path=?6)
             AND NOT EXISTS(SELECT 1 FROM managed_album_member AS member
                 JOIN managed_album_attempt AS album ON album.id=member.attempt_id
-                WHERE member.stage_id=?1 AND NOT (?7 AND album.account_id=?3 AND album.message_id IS NOT NULL))",
+                LEFT JOIN managed_scheduled_album scheduled ON scheduled.attempt_id=album.id
+                WHERE member.stage_id=?1 AND NOT (?7 AND album.account_id=?3 AND album.message_id IS NOT NULL
+                    AND (scheduled.attempt_id IS NULL OR (scheduled.account_created_at=?5
+                        AND scheduled.chat_id=?8 AND scheduled.topic_id IS ?9
+                        AND scheduled.result_ids_json IS NOT NULL AND scheduled.grouped_id IS NOT NULL
+                        AND json_extract(scheduled.result_ids_json,'$[0]')=album.message_id
+                        AND EXISTS(SELECT 1 FROM json_each(scheduled.stage_ids_json) WHERE value=?1)))))",
             rusqlite::params![m.stage_id,m.client_id,m.scope.account,m.scope.plugin,
-                m.scope.account_created,self.path().to_str(),settled_album_disposal],|row|row.get(0))
+                m.scope.account_created,self.path().to_str(),settled_album_disposal,m.scope.chat,m.scope.topic],|row|row.get(0))
             .optional().map_err(|_|Error::Storage)?;
         let recorded=recorded.flatten().ok_or(Error::Integrity)?;
         if Self::from_persisted_json(&recorded)?!=*self {return Err(Error::Integrity);}

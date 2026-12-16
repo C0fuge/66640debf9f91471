@@ -25,18 +25,21 @@ const voiceLock = options.has("voiceLock");
 const silentFileSupport = options.has("silentFile");
 const silentAlbumSupport = options.has("silentAlbum");
 const scheduledFileSupport = options.has("scheduleFile");
+const scheduledAlbumSupport = options.has("scheduleAlbum");
 
 // Typed synthetic receipts. The import scenario alone receives disposable fixture bytes.
 const sessionId = "1".repeat(32);
-const plugin: PluginSummary = { pluginId: importSupport || scheduledFileSupport ? "telegram" : "fixture", name: "Fixture", brandColor: null, phase: "running",
+const plugin: PluginSummary = { pluginId: importSupport || scheduledFileSupport || scheduledAlbumSupport ? "telegram" : "fixture", name: "Fixture", brandColor: null, phase: "running",
   capabilities: { "send.text": true, "send.file": true, "send.as_file": true, "send.spoiler": true,
-    ...(importSupport || scheduledFileSupport ? { "send.album": { layout: "grouped_messages", max: 10 } } : {}),
+    ...(importSupport || scheduledFileSupport || scheduledAlbumSupport ? { "send.album": { layout: "grouped_messages", max: 10 } } : {}),
     ...(importSupport ? { "send.entities": { types: ["bold", "mention"] } } : {}),
     ...(scheduledFileSupport ? { "send.schedule": true, "send.schedule_file": true } : {}),
+    ...(scheduledAlbumSupport ? { "send.schedule": true, "send.schedule_album": true } : {}),
     ...(silentFileSupport || silentAlbumSupport ? { "send.silent": true } : {}),
     ...(voiceSupport && !options.has("noVoiceCap") ? { "send.voice": true } : {}),
     ...(videoNoteSupport && !options.has("noVideoNoteCap") ? { "send.video_note": true } : {}) },
-  ...(scheduledFileSupport || importSupport ? { negotiatedApi: { major: 1, minor: scheduledFileSupport ? 19 : 17 } } : {}), authMethods: [], settingsSchema: null };
+  ...(scheduledAlbumSupport || scheduledFileSupport || importSupport ? { negotiatedApi: { major: 1, minor: scheduledAlbumSupport ? 20 : scheduledFileSupport ? 19 : 17 } } : {}),
+  authMethods: [], settingsSchema: null };
 const accounts = ["Alpha", "Beta"].map(accountId => ({ accountId, pluginId: plugin.pluginId, label: accountId,
   enabled: true, phase: "running" as const, state: "connected", reconnecting: false }));
 const listeners = new Set<(c: CoreChange) => void>();
@@ -44,6 +47,7 @@ const requests: CoreRequest[] = [];
 const stages: FileStage[] = [];
 const scheduledFiles = new Map<FileStage, OutboxItem>();
 let loseFileSchedule = false;
+let loseAlbumSchedule = false;
 const imports = new Map<string, { start: BeginFileImport; bytes: number[] }>();
 let holdImportStep: "begin" | "append" | "finish" | null = null;
 let releaseImport: (() => void) | null = null;
@@ -278,7 +282,8 @@ const client: CoreClient = {
       ...(importSupport ? { importFile: true as const } : {}), ...(voiceSupport ? { voiceUpload: true as const } : {}),
       ...(videoNoteSupport ? { videoNoteUpload: true as const } : {}), ...(silentFileSupport ? { silentFile: true as const } : {}),
       ...(scheduledFileSupport ? { scheduleFile: true as const } : {}),
-      ...(silentAlbumSupport ? { silentAlbum: true as const, albumReply: true as const } : {}) } });
+      ...(scheduledAlbumSupport ? { scheduleAlbum: true as const } : {}), ...(silentAlbumSupport ? { silentAlbum: true as const } : {}),
+      ...(silentAlbumSupport || scheduledAlbumSupport ? { albumReply: true as const } : {}) } });
   },
   listChats: async ({ accountId }) => [chat(accountId)],
   history: async ({ thread }) => ({ items: importSupport ? [{ kind: "message", message: { rowKey: "1", messageId: "reply-target", topicId: thread.topicId,
@@ -356,12 +361,19 @@ const client: CoreClient = {
   enqueueVideoNote: params => enqueueRecording("enqueueVideoNote", params),
   sendStagedAlbum: async params => {
     requests.push(structuredClone({ method: "sendStagedAlbum", params }));
-    for (const id of params.stageIds) {
+    const selected = params.stageIds.map(id => {
       const stage = stages.find(row => row.stageId === id && row.sessionId === params.sessionId && equal(row.thread, params.thread));
       if (!stage || stage.state !== "ready" || recordingStageKind(stage)) throw { code: "conflict" };
-      stage.state = "albumSent";
+      return stage;
+    });
+    if (params.scheduleAt !== undefined) {
+      if (!scheduledAlbumSupport || params.silent) throw { code: "unsupported" };
+      if (loseAlbumSchedule) { loseAlbumSchedule = false; throw { code: "unavailable", outcomeUnknown: true }; }
     }
+    for (const stage of selected) stage.state = "albumSent";
     emit(params.thread.accountId);
+    if (params.scheduleAt !== undefined) return { status: "scheduled", scheduleAt: params.scheduleAt,
+      scheduledMessageIds: selected.map((_, index) => String(600 + index)) };
     return { status: "sent", messageId: "album-ack" };
   },
   startFileSelection: async params => {
@@ -421,6 +433,7 @@ const client: CoreClient = {
 declare global { interface Window { fileFixture: {
   requests(): CoreRequest[]; ready(account: string): void; mode(value: "unknown" | "consumed"): void;
   advanceFileSchedule(state: "queued" | "sending" | "sent"): void; loseFileSchedule(): void; cycleFileAccount(accountId: string): void;
+  loseAlbumSchedule(): void;
   hold(): void; release(): void; capacity(): void; removalUnknown(): void; removalCaption(): string; clearRemovalFixture(): void; storageFailure(): void; reset(): void; draft(): string;
   holdImport(step: "begin" | "append" | "finish"): void; importHeld(): boolean; releaseImport(): void; loseFinish(): void;
   loseVoice(): void; holdVoice(): void; voiceHeld(): boolean; releaseVoice(): void; voiceReset(accountId: string): void; announce(accountId: string): void;
@@ -442,6 +455,7 @@ window.fileFixture = {
     }
   },
   loseFileSchedule() { loseFileSchedule = true; },
+  loseAlbumSchedule() { loseAlbumSchedule = true; },
   cycleFileAccount(accountId) {
     const account = accounts.find(row => row.accountId === accountId);
     if (!account) throw Error("Missing synthetic account");

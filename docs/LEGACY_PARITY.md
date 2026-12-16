@@ -46,6 +46,7 @@ tags belong to the person linked to those chats.
 | Persistent audio player | Keep a saved track playing in the app audio bar while opening a different chat or account. Pause, seek, choose another locally available track, return to its original message or close the player. The player releases revoked media when the original topic, chat or account becomes invalid. |
 | Saved photo clipboard | Copy the open saved photo as an image and open a saved attachment's original folder from the Linux desktop viewer. Keep the viewer open and reject a closed attachment session. |
 | Scheduled Telegram attachment | Explicitly review the time and caption of one prepared photo, video or document. A correlated queue receipt confirms scheduling. The message first appears in ordinary History after Telegram delivers it. |
+| Scheduled Telegram album | Review the order, caption, selected reply and local time of a prepared photo/video album. A confirmed receipt lists every original member in order. The scheduled members stay outside ordinary History until Telegram delivers them. |
 | Scheduled Telegram queue | Edit the time of eligible formatted and link-preview text without losing its appearance. Replace text with a plain draft after explicit review. Send now or delete an eligible queued attachment, while keeping its content read-only. Protected special or grouped entries remain visible. |
 | Silent attachment sends | Choose to send an individual prepared file or an album without sound during attachment review. An album can use the current selected reply after explicit review. Ordinary sends retain their default delivery settings. |
 | Telegram media captions | Add, edit or remove the caption of an outgoing photo, video, GIF, audio or document. Keep the original file, album membership and locally downloaded bytes. |
@@ -58,17 +59,17 @@ tags belong to the person linked to those chats.
 | Local activity history | Opt in under Privacy to record verified live sightings on this device. The direct-chat profile shows the ten latest entries, supports scoped Clear and can use a tracked last seen when the platform status is vague. Imported entries stay available when enabled. Limited or unattributed platform events are skipped. |
 | Application passcode | Find the passcode under Settings → Privacy. Keep startup and explicit locking, with optional idle locking from one minute to five hours. New passcodes default to manual-only idle behavior. |
 | Desktop window shortcuts | With the Linux window focused, minimize with Ctrl+M and quit with Ctrl+Q, including when close-to-tray is enabled. Closing the window still hides it when the tray is available. |
-| Linux tray settings | Save close-to-tray, startup hidden, Escape-to-tray and unread badge preferences. Restore the window from the tray menu, and automatically reveal it if the tray disappears. Count unread messages from the saved chat list with an option to include muted chats. Existing launch flags still apply. |
+| Linux tray settings | Save close-to-tray, startup hidden, Escape-to-tray and unread badge preferences. Click the tray icon to restore the window or hide it when focused. Restore through the tray menu as well, and automatically reveal the window if the tray disappears. Count unread messages from the saved chat list with an option to include muted chats. |
 | Desktop bundle | Install a verified Linux bundle into the user menu, update without replacing the active release before setup succeeds, opt into autostart, and uninstall while preserving application data. |
 
 ## Remaining legacy workflows
 
 | Area | Work to verify or complete from the old UI |
 |---|---|
-| Composer and message actions | Scheduling new albums, explicit reply routing for newly scheduled attachments, and management of special or grouped Telegram queue entries. |
+| Composer and message actions | Explicit reply routing for newly scheduled single attachments and management of special or grouped Telegram queue entries. |
 | Media | Automatic MAX downloads for photo, video, audio and album items without trusted size metadata. |
-| Desktop and privacy | Direct-click tray icon toggling. Cache coverage for gallery photos, stickers, stories and other unindexed files. |
-| Installation | Verify the standalone AppImage produced from a passing Linux artifact in Actions. |
+| Desktop and privacy | Include the gallery photo and sticker caches in the overall storage total. Verify primary tray activation in the packaged app. |
+| Files and backups | Default save folder and optional per-file prompt. Desktop backup and restore, including the legacy options for cache, sessions and secrets. Verify the standalone AppImage produced from a passing Linux artifact. |
 | Transition | Verify backups and an offline import from the owner's actual data. Confirm the remote identities before rebinding archived conversations. Test sign-in, sync, send and notifications on both actual accounts. |
 
 Keep the old app and its sessions available during the transition. A passing
@@ -76,13 +77,19 @@ synthetic run verifies the build and its exercised workflows.
 
 ## Verified Linux checkpoint
 
+Run `49921740440` passed 837 UI tests and the Python, Rust and native WebKit
+checks for source `d3821c6a`. In the isolated packaged X11 demo, opening an
+unsaved image through Shared media and clicking Download and open once created
+one job for the original message and displayed its complete 320×240 PNG.
+The saved bytes matched the original fixture.
+
 Run `49886231613` passed 823 UI tests and the Python, Rust and native WebKit
 checks for source `68400e79`. It covers explicit download and opening of an
 unsaved photo, video, voice recording or audio track from the viewer, with
 original attachment and history checks after download in Chromium. A later
 packaged X11 smoke in the isolated demo found that opening an uncached photo
 through Shared media could reject the download before caching the image.
-That normal packaged route still requires a passing smoke check.
+The newer packaged run above verified the repaired route.
 
 Run `49880272645` passed 822 UI tests and the Python, Rust and native WebKit
 checks for source `23134620`. It covers a single original review for selection

@@ -162,7 +162,7 @@ fn raw_body_budget_includes_original_whitespace_and_escapes() {
 }
 #[test]
 fn exact_support_is_additive_candidate_syntax_without_cleanup_grants() {
-    assert_eq!(API_VERSION, "1.19.0");
+    assert_eq!(API_VERSION, "1.20.0");
     assert_eq!(METHODS.len(), 134);
     assert_eq!(
         METHODS

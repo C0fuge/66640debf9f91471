@@ -1430,6 +1430,11 @@ export const featureMessages = {
   "Send album": { en: "Send album", ru: "Отправить альбом" },
   "Sending album…": { en: "Sending album…", ru: "Отправка альбома…" },
   "Album sent": { en: "Album sent", ru: "Альбом отправлен" },
+  "Schedule album": { en: "Schedule album", ru: "Запланировать отправку альбома" },
+  "Album scheduled": { en: "Album scheduled", ru: "Отправка альбома запланирована" },
+  "Could not confirm album scheduling. Check Scheduled Messages before sending again.": {
+    en: "Could not confirm album scheduling. Check Scheduled Messages before sending again.",
+    ru: "Не удалось подтвердить отложенную отправку альбома. Проверьте отложенные сообщения перед повторной отправкой." },
   "Album delivery unconfirmed": { en: "Album delivery unconfirmed", ru: "Доставка альбома не подтверждена" },
   "Remove temporary copy": { en: "Remove temporary copy", ru: "Удалить временную копию" },
   "Could not confirm album delivery. Check the conversation before sending again.": { en: "Could not confirm album delivery. Check the conversation before sending again.", ru: "Не удалось подтвердить доставку альбома. Проверьте переписку перед повторной отправкой." },

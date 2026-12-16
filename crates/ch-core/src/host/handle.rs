@@ -136,9 +136,9 @@ impl FileAdmissionScope {
 }
 
 #[cfg(target_os = "linux")]
-fn stable_scheduled_file_api(raw: &str) -> bool {
+fn stable_scheduling_api(raw: &str, minimum_minor: u64) -> bool {
     ch_protocol::ApiVersion::parse(raw).is_ok_and(|version| {
-        version.major == 1 && version.minor >= 19
+        version.major == 1 && version.minor >= minimum_minor
             && (version.rest.is_empty() || version.rest.strip_prefix('+').is_some_and(|build| {
                 build.split('.').all(|part| !part.is_empty()
                     && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'))
@@ -600,7 +600,18 @@ impl HostHandle {
     /// Single-file scheduling requires the current Telegram API and both Boolean flags.
     #[cfg(target_os = "linux")]
     pub fn supports_file_schedule(&self, plugin: &str, account: &str) -> bool {
-        if plugin != "telegram" || !stable_scheduled_file_api(ch_protocol::API_VERSION)
+        self.supports_telegram_schedule(plugin, account, 19, "send.schedule_file")
+    }
+
+    /// Grouped album scheduling requires the current Telegram API and both Boolean flags.
+    #[cfg(target_os = "linux")]
+    pub fn supports_album_schedule(&self, plugin: &str, account: &str) -> bool {
+        self.supports_telegram_schedule(plugin, account, 20, "send.schedule_album")
+    }
+
+    #[cfg(target_os = "linux")]
+    fn supports_telegram_schedule(&self, plugin: &str, account: &str, minimum_minor: u64, capability: &str) -> bool {
+        if plugin != "telegram" || !stable_scheduling_api(ch_protocol::API_VERSION, minimum_minor)
             || self.connected_account_token(plugin, account).is_none()
         {
             return false;
@@ -608,9 +619,9 @@ impl HostHandle {
         let registry = self.0.registry.lock();
         let Some(entry) = registry.get(plugin) else { return false; };
         let PluginState::Running { api_version, capabilities, .. } = &entry.state else { return false; };
-        stable_scheduled_file_api(api_version)
+        stable_scheduling_api(api_version, minimum_minor)
             && entry.info.manifest.as_ref().is_some_and(|manifest| manifest.api_version.as_str() == api_version.as_str())
-            && ["send.schedule", "send.schedule_file"].iter().all(|cap| {
+            && ["send.schedule", capability].iter().all(|cap| {
                 matches!(capabilities.get(cap), Some(ch_protocol::Flag::Bool(true)))
             })
     }
@@ -1272,11 +1283,13 @@ mod directory_tests;
 
 #[cfg(all(test, target_os = "linux"))]
 #[test]
-fn scheduled_file_api_requires_a_stable_compatible_version() {
+fn scheduling_requires_the_feature_stable_api_version() {
+    assert!(!stable_scheduling_api("1.19.9", 20));
+    assert!(stable_scheduling_api("1.20.0", 20));
     for version in ["1.19.0", "1.19.1+build.2", "1.20.0"] {
-        assert!(stable_scheduled_file_api(version), "{version}");
+        assert!(stable_scheduling_api(version, 19), "{version}");
     }
     for version in ["1.18.9", "2.0.0", "1.19.0-rc.1", "1.20.0-dev+build", "1.19.0+", "1.19.0+bad..metadata"] {
-        assert!(!stable_scheduled_file_api(version), "{version}");
+        assert!(!stable_scheduling_api(version, 19), "{version}");
     }
 }

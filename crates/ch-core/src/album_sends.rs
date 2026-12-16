@@ -7,8 +7,8 @@ use crate::{
 };
 use ch_protocol::{
     Capabilities, Flag,
-    common::is_valid_id,
-    dto::{Direction, Message},
+    common::{Timestamp, is_valid_id},
+    dto::{Delivery, Direction, Message},
     methods::{AlbumItem, FileKind, MessagesResult, MessagesSendAlbumParams, ReplyTarget},
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -114,9 +114,14 @@ pub fn stage_status(
 ) -> ch_db::Result<StageStatus> {
     let receipt: Option<Option<String>> = db
         .query_row(
-            "SELECT attempt.message_id FROM managed_album_member AS member
-         JOIN managed_album_attempt AS attempt ON attempt.id=member.attempt_id
-         WHERE member.stage_id=?1 AND attempt.account_id=?2",
+            "SELECT CASE WHEN scheduled.attempt_id IS NULL OR (
+                scheduled.result_ids_json IS NOT NULL AND scheduled.grouped_id IS NOT NULL
+                AND json_extract(scheduled.result_ids_json,'$[0]')=attempt.message_id
+                AND EXISTS(SELECT 1 FROM json_each(scheduled.stage_ids_json) WHERE value=member.stage_id)
+             ) THEN attempt.message_id END FROM managed_album_member AS member
+             JOIN managed_album_attempt AS attempt ON attempt.id=member.attempt_id
+             LEFT JOIN managed_scheduled_album scheduled ON scheduled.attempt_id=attempt.id
+             WHERE member.stage_id=?1 AND attempt.account_id=?2",
             params![stage_id, account_id],
             |row| row.get(0),
         )
@@ -126,6 +131,64 @@ pub fn stage_status(
         Some(None) => StageStatus::Unknown,
         Some(Some(_)) => StageStatus::Sent,
     })
+}
+
+/// Original connected scope and reviewed date, captured before file verification.
+#[derive(Clone)]
+pub struct Schedule {
+    owner: AccountStorageObservation,
+    scope: Scope,
+    target: Target,
+    connected: CancellationToken,
+    producer: NativeProducer,
+    date: Timestamp,
+    reply_id: Option<String>,
+}
+
+impl Schedule {
+    /// Capture the exact native producer and destination for one scheduled album.
+    pub async fn capture(core: &Core, owner: AccountStorageObservation, scope: Scope, date: Timestamp,
+        reply: Option<&Reply>) -> Result<Self> {
+        let host = core.host();
+        if scope.plugin != "telegram" || owner.owner().account_id != scope.account
+            || owner.owner().plugin_id != scope.plugin || owner.owner().created_at != scope.account_created
+            || !core.accounts().owns_storage_observation(&owner)
+            || !crate::outbox::valid_text_schedule(date, ch_db::now_millis())
+            || reply.is_some_and(|reply| reply.owner != owner || reply.scope != scope)
+        {
+            return Err(Error::Conflict);
+        }
+        let connected = host.connected_account_token(&scope.plugin, &scope.account).ok_or(Error::Unavailable)?;
+        if !host.supports_album_schedule(&scope.plugin, &scope.account) { return Err(Error::Unavailable); }
+        let producer = host.source_producer(&scope.plugin, &scope.account).await.map_err(|_| Error::Unavailable)?;
+        if producer.account() != scope.account || producer.plugin() != scope.plugin || !producer.supports_album_schedule() {
+            return Err(Error::Unavailable);
+        }
+        let target = {
+            let ingest = core.ingest().shared_ingest();
+            let ingest = ingest.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let db = ingest.db().conn().unchecked_transaction().map_err(ch_db::Error::from)?;
+            if let Some(reply) = reply {
+                reply.target.check_destination(&db, &scope.account).map_err(|_| Error::Conflict)?;
+                reply.target.clone()
+            } else {
+                Target::capture(&db, &owner, &scope.chat, scope.topic.as_deref(), None).map_err(|_| Error::Conflict)?
+            }
+        };
+        let reply_id = reply.map(|reply| reply.message_id.clone());
+        let schedule = Self { owner, scope, target, connected, producer, date, reply_id };
+        if !schedule.live() { return Err(Error::Unavailable); }
+        Ok(schedule)
+    }
+
+    fn current(&self) -> bool {
+        !self.connected.is_cancelled() && !self.owner.is_revoked() && self.producer.live()
+    }
+
+    /// The original schedule remains eligible for fresh dispatch.
+    pub fn live(&self) -> bool {
+        self.current() && crate::outbox::valid_text_schedule(self.date, ch_db::now_millis())
+    }
 }
 
 /// Only an original committed attempt plus the full set of actual verified file
@@ -140,6 +203,7 @@ pub(crate) struct Frame {
     stop: CancellationToken,
     run: CancellationToken,
     attempt: String,
+    scheduled: Option<Schedule>,
 }
 
 impl Frame {
@@ -150,12 +214,21 @@ impl Frame {
         &self.producer
     }
 
+    pub(crate) fn is_scheduled(&self) -> bool { self.scheduled.is_some() }
+
+    fn fresh(&self) -> bool {
+        self.live() && self.scheduled.as_ref().is_none_or(Schedule::live)
+    }
+
     fn live(&self) -> bool {
         let plugin = self.producer.plugin();
         !self.stop.is_cancelled()
             && !self.run.is_cancelled()
             && !self.owner.is_revoked()
             && self.producer.live()
+            && self.scheduled.as_ref().is_none_or(|schedule| schedule.current()
+                && !self.core.managed_sources().stopped().is_cancelled()
+                && self.core.host().supports_album_schedule(plugin, &self.params.account_id))
             && (self.params.silent != Some(true) || self.producer.supports_silent())
             && self
                 .core
@@ -207,20 +280,43 @@ impl Frame {
                 return Err(Error::Conflict);
             }
         }
+        let saved: Option<(i64, String, Option<String>, Option<String>, i64, String, bool)> = db.query_row(
+            "SELECT account_created_at,chat_id,topic_id,reply_id,schedule_at,stage_ids_json,result_ids_json IS NULL
+             FROM managed_scheduled_album WHERE attempt_id=?1",
+            [&self.attempt], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?)),
+        ).optional().map_err(ch_db::Error::from)?;
+        if let Some(schedule) = &self.scheduled {
+            let expected = (schedule.scope.account_created, self.params.chat_id.clone(), self.params.topic_id.clone(),
+                self.params.reply_to.as_ref().map(|reply| reply.message_id.clone()), schedule.date.unix_millis(), self.stage_ids_json()?, true);
+            if saved != Some(expected) { return Err(Error::Conflict); }
+        } else if saved.is_some() { return Err(Error::Conflict); }
         Ok(())
+    }
+
+    fn stage_ids_json(&self) -> Result<String> {
+        serde_json::to_string(&self.stages.iter().map(|stage| &stage.manifest().stage_id).collect::<Vec<_>>())
+            .map_err(|_| Error::Conflict)
+    }
+
+    fn ready_to_publish(&self) -> bool {
+        self.fresh() && self.stages.iter().all(|proof| proof.recheck_ready().is_ok())
+    }
+
+    // Keep the original account/destination and the locked ordered stages
+    // checked in the actual first-write scope, including a pending pipe poll.
+    pub(crate) fn with_scheduled_current<T>(&self, publish: impl FnOnce() -> T) -> Option<T> {
+        if !self.is_scheduled() || !self.ready_to_publish() { return None; }
+        let ingest = self.core.ingest().shared_ingest();
+        let ingest = ingest.try_lock().ok()?;
+        let db = ingest.db().conn().unchecked_transaction().ok()?;
+        self.check(&db).and_then(|()| self.check_receipt(&db)).ok()?;
+        self.fresh().then(publish)
     }
 
     // Called at the actual first byte of the original owned frame. No mutable
     // stage, destination or process selectors are accepted from the wire.
     pub(crate) fn can_publish(&self) -> bool {
-        if !self.live()
-            || self
-                .stages
-                .iter()
-                .any(|proof| proof.recheck_ready().is_err())
-        {
-            return false;
-        }
+        if !self.ready_to_publish() { return false; }
         let ingest = self.core.ingest().shared_ingest();
         let ingest = ingest
             .lock()
@@ -298,7 +394,14 @@ fn confirmed_telegram(
             || message.chat_id != request.chat_id
             || message.topic_id != request.topic_id
             || message.grouped_id.as_deref() != Some(group)
-            || message.is_scheduled == Some(true)
+            || match request.schedule_at {
+                Some(date) => message.is_scheduled != Some(true) || message.sent_at != date
+                    || media.has_spoiler || message.action.is_some() || message.forward_from.is_some()
+                    || message.poll.is_some() || message.location.is_some() || message.contact_card.is_some() || message.dice.is_some()
+                    || message.reply_to.as_ref().is_some_and(|reply| reply.quote_text.is_some() || reply.quote_offset.is_some())
+                    || matches!(message.delivery, Some(Delivery::Sending | Delivery::Failed)),
+                None => message.is_scheduled == Some(true),
+            }
             || message.text.as_deref().unwrap_or_default() != text
             || !confirmed_reply(request, message, true)
             || media.kind.as_str() != kind
@@ -424,6 +527,13 @@ pub struct Intent {
     pub caption: String,
     pub silent: bool,
     pub reply: Option<Reply>,
+    pub schedule: Option<Schedule>,
+}
+
+/// Authenticated receipt for the distinct ordinary or scheduled album namespace.
+pub enum Receipt {
+    Sent { message_id: String },
+    Scheduled { schedule_at: Timestamp, scheduled_message_ids: Vec<String> },
 }
 
 /// Admit an ordered album of original stages, send it once, and commit its exact
@@ -434,8 +544,8 @@ pub async fn execute(
     intent: Intent,
     run: CancellationToken,
     stop: CancellationToken,
-) -> Result<String> {
-    let Intent { caption, silent, reply } = intent;
+) -> Result<Receipt> {
+    let Intent { caption, silent, reply, schedule } = intent;
     if !(2..=MAX_ITEMS).contains(&stages.len())
         || caption.len() > 4096
         || caption.chars().count() > 1024
@@ -456,11 +566,17 @@ pub async fn execute(
     {
         return Err(Error::Conflict);
     }
-    let producer = core
-        .host()
-        .source_producer(&scope.plugin, &scope.account)
-        .await
-        .map_err(|_| Error::Unavailable)?;
+    let producer = if let Some(original) = &schedule {
+        if silent || original.scope != scope || original.owner != observed || !original.live()
+            || original.reply_id.as_deref() != reply.as_ref().map(|reply| reply.message_id.as_str())
+            || reply.as_ref().is_some_and(|reply| original.target != reply.target)
+        {
+            return Err(Error::Conflict);
+        }
+        original.producer.clone()
+    } else {
+        core.host().source_producer(&scope.plugin, &scope.account).await.map_err(|_| Error::Unavailable)?
+    };
     if run.is_cancelled() || producer.account() != scope.account || silent && !producer.supports_silent() {
         return Err(Error::Unavailable);
     }
@@ -482,6 +598,7 @@ pub async fn execute(
         caption: (!caption.is_empty()).then_some(caption),
         silent: silent.then_some(true),
         reply_to,
+        schedule_at: schedule.as_ref().map(|original| original.date),
         ..Default::default()
     };
     let attempt = crate::host::managed_nonce().ok_or(Error::Unavailable)?;
@@ -496,7 +613,7 @@ pub async fn execute(
                     .send(&request.account_id, &request.chat_id)
                     .map_err(|_| Error::Conflict)?,
             );
-            let target = match reviewed_target {
+            let target = match schedule.as_ref().map(|original| original.target.clone()).or(reviewed_target) {
                 Some(target) => target,
                 None => Target::capture(tx, &observed, &request.chat_id, request.topic_id.as_deref(), None)
                     .map_err(|_| Error::Conflict)?,
@@ -511,7 +628,9 @@ pub async fn execute(
                 stop,
                 run,
                 attempt,
+                scheduled: schedule,
             };
+            if !frame.fresh() { return Err(Error::Unavailable); }
             frame.check(tx)?;
             for original in &originals {
                 original
@@ -530,7 +649,15 @@ pub async fn execute(
                 )
                 .map_err(ch_db::Error::from)?;
             }
+            if let Some(schedule) = &frame.scheduled {
+                tx.execute("INSERT INTO managed_scheduled_album (attempt_id,account_created_at,chat_id,topic_id,reply_id,schedule_at,stage_ids_json)
+                    VALUES(?1,?2,?3,?4,?5,?6,?7)", params![frame.attempt, schedule.scope.account_created, frame.params.chat_id,
+                    frame.params.topic_id, frame.params.reply_to.as_ref().map(|reply| &reply.message_id),
+                    schedule.date.unix_millis(), frame.stage_ids_json()?]).map_err(ch_db::Error::from)?;
+            }
+            if !frame.fresh() { return Err(Error::Unavailable); }
             frame.check(tx)?;
+            frame.check_receipt(tx)?;
             Ok::<_, Error>((Arc::new(frame), send))
         })
         .await
@@ -551,6 +678,28 @@ pub async fn execute(
         .and_then(|result| confirmed(frame.producer.plugin(), &frame.params, result.messages))
         .ok_or(Error::Unknown)?;
     let message_id = messages[0].id.clone();
+    if let Some(schedule_at) = frame.params.schedule_at {
+        let grouped_id = messages[0].grouped_id.clone().ok_or(Error::Unknown)?;
+        let scheduled_message_ids: Vec<_> = messages.into_iter().map(|message| message.id).collect();
+        let result_ids = serde_json::to_string(&scheduled_message_ids).map_err(|_| Error::Unknown)?;
+        core.managed_proofs().with_transaction(move |full| {
+            let db = full.transaction();
+            frame.check(db)?;
+            frame.check_receipt(db)?;
+            if db.execute("UPDATE managed_scheduled_album SET result_ids_json=?2,grouped_id=?3
+                WHERE attempt_id=?1 AND result_ids_json IS NULL", params![frame.attempt,result_ids,grouped_id])
+                .map_err(ch_db::Error::from)? != 1 || db.execute(
+                "UPDATE managed_album_attempt SET message_id=?2 WHERE id=?1 AND message_id IS NULL",
+                params![frame.attempt,message_id]).map_err(ch_db::Error::from)? != 1
+            {
+                return Err(Error::Unknown);
+            }
+            frame.check(db)?;
+            Ok(())
+        }).await.map_err(|_| Error::Unknown)?.map_err(|_| Error::Unknown)?;
+        drop(send);
+        return Ok(Receipt::Scheduled { schedule_at, scheduled_message_ids });
+    }
     let receipt_id = message_id.clone();
     let applied = core
         .managed_proofs()
@@ -633,13 +782,41 @@ pub async fn execute(
     }
     // A clear may capture the thread only after the actual send AND cache publication.
     drop(send);
-    Ok(message_id)
+    Ok(Receipt::Sent { message_id })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn scheduled_telegram_receipt_requires_every_item_at_the_reviewed_date_and_reply() {
+        let date = Timestamp::parse("2030-01-01T00:00:00.000Z").unwrap();
+        let request = MessagesSendAlbumParams {
+            account_id: "fixture".into(), chat_id: "chat".into(), topic_id: Some("41".into()),
+            caption: Some("Queued album".into()), schedule_at: Some(date),
+            reply_to: Some(ReplyTarget { message_id: "42".into(), ..Default::default() }),
+            items: vec![AlbumItem { kind: Some(FileKind::Photo), ..Default::default() },
+                AlbumItem { kind: Some(FileKind::Video), ..Default::default() }],
+            ..Default::default()
+        };
+        let member = |id, kind, text| -> Message {
+            serde_json::from_value(json!({"id":id,"chat_id":"chat","topic_id":"41","direction":"out",
+                "sent_at":date,"is_scheduled":true,"grouped_id":"-5","text":text,
+                "media":{"kind":kind},"reply_to":{"message_id":"42"}})).unwrap()
+        };
+        let photo = member("210", "photo", "Queued album");
+        let video = member("209", "video", "");
+        assert_eq!(confirmed("telegram", &request, vec![photo.clone(), video.clone()]).unwrap()[0].id, "210");
+        assert!(confirmed("telegram", &request, vec![video.clone(), photo.clone()]).is_none());
+        for (field, invalid) in [("is_scheduled", json!(false)), ("sent_at", json!("2030-01-01T00:00:01.000Z")),
+            ("reply_to", json!({"message_id":"43"})), ("grouped_id", json!("-6"))] {
+            let mut changed = serde_json::to_value(&video).unwrap();
+            changed[field] = invalid;
+            assert!(confirmed("telegram", &request, vec![photo.clone(), serde_json::from_value(changed).unwrap()]).is_none());
+        }
+    }
 
     #[test]
     fn telegram_receipt_requires_every_original_ordered_member_in_its_scope() {

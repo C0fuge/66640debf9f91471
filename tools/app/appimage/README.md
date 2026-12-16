@@ -13,7 +13,7 @@ chmod +x ContactHub-x86_64.AppImage
 The image includes Python and both locked plugin environments. The verified
 desktop binaries use the same system libraries as the Ubuntu 24.04 tarball,
 including GTK 3, WebKitGTK 4.1 and a working Secret Service keyring. Tray mode
-uses the system AppIndicator library and a compatible desktop panel. For a
+requires a Status Notifier desktop panel when Contact Hub starts. For a
 machine without FUSE support, run `./ContactHub-x86_64.AppImage --appimage-extract-and-run`.
 
 Contact Hub uses its regular `contact-hub-ng` data directory and desktop

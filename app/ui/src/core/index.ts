@@ -59,7 +59,7 @@ export interface Inventory {
   plugins: PluginSummary[];
   accounts: AccountSummary[];
   mediaAccess: MediaAccess;
-  composerAccess: { chooseFile: boolean; batchForward?: true; silentText?: true; silentFile?: true; silentAlbum?: true; albumReply?: true; importFile?: true; voiceUpload?: true; videoNoteUpload?: true; scheduleText?: true; scheduleFile?: true; unreadAttention?: true; servicePin?: true };
+  composerAccess: { chooseFile: boolean; batchForward?: true; silentText?: true; silentFile?: true; silentAlbum?: true; albumReply?: true; importFile?: true; voiceUpload?: true; videoNoteUpload?: true; scheduleText?: true; scheduleFile?: true; scheduleAlbum?: true; unreadAttention?: true; servicePin?: true };
 }
 
 export interface MediaAccess { saveCopy: boolean }
@@ -125,6 +125,9 @@ export interface FileStagePage {
   nextCursor: string | null;
   remainingRequestKeys: number;
 }
+
+export type StagedAlbumReceipt = { status: "sent"; messageId: string }
+  | { status: "scheduled"; scheduleAt: string; scheduledMessageIds: string[] };
 
 export interface ChatSummary {
   thread: ThreadKey;
@@ -790,7 +793,7 @@ export interface CoreOperations {
   enqueueFile(params: InThread & { sessionId: string; stageId: string; caption: string; asFile: boolean; spoiler: boolean; silent?: true; scheduleAt?: string }): Promise<FileStage>;
   enqueueVoice(params: RecordingEnqueue): Promise<FileStage>;
   enqueueVideoNote(params: RecordingEnqueue): Promise<FileStage>;
-  sendStagedAlbum(params: InThread & { sessionId: string; stageIds: string[]; caption: string; silent?: true; replyTo?: ReplySelection }): Promise<{ status: "sent"; messageId: string }>;
+  sendStagedAlbum(params: InThread & { sessionId: string; stageIds: string[]; caption: string; silent?: true; replyTo?: ReplySelection; scheduleAt?: string }): Promise<StagedAlbumReceipt>;
   listOutbox(params: InThread): Promise<OutboxItem[]>;
   cancelOutbox(params: OutboxTarget): Promise<OutboxItem>;
   retryOutbox(params: OutboxTarget): Promise<OutboxItem>;

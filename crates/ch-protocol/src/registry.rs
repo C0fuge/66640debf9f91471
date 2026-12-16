@@ -259,6 +259,7 @@ pub const METHODS: &[MethodInfo] = &[
             GatedParam { param: "reply_to.quote_offset", capability: "quote_reply", equals: None },
             GatedParam { param: "silent", capability: "send.silent", equals: None },
             GatedParam { param: "schedule_at", capability: "send.schedule", equals: None },
+            GatedParam { param: "schedule_at", capability: "send.schedule_album", equals: None },
         ],
     },
     MethodInfo {

@@ -590,6 +590,7 @@ fn capability_keys_match_schema() {
         "members.admin.preview",
         "members.ban.preview",
         "members.invite.preview",
+        "send.schedule_album",
         "send.schedule_file",
         "sign_out.preview",
     ];
@@ -825,18 +826,25 @@ fn media_download_size_limit_is_optional_and_bounded() {
 }
 
 #[test]
-fn scheduled_file_capability_is_known_and_boolean() {
+fn scheduling_capabilities_are_known_booleans() {
     let schema = Schemas::load();
     let validator = schema.validator("capabilities.json#/$defs/Capabilities");
-    assert_eq!(
-        CapabilityKey::from("send.schedule_file"),
-        CapabilityKey::SendScheduleFile
-    );
-    for value in [json!(false), json!(true)] {
-        assert!(validator.is_valid(&json!({"send.schedule_file": value})));
-    }
-    for value in [json!(null), json!(1), json!({})] {
-        assert!(!validator.is_valid(&json!({"send.schedule_file": value})));
+    for (key, capability) in [
+        ("send.schedule_file", CapabilityKey::SendScheduleFile),
+        ("send.schedule_album", CapabilityKey::SendScheduleAlbum),
+    ] {
+        assert_eq!(CapabilityKey::from(key), capability);
+        let wire = |value| {
+            let mut capabilities = serde_json::Map::new();
+            capabilities.insert(key.into(), value);
+            Value::Object(capabilities)
+        };
+        for value in [json!(false), json!(true)] {
+            assert!(validator.is_valid(&wire(value)));
+        }
+        for value in [json!(null), json!(1), json!({})] {
+            assert!(!validator.is_valid(&wire(value)));
+        }
     }
 }
 

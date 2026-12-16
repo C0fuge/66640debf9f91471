@@ -13,6 +13,9 @@ export function validSchedulePlan(value: unknown, now = Date.now()): value is st
   return scheduledTime(value) && Number(value) >= now + earliestScheduleDelay;
 }
 
+export const telegramScheduledId = (value: unknown): value is string =>
+  typeof value === "string" && /^[1-9]\d{0,9}$/.test(value) && BigInt(value) <= 2147483647n;
+
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 function decimal(value: unknown): value is string {
@@ -54,8 +57,7 @@ function validScheduledFileOutbox(item: OutboxItem, scheduleAt: string) {
     && item.echoRowKey === null && !Object.hasOwn(item, "messageId") && validScheduledOutcome(item)
     && progressBytes(doneBytes) && progressBytes(totalBytes)
     && (doneBytes === null || totalBytes === null || BigInt(doneBytes) <= BigInt(totalBytes))
-    && (item.state !== "sent" || typeof scheduledMessageId === "string" && /^[1-9]\d{0,9}$/.test(scheduledMessageId)
-      && Number(scheduledMessageId) <= 2147483647);
+    && (item.state !== "sent" || telegramScheduledId(scheduledMessageId));
 }
 
 const hasScheduleFields = (item: OutboxItem) => Object.hasOwn(item, "scheduleAt") || Object.hasOwn(item, "scheduledMessageId");

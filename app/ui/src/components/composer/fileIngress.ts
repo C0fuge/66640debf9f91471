@@ -1,7 +1,8 @@
 import { translate, type Locale } from "../../i18n";
 import type { CoreChange, CoreClient, FileStage, FileStagePage, Inventory, OutboxItem, ThreadKey } from "../../core";
 import { isObject } from "../../core/adapters/client";
-import { recordingStageKind, validCaption, validScheduledFileOutcome } from "../../core/fileImport";
+import { recordingStageKind, validCaption, validScheduledAlbumReceipt, validScheduledAlbumRequest, validScheduledFileOutcome,
+  type ScheduledAlbumRequest } from "../../core/fileImport";
 import { validSchedulePlan } from "../../core/textSchedule";
 import { failureCode, threadId } from "../thread/shared";
 
@@ -18,7 +19,7 @@ const bounded = (v: unknown) => { try { return new TextEncoder().encode(JSON.str
 const unknown = () => ({ code: "unavailable", outcomeUnknown: true });
 export interface FileIntent { thread: ThreadKey; sessionId: string; requestKey: string; pending: boolean }
 interface Action {
-  thread: ThreadKey; sessionId: string; stageId: string; kind: "send" | "cancel"; pending: boolean;
+  thread: ThreadKey; sessionId: string; stageId: string; kind: "send" | "cancel" | "scheduleAlbum"; pending: boolean;
   scheduleAt?: string; acknowledged?: true;
 }
 interface Ledger { starts: Map<string, FileIntent>; actions: Map<string, Action>; drafts: Map<string, FileSend> }
@@ -67,6 +68,10 @@ export function learnFilePage(client: CoreClient, page: FileStagePage) {
     if (start && start.sessionId === stage.sessionId && same(start.thread, stage.thread)) l.starts.delete(start.requestKey);
     const a = l.actions.get(actionKey(stage));
     if (!a || a.pending) continue;
+    if (a.kind === "scheduleAlbum") {
+      if (["albumSent", "albumUnknown", "cancelled", "failed"].includes(stage.state)) l.actions.delete(actionKey(stage));
+      continue;
+    }
     const settled = ["cancelled", "failed", "enqueued", "admissionUnknown"].includes(stage.state);
     // Keep an unconfirmed schedule locked if verification starts and a later read shows Ready again.
     const resolvedSend = a.kind === "send" && (a.scheduleAt === undefined
@@ -106,7 +111,7 @@ export function rememberFileDraft(client: CoreClient, stage: FileStage, intent: 
 }
 export async function changeFile(client: CoreClient, stage: FileStage, kind: "send" | "cancel", intent: FileSendIntent = { caption: "", asFile: false, spoiler: false }): Promise<FileStage> {
   const l = ledger(client), id = actionKey(stage), previous = l.actions.get(id);
-  if (previous && (previous.pending || kind === "send" || previous.kind === "cancel" || previous.scheduleAt !== undefined && !previous.acknowledged)) throw { code: "conflict" };
+  if (previous && (previous.pending || kind === "send" || previous.kind !== "send" || previous.scheduleAt !== undefined && !previous.acknowledged)) throw { code: "conflict" };
   if (kind === "send" && (stage.state !== "ready" || !validCaption(intent.caption))) throw { code: "invalid_request" };
   const scheduleAt = kind === "send" ? intent.scheduleAt : undefined;
   if (scheduleAt !== undefined && (!validSchedulePlan(scheduleAt) || intent.silent === true || recordingStageKind(stage))) throw { code: "invalid_request" };
@@ -129,6 +134,37 @@ export async function changeFile(client: CoreClient, stage: FileStage, kind: "se
   } catch (cause) { if (definite(cause)) { if (previous) l.actions.set(id, previous); else l.actions.delete(id); } throw cause; }
   finally { a.pending = false; }
 }
+
+export async function scheduleStagedAlbum(client: CoreClient, stages: readonly FileStage[], input: ScheduledAlbumRequest) {
+  const send = client.sendStagedAlbum;
+  if (!send) throw { code: "unsupported" };
+  if (!validScheduledAlbumRequest(input) || stages.length !== input.stageIds.length || stages.some((stage, index) =>
+    stage.stageId !== input.stageIds[index] || stage.sessionId !== input.sessionId || !same(stage.thread, input.thread)
+    || stage.state !== "ready" || !isAlbumStage(stage, "telegram"))) throw { code: "invalid_request" };
+  const l = ledger(client);
+  if (l.actions.size + stages.length > 4096 || stages.some(stage => l.actions.has(actionKey(stage)))) throw { code: "conflict" };
+  const actions = stages.map(stage => {
+    const id = actionKey(stage);
+    const action: Action = { thread: { ...stage.thread }, sessionId: stage.sessionId, stageId: stage.stageId,
+      kind: "scheduleAlbum", pending: true, scheduleAt: input.scheduleAt };
+    l.actions.set(id, action);
+    return { id, action };
+  });
+  try {
+    const reviewed = structuredClone(input);
+    const receipt = await send(structuredClone(reviewed));
+    if (!validScheduledAlbumReceipt(receipt, reviewed)) throw unknown();
+    for (const { action } of actions) action.acknowledged = true;
+    return receipt;
+  } catch (cause) {
+    if (!definite(cause)) throw unknown();
+    for (const { id } of actions) l.actions.delete(id);
+    throw cause;
+  } finally {
+    for (const { action } of actions) action.pending = false;
+  }
+}
+
 export function fileSendMaxBytes(cap: unknown) {
   if (cap === true || isObject(cap) && !Object.hasOwn(cap, "max_bytes")) return 2147483648;
   return isObject(cap) && typeof cap.max_bytes === "number" && Number.isInteger(cap.max_bytes) && cap.max_bytes > 0
@@ -157,11 +193,15 @@ export function fileAccess(inventory: Inventory | null, thread: ThreadKey) {
     && album.layout === albumLayout && typeof album.max === "number" && Number.isInteger(album.max)
     && album.max >= 2 && album.max <= 10 ? album.max : null;
   const canSend = !!a?.enabled && a.phase === "running" && p?.phase === "running" && maxBytes !== null;
+  const apiMinor = p?.negotiatedApi?.major === 1 ? p.negotiatedApi.minor : 0;
+  const telegramScheduling = canSend && a?.pluginId === "telegram" && a.state === "connected" && !a.reconnecting
+    && Number.isSafeInteger(apiMinor) && p?.capabilities?.["send.schedule"] === true;
   return { albumMax, albumPlugin, albumVideo: isObject(cap) && cap.mp4_video === true, canSend,
     // The App verifies the stable version behind the numeric major/minor projection.
-    schedule: canSend && inventory?.composerAccess?.scheduleFile === true && a?.pluginId === "telegram" && a.state === "connected"
-      && !a.reconnecting && p?.negotiatedApi?.major === 1 && Number.isSafeInteger(p.negotiatedApi.minor) && p.negotiatedApi.minor >= 19
-      && p.capabilities?.["send.schedule"] === true && p.capabilities["send.schedule_file"] === true,
+    schedule: telegramScheduling && inventory?.composerAccess?.scheduleFile === true && apiMinor >= 19
+      && p?.capabilities?.["send.schedule_file"] === true,
+    scheduleAlbum: telegramScheduling && albumMax !== null && inventory?.composerAccess?.scheduleAlbum === true
+      && apiMinor >= 20 && p?.capabilities?.["send.schedule_album"] === true,
     silent: inventory?.composerAccess?.silentFile === true && p?.capabilities?.["send.silent"] === true,
     silentAlbum: inventory?.composerAccess?.silentAlbum === true && p?.capabilities?.["send.silent"] === true,
     albumReply: inventory?.composerAccess?.albumReply === true,

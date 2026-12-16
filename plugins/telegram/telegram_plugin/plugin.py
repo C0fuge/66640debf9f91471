@@ -16,7 +16,7 @@ from .session import disconnect, make_client, options, platform_errors, session_
 
 
 class TelegramPlugin(Plugin):
-    api_version = "1.19.0"
+    api_version = "1.20.0"
     capabilities = {
         "chat.get": True, "chat.flags": True, "chat.pin": True, "chat.mark_unread": True, "chat.archive": True,
         "chat.mute": True, "auto_delete": True,
@@ -57,7 +57,7 @@ class TelegramPlugin(Plugin):
         super().__init__()
         self.factory = factory
         self.capabilities = copy.deepcopy(self.capabilities)
-        self._scheduled_file_api = None
+        self._scheduled_attachment_apis = {}
         # Negative rate evidence only, retained when SDK replaces Account on stop/start.
         self._contact_phone_attempts = {}
         self._saved_gif_jobs = {}
@@ -71,13 +71,16 @@ class TelegramPlugin(Plugin):
     async def on_initialize(self, params):
         if ghost.supported(self):
             self.capabilities["ghost_mode"] = dict(ghost.CAPABILITY)
-        self._scheduled_file_api = scheduled_create.observe_file_api(self)
         if not round_video_transport.supported():
             self.capabilities.pop("send.video_note", None)
             self.capabilities.pop(scheduled_create.CAPABILITY, None)
             self.capabilities.pop(channel_comments.CAPABILITY, None)
-        elif self._scheduled_file_api is not None:
-            self.capabilities[scheduled_create.FILE_CAPABILITY] = True
+        else:
+            for capability, minimum in scheduled_create.ATTACHMENT_APIS.items():
+                observed = scheduled_create.observe_native_api(self, minimum)
+                if observed is not None:
+                    self._scheduled_attachment_apis[capability] = observed
+                    self.capabilities[capability] = True
         for key, available in (
             ("gifs", saved_gifs.supported()),
             ("gifs.search", saved_gifs.supported() and gif_search.supported()),
@@ -1045,9 +1048,9 @@ class TelegramPlugin(Plugin):
             raise rpc.InvalidParams(field="account_id")
         if self.capabilities.get(capability) is not True:
             raise rpc.NotSupported(capability=capability)
-        file_api = self._scheduled_file_api
-        scheduled_file = capability == scheduled_create.FILE_CAPABILITY
-        if scheduled_file and not scheduled_create.same_file_api(self, file_api):
+        attachment_api = self._scheduled_attachment_apis.get(capability)
+        scheduled_attachment = capability in scheduled_create.ATTACHMENT_APIS
+        if scheduled_attachment and not scheduled_create.same_attachment_api(self, capability, attachment_api):
             raise rpc.NotSupported(capability=capability)
         ctx = current_request()
         data = account.data
@@ -1055,7 +1058,7 @@ class TelegramPlugin(Plugin):
         def current():
             if (self.accounts.get(account.id) is not account or account.data is not data or not account.running
                     or self.ready(account) is not client or self.capabilities.get(capability) is not True
-                    or scheduled_file and not scheduled_create.same_file_api(self, file_api)
+                    or scheduled_attachment and not scheduled_create.same_attachment_api(self, capability, attachment_api)
                     or (ctx is not None and (ctx.account is not account or ctx.cancelled or ctx.conn.closed))):
                 raise rpc.Unavailable("The original Telegram sender is unavailable.")
 
@@ -1064,9 +1067,12 @@ class TelegramPlugin(Plugin):
     @method("messages.send_album")
     async def send_album(self, account, params):
         sign_out.handler_admission(self,account,'messages.send_album')
-        scheduled_create.require_immediate(params)
         with platform_errors():
-            return await uploads.send_album(account, self.ready(account), params)
+            client = self.ready(account)
+            if params.schedule_at is not None:
+                scope = self._original_send_scope(account, params, client, scheduled_create.ALBUM_CAPABILITY)
+                return await uploads.send_scheduled_album(account, client, params, scope)
+            return await uploads.send_album(account, client, params)
 
     @method("polls.create")
     async def create_poll(self, account, params):

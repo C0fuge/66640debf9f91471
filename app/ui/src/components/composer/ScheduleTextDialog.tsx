@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { ComposerDraftReply } from "../../core/composerDraft";
 import { earliestScheduleDelay, latestScheduledTime, validSchedulePlan } from "../../core/textSchedule";
 import { useLocale } from "../../i18n";
 import { MessagePreview } from "../../preferences/MessagePreview";
@@ -68,14 +69,19 @@ export function ScheduleSendDialog({ label, title, enabled, close, confirm, chil
   </dialog>;
 }
 
-export function ScheduleTextDialog({ draft, ...review }: ReviewProps & { draft: ScheduledDraft }) {
+export function ScheduledReplyPreview({ reply }: { reply: ComposerDraftReply }) {
   const { t, renderNotice } = useLocale();
+  return <div className="composer-reply" aria-label={t("Selected reply")}>
+    <div><strong>{t("Reply to message")}</strong><div dir="auto"><MessagePreview>
+      {reply.previewLabel ? renderNotice(reply.previewLabel) : reply.preview}
+    </MessagePreview></div></div>
+  </div>;
+}
+
+export function ScheduleTextDialog({ draft, ...review }: ReviewProps & { draft: ScheduledDraft }) {
+  const { t } = useLocale();
   return <ScheduleSendDialog {...review} label={t("Schedule message")}>
-    {draft.reply && <div className="composer-reply" aria-label={t("Selected reply")}>
-      <div><strong>{t("Reply to message")}</strong><div dir="auto"><MessagePreview>
-        {draft.reply.previewLabel ? renderNotice(draft.reply.previewLabel) : draft.reply.preview}
-      </MessagePreview></div></div>
-    </div>}
+    {draft.reply && <ScheduledReplyPreview reply={draft.reply} />}
     <div className="scheduled-confirmation" dir="auto"><MessagePreview>
       <RichText text={draft.text} entities={draft.entities} />
     </MessagePreview></div>

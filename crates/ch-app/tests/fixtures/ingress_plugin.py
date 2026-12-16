@@ -26,7 +26,9 @@ for line in sys.stdin:
         promised = isinstance(file_capability, dict) and file_capability.get("source_release") == "on_success"
         layout = capabilities.get("send.album", {}).get("layout")
         api = "1.18.0" if layout == "single_message" else "1.17.0" if layout == "grouped_messages" else "1.2.0" if promised else "1.0.0"
-        if capabilities.get("send.schedule_file") is True:
+        if capabilities.get("send.schedule_album") is True:
+            api = "1.20.0"
+        elif capabilities.get("send.schedule_file") is True:
             api = "1.19.0"
         write({"id": key, "result": {"api_version": api, "plugin_version": "0.0.1",
                "capabilities": capabilities}})
@@ -72,6 +74,8 @@ for line in sys.stdin:
             trace["silent"] = p["silent"]
         if "reply_to" in p:
             trace["replyTo"] = p["reply_to"]["message_id"]
+        if "schedule_at" in p:
+            trace["scheduleAt"] = p["schedule_at"]
         attachments = []
         messages = []
         reverse_ids = Path(os.environ["CH_FIXTURE_TRACE"]).with_name("mixed-watermark").is_file()
@@ -105,6 +109,11 @@ for line in sys.stdin:
         if "replyTo" in trace:
             for message in messages:
                 message["reply_to"] = {"message_id": trace["replyTo"]}
+        if "schedule_at" in p:
+            for message in messages:
+                message.update(sent_at=p["schedule_at"], is_scheduled=True)
+            if Path(os.environ["CH_FIXTURE_TRACE"]).with_name("partial-scheduled-album").is_file():
+                messages.pop()
         write({"id": key, "result": {"messages": messages}})
     elif method in ("ping", "shutdown", "account.stop"):
         write({"id": key, "result": {}})

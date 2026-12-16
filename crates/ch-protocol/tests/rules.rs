@@ -308,6 +308,49 @@ fn gated_params_are_detected_from_one_table() {
 }
 
 #[test]
+fn scheduled_album_requires_the_literal_album_capability_in_addition_to_scheduling() {
+    let album = method("messages.send_album").unwrap();
+    let file = method("messages.send_file").unwrap();
+    let scheduled = json!({"schedule_at": "2027-01-01T00:00:00.000Z"});
+    let gate = |caps: Capabilities| {
+        album
+            .missing_capabilities(&scheduled, |capability| caps.has(capability))
+            .map(|gate| (gate.param, gate.capability))
+            .collect::<Vec<_>>()
+    };
+
+    let mut regular_schedule = Capabilities::new();
+    regular_schedule.enable("send.schedule");
+    assert_eq!(
+        gate(regular_schedule.clone()),
+        [("schedule_at", "send.schedule_album")]
+    );
+    assert_eq!(
+        file.missing_capabilities(&scheduled, |capability| regular_schedule.has(capability))
+            .count(),
+        0
+    );
+    for unsupported in [json!(false), json!({})] {
+        let caps = serde_json::from_value(json!({
+            "send.schedule": true,
+            "send.schedule_album": unsupported,
+        }))
+        .unwrap();
+        assert_eq!(gate(caps), [("schedule_at", "send.schedule_album")]);
+    }
+
+    let mut album_schedule = Capabilities::new();
+    album_schedule.enable("send.schedule_album");
+    assert_eq!(gate(album_schedule.clone()), [("schedule_at", "send.schedule")]);
+    album_schedule.enable("send.schedule");
+    assert!(gate(album_schedule).is_empty());
+
+    for immediate in [json!({}), json!({"schedule_at": null})] {
+        assert_eq!(album.missing_capabilities(&immediate, |_| false).count(), 0);
+    }
+}
+
+#[test]
 fn ordinary_sticker_send_has_exact_existing_option_presence_gates() {
     let info=method("stickers.send").unwrap();
     assert_eq!(info.gated_params.iter().map(|g|(g.param,g.capability)).collect::<Vec<_>>(),[

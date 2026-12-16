@@ -534,7 +534,8 @@ class Plugin:
 
     @staticmethod
     def _enabled(caps: dict[str, Any], key: str) -> bool:
-        if key in {"group.create.preview", "group.join_by_link.preview", "chat.reorder_pinned.preview", "folders.rules.preview", "sign_out.preview"}:
+        if key in {"group.create.preview", "group.join_by_link.preview", "chat.reorder_pinned.preview",
+                   "folders.rules.preview", "sign_out.preview", "send.schedule_album"}:
             return caps.get(key) is True
         if key == "group.photo.upload":
             from .capability_policy import group_photo_upload_supported

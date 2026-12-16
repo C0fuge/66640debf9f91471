@@ -291,6 +291,27 @@ def test_gated_param_check_runs_before_the_handler():
         "reply_to": {"quote_text": None, "quote_offset": None}}, lambda c: False)
 
 
+def test_scheduled_album_requires_the_literal_album_capability_in_addition_to_scheduling():
+    from contact_hub_sdk import Plugin
+    from contact_hub_sdk.errors import NotSupported
+
+    album = "messages.send_album"
+    scheduled = {"schedule_at": "2027-01-01T00:00:00.000Z"}
+    for flags in ({}, {"send.schedule_album": False}, {"send.schedule_album": {}}):
+        with pytest.raises(NotSupported) as error:
+            Plugin._check_param_caps(album, scheduled, {"send.schedule": True, **flags})
+        assert error.value.data["capability"] == "send.schedule_album"
+
+    with pytest.raises(NotSupported) as error:
+        Plugin._check_param_caps(album, scheduled, {"send.schedule_album": True})
+    assert error.value.data["capability"] == "send.schedule"
+
+    Plugin._check_param_caps(album, scheduled, {"send.schedule": True, "send.schedule_album": True})
+    Plugin._check_param_caps("messages.send_file", scheduled, {"send.schedule": True})
+    for immediate in ({}, {"schedule_at": None}):
+        Plugin._check_param_caps(album, immediate, {})
+
+
 def test_core_error_with_unknown_code_is_kept(core):
     # Spec 13: unknown codes are INTERNAL on the wire; the string is kept.
     core.auto_answer = False
@@ -358,13 +379,13 @@ def test_stop_right_after_start_flushes_the_start_events_first(core):
 
 
 @pytest.mark.parametrize("core", [["legacy"], ["minor"], ["source"]], indirect=True)
-@pytest.mark.parametrize("core_version", ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0"])
+@pytest.mark.parametrize("core_version", ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0"])
 def test_mixed_minor_source_promise_keeps_common_operations_compatible(core, core_version, tmp_path):
     from contact_hub_sdk import file_source_released_on_success
     result = core.initialize(api_version=core_version)
-    assert result["api_version"] in ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0")
+    assert result["api_version"] in ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0")
     promised = file_source_released_on_success(result["capabilities"])
-    assert promised is (result["api_version"] in ("1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0"))
+    assert promised is (result["api_version"] in ("1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0"))
     start(core)
     assert core.call("messages.fetch_recent", {**ACC, "chat_id":"c", "limit":1})["messages"][0]["id"] == "0"
     if promised:

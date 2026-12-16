@@ -1,8 +1,8 @@
-import type { CoreClient, CoreOperations, FileStage, ReplySelection, ThreadKey } from "./index";
+import type { CoreClient, CoreOperations, FileStage, ReplySelection, StagedAlbumReceipt, ThreadKey } from "./index";
 import { validConversationRead } from "./conversationRead";
 import { closed } from "./groupCreate";
 import { mediaThread } from "./emojiMedia";
-import { validSchedulePlan } from "./textSchedule";
+import { telegramScheduledId, validSchedulePlan } from "./textSchedule";
 
 export const fileImportMethods = ["beginFileImport", "appendFileImport", "finishFileImport", "cancelFileImport"] as const;
 export type FileImportMethod = (typeof fileImportMethods)[number];
@@ -97,6 +97,29 @@ function exactStage(value: Record<string, unknown>, target: StageIdentity) {
 
 export const validCaption = (caption: string) => Array.from(caption).length <= 1024 && new TextEncoder().encode(caption).length <= 4096;
 type ScheduledFileRequest = StageIdentity & { caption: string; asFile: boolean; spoiler: boolean; scheduleAt: string };
+export type ScheduledAlbumRequest = FileImportSession & { stageIds: string[]; caption: string; scheduleAt: string; replyTo?: ReplySelection };
+
+export function validScheduledAlbumRequest(value: unknown): value is ScheduledAlbumRequest {
+  const keys = ["thread", "sessionId", "stageIds", "caption", "scheduleAt"];
+  if ((!closed(value, keys) && !closed(value, [...keys, "replyTo"])) || !mediaThread(value.thread)
+    || value.thread.chatId.startsWith("local:") || !token(value.sessionId) || !validSchedulePlan(value.scheduleAt)
+    || typeof value.caption !== "string" || !validCaption(value.caption) || /[\ud800-\udfff]/u.test(value.caption)) return false;
+  const ids = value.stageIds;
+  return Array.isArray(ids) && ids.length >= 2 && ids.length <= 10 && Array.from(ids).every(token) && new Set(ids).size === ids.length
+    && (!Object.hasOwn(value, "replyTo") || validConversationRead({ thread: value.thread, selection: value.replyTo }));
+}
+
+export function validScheduledAlbumReceipt(value: unknown, request: ScheduledAlbumRequest): value is Extract<StagedAlbumReceipt, { status: "scheduled" }> {
+  if (!closed(value, ["status", "scheduleAt", "scheduledMessageIds"]) || value.status !== "scheduled"
+    || value.scheduleAt !== request.scheduleAt) return false;
+  const ids = value.scheduledMessageIds;
+  return Array.isArray(ids) && ids.length === request.stageIds.length && Array.from(ids).every(telegramScheduledId) && new Set(ids).size === ids.length;
+}
+
+export function validSentAlbumReceipt(value: unknown): value is Extract<StagedAlbumReceipt, { status: "sent" }> {
+  return closed(value, ["status", "messageId"]) && value.status === "sent"
+    && typeof value.messageId === "string" && value.messageId.length > 0 && value.messageId.length <= 256;
+}
 
 export function validScheduledFileRequest(value: unknown): value is ScheduledFileRequest {
   return closed(value, ["thread", "sessionId", "stageId", "caption", "asFile", "spoiler", "scheduleAt"])

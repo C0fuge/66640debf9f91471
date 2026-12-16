@@ -3,7 +3,8 @@ import { validLocalFolders, validLocalFolderMembership, validLocalFolderPage } f
 import { chatNotificationMethods, validChatNotificationParams, validChatNotificationSound, validChatNotificationView, validNotificationExceptions,
   type ChatNotificationMethod, type SetChatNotificationMode } from "../chatNotifications";
 import { fileImportMethods, validFileImportParams, validFileImportReply, validRecordingEnqueue, validRecordingOutcome,
-  validScheduledFileRequest, validScheduledFileOutcome, type FileImportMethod } from "../fileImport";
+  validScheduledFileRequest, validScheduledFileOutcome, validScheduledAlbumRequest, validScheduledAlbumReceipt,
+  validSentAlbumReceipt, type FileImportMethod } from "../fileImport";
 import { validChatActivityChange } from "../chatActivity";
 import { activityUserId, validLocalActivity } from "../localActivity";
 import { validChatPreviewFields } from "../chatPreview";
@@ -248,6 +249,26 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
           throw unknown;
         }
         if (!validScheduledFileOutcome(value, input)) throw unknown;
+        return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
+      }
+      if (name === "sendStagedAlbum") {
+        const album = params as Parameters<CoreOperations["sendStagedAlbum"]>[0];
+        const scheduled = isObject(album) && Object.hasOwn(album, "scheduleAt");
+        const reviewed = scheduled && validScheduledAlbumRequest(album) ? structuredClone(album) : null;
+        if (scheduled && reviewed === null) throw { ...failure("invalid_request"), retrySafe: false };
+        const input = reviewed ?? album;
+        const unknown = { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
+        let reply: unknown;
+        try { reply = await send({ method: name, params: input }); }
+        catch { throw unknown; }
+        if (scheduled && !closed(reply, ["ok", "value"]) && !closed(reply, ["ok", "error"])) throw unknown;
+        let value: unknown;
+        try { value = unpack(reply, true); }
+        catch (cause) {
+          if (isObject(cause)) throw { ...cause, retrySafe: false };
+          throw unknown;
+        }
+        if (!(reviewed ? validScheduledAlbumReceipt(value, reviewed) : validSentAlbumReceipt(value))) throw unknown;
         return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
       }
       if (name === "enqueueVoice" || name === "enqueueVideoNote") {
@@ -895,10 +916,6 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
       if(photoUpload){const input=params as {thread:Parameters<CoreOperations["readGroupPhotoSelection"]>[0]["thread"];selection?:string;offset?:number;length?:number};
         const valid=name==="uploadGroupPhoto"?value===null:name==="getGroupPhotoSelection"&&value===null?true:name==="readGroupPhotoSelection"?validPhotoChunk(value,input.selection!,input.offset!,input.length!):name==="previewGroupPhotoUpload"?validPhotoUploadView(value,input.thread,input.selection!):validPhotoSelection(value,input.thread,input.selection);
         if(!valid)throw failure("unavailable");
-      }
-      if (name === "sendStagedAlbum" && (!closed(value, ["status", "messageId"]) || value.status !== "sent"
-        || typeof value.messageId !== "string" || value.messageId.length === 0 || value.messageId.length > 256)) {
-        throw { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
       }
       return value as Awaited<ReturnType<CoreOperations[K]>>;
     };

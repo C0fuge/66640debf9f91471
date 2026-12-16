@@ -13,7 +13,7 @@ from telethon.tl.core.rpcresult import RpcResult
 
 from stub import document, photo
 from telegram_plugin import scheduled
-from telegram_plugin.scheduled_create import FILE_CAPABILITY, observe_file_api
+from telegram_plugin.scheduled_create import ATTACHMENT_APIS, FILE_CAPABILITY, observe_native_api
 from test_round_video_transport import unknown
 from test_scheduled_create import CHAT, WHEN, harness
 from test_uploads import fixture_mp4
@@ -40,7 +40,7 @@ def fixture(tmp_path, kind="document"):
     value.plugin.init_params = dto.InitializeParams(
         api_version="1.19.0", core_version="fixture", plugin_dir=str(ROOT), locale="en-US", log_level="debug")
     value.plugin.core_api_version = (1, 19, 0)
-    value.plugin._scheduled_file_api = observe_file_api(value.plugin)
+    value.plugin._scheduled_attachment_apis[FILE_CAPABILITY] = observe_native_api(value.plugin, ATTACHMENT_APIS[FILE_CAPABILITY])
     value.plugin.capabilities[FILE_CAPABILITY] = True
     params = dto.MessagesSendFileParams(
         account_id=value.account.id, chat_id=CHAT, path=str(value.path), kind=kind,

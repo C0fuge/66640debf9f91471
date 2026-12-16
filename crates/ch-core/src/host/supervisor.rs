@@ -780,6 +780,7 @@ trait FramePublication: Send + Sync {
     fn forward_publication(&self) -> Option<&crate::runtime::forward_publication::ForwardPublication> {
         None
     }
+    fn scheduled_album_publication(&self) -> Option<&crate::album_sends::Frame> { None }
     fn scheduled_publication(&self) -> Option<&crate::outbox::ScheduledTextFrame> {
         None
     }
@@ -2958,6 +2959,12 @@ async fn writer_loop<W:tokio::io::AsyncWrite+Unpin>(mut stdin: W, mut rx: mpsc::
                         let _ghost = registry.ghost.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         let _accounts = registry.lock();
                         return frame.with_current(write).unwrap_or_else(|| {
+                            publication.refuse_publication();
+                            Poll::Ready(Ok(None))
+                        });
+                    }
+                    if let Some(album) = publication.scheduled_album_publication() {
+                        return album.with_scheduled_current(write).unwrap_or_else(|| {
                             publication.refuse_publication();
                             Poll::Ready(Ok(None))
                         });
