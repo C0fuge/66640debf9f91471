@@ -57,7 +57,13 @@ impl App {
             );
         }
         let mut rows = Vec::with_capacity(accounts.len());
+        #[cfg(target_os = "linux")]
+        let mut schedule_file = false;
         for (a, info) in accounts {
+            #[cfg(target_os = "linux")]
+            {
+                schedule_file |= a.enabled && self.core.host().supports_file_schedule(&a.plugin_id, &a.account_id);
+            }
             plugins.entry(a.plugin_id.clone()).or_insert_with(||{
                 let old=stored.iter().find(|p|p.plugin_id==a.plugin_id);
                 json!({"pluginId":a.plugin_id,"name":old.map_or(&a.plugin_id,|p|&p.name),
@@ -81,6 +87,8 @@ impl App {
         composer_access.insert("silentText".into(), json!(true));
         #[cfg(target_os = "linux")]
         composer_access.insert("scheduleText".into(), json!(true));
+        #[cfg(target_os = "linux")]
+        if schedule_file { composer_access.insert("scheduleFile".into(), json!(true)); }
         #[cfg(target_os = "linux")]
         composer_access.insert("unreadAttention".into(), json!(true));
         #[cfg(target_os = "linux")]

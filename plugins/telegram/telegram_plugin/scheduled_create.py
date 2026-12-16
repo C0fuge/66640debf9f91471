@@ -1,5 +1,6 @@
-"""Creation of one original Telegram scheduled text message."""
+"""One original Telegram scheduled text or attachment confirmation."""
 import asyncio
+import re
 
 from contact_hub_sdk import errors as rpc, types as dto
 from telethon import functions, types as tl
@@ -11,6 +12,46 @@ from .send import random_id
 
 
 CAPABILITY = "send.schedule"
+FILE_CAPABILITY = "send.schedule_file"
+FILE_API = (1, 19, 0)
+_API_VERSION = re.compile(
+    r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    r"(-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+)
+
+
+def supported_file_version(raw):
+    match = _API_VERSION.fullmatch(raw) if type(raw) is str else None
+    if match is None:
+        return None
+    try:
+        version = tuple(int(value) for value in match.groups()[:3])
+    except ValueError:
+        return None
+    if version[0] == FILE_API[0] and (version > FILE_API or version == FILE_API and match[4] is None):
+        return version
+    return None
+
+
+def observe_file_api(plugin):
+    init, manifest = plugin.init_params, plugin.manifest
+    if type(init) is not dto.InitializeParams or type(manifest) is not dto.Manifest:
+        return None
+    own = plugin.api_version
+    core = supported_file_version(init.api_version)
+    if (core is None or core != plugin.core_api_version
+            or own != manifest.api_version or supported_file_version(own) is None):
+        return None
+    return init, init.api_version, core, manifest, own, plugin._conn
+
+
+def same_file_api(plugin, observed):
+    if observed is None or plugin._scheduled_file_api is not observed:
+        return False
+    init, raw_core, core, manifest, own, conn = observed
+    return (plugin.init_params is init and init.api_version == raw_core and plugin.core_api_version == core
+            and plugin.manifest is manifest and manifest.api_version == plugin.api_version == own
+            and plugin._conn is conn)
 
 
 def require_immediate(params):
@@ -25,7 +66,9 @@ def observed_reply(raw, params, topic, reply):
         return
     if (reply is None or type(raw) is not tl.MessageReplyHeader
             or raw.reply_to_scheduled or raw.reply_to_ephemeral or raw.quote
-            or raw.quote_text is not None or raw.quote_entities is not None or raw.quote_offset is not None
+            or any(getattr(raw, field, None) is not None for field in (
+                "quote_text", "quote_entities", "quote_offset", "quote_rich", "todo_item_id",
+                "poll_option", "reply_from", "reply_media"))
             or raw.reply_to_peer_id is not None and not scheduled.exact_peer(raw.reply_to_peer_id, params.chat_id)):
         raise scheduled.fail()
     if params.reply_to is not None:
@@ -37,7 +80,7 @@ def observed_reply(raw, params, topic, reply):
         raise scheduled.fail()
 
 
-def confirmation(response, params, request, topic, reply):
+def confirmed_message(response, params, request):
     values = scheduled.updates(response)
     if any(isinstance(row, (tl.UpdateNewMessage, tl.UpdateNewChannelMessage)) for row in values):
         raise scheduled.fail()
@@ -53,6 +96,8 @@ def confirmation(response, params, request, topic, reply):
     # provides a mapping, it must refer to this request and that queue ID.
     if mappings and (len(mappings) != 1 or mappings[0].random_id != request.random_id or mappings[0].id != mid):
         raise scheduled.fail()
+    if scheduled.removed(values, params.chat_id, mid):
+        raise scheduled.fail()
     if (raw.out is not True or not scheduled.exact_peer(raw.peer_id, params.chat_id)
             or scheduled.stamp(raw.date) != scheduled.stamp(request.schedule_date)
             or raw.message != request.message or bool(raw.silent) != bool(request.silent)
@@ -60,11 +105,12 @@ def confirmation(response, params, request, topic, reply):
             or any(getattr(raw, field, None) is not None for field in (
                 "grouped_id", "saved_peer_id", "fwd_from", "via_bot_id", "via_business_bot_id",
                 "quick_reply_shortcut_id", "reply_markup", "effect", "schedule_repeat_period",
-                "suggested_post", "paid_message_stars", "guestchat_via_from", "ttl_period"))
-            or raw.media is not None and (request.no_webpage or type(raw.media) is not tl.MessageMediaWebPage)):
+                "suggested_post", "paid_message_stars", "guestchat_via_from", "ttl_period", "rich_message"))):
         raise scheduled.fail()
     scheduled.observed_entities(raw.entities, request.message, request.entities)
-    observed_reply(raw.reply_to, params, topic, reply)
+    header = request.reply_to
+    observed_reply(raw.reply_to, params, header.top_msg_id if header else None,
+                   header.reply_to_msg_id if header else None)
     result = message(raw)
     if result is None or result.topic_id != params.topic_id:
         raise scheduled.fail()
@@ -73,6 +119,13 @@ def confirmation(response, params, request, topic, reply):
         # message. The receipt exposes a reply only for the selected target.
         result.reply_to = None
     result.is_scheduled = True
+    return raw, result
+
+
+def confirmation(response, params, request):
+    raw, result = confirmed_message(response, params, request)
+    if raw.media is not None and (request.no_webpage or type(raw.media) is not tl.MessageMediaWebPage):
+        raise scheduled.fail()
     return dto.MessageResult(message=result)
 
 
@@ -106,7 +159,7 @@ async def create(account, client, params, current):
     scheduled.changed(account)
     try:
         response = await writer.send_scheduled_text(request, check_date)
-        result = confirmation(response, params, request, topic, reply)
+        result = confirmation(response, params, request)
     except (Exception, asyncio.CancelledError):
         raise scheduled.unknown() from None
     finally:

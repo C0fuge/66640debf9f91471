@@ -13,10 +13,11 @@ from contact_hub_sdk import errors as rpc, types as dto
 from contact_hub_sdk.round_video import MAX_ROUND_VIDEO_SECONDS, RoundVideoError, RoundVideoMetadata, round_video_metadata
 from telethon import functions, types as tl, utils
 
-from . import round_video_transport
+from . import round_video_transport, scheduled, scheduled_create
 from .actions import fetch
 from .cache import MAX_BYTES
 from .mapping import entities_to_tl, identifier, message, resolve_chat
+from .media_info import media_info
 from .mp4 import InvalidVideo, video_track
 
 
@@ -32,6 +33,7 @@ class Upload:
     force_file: bool | None
     ttl: int | None
     fingerprint: tuple
+    strict_source: bool
     round_video: RoundVideoMetadata | None = None
 
 
@@ -67,9 +69,9 @@ def local_file(path):
         yield stream, info.st_size, selected.name
 
 
-def fingerprint(info, round_note):
+def fingerprint(info, strict_source):
     parts = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
-    return (*parts, info.st_ctime_ns, info.st_nlink) if round_note else parts
+    return (*parts, info.st_ctime_ns, info.st_nlink) if strict_source else parts
 
 
 def round_options(p):
@@ -81,11 +83,12 @@ def round_options(p):
         raise rpc.InvalidParams("Video note replies do not include a quote.", field="reply_to")
 
 
-def specification(stream, size, basename, p, *, allow_round=False):
+def specification(stream, size, basename, p, *, allow_round=False, strict_source=False):
     kind = p.kind or "auto"
     if kind not in ("auto", "photo", "document", "voice", "video", "video_note"):
         raise rpc.InvalidParams(field="kind")
     round_note = kind == "video_note"
+    strict_source = strict_source or round_note
     if round_note and not allow_round:
         raise rpc.NotSupported("Video notes are available only as individual messages.", capability="send.video_note")
     before = os.fstat(stream.fileno())
@@ -155,11 +158,11 @@ def specification(stream, size, basename, p, *, allow_round=False):
     if ttl is not None and (type(ttl) is not int or not 0 <= ttl < 2**31):
         raise rpc.InvalidParams(field="ttl_seconds")
     info = os.fstat(stream.fileno())
-    original = fingerprint(info, round_note)
-    if info.st_size != size or original != fingerprint(before, round_note):
+    original = fingerprint(info, strict_source)
+    if info.st_size != size or original != fingerprint(before, strict_source):
         raise rpc.InvalidParams("The selected file changed before upload.", field="path")
     return Upload(stream, size, filename, kind, mime, attributes, p.spoiler, p.as_file or kind == "document",
-                  ttl, original, round_video)
+                  ttl, original, strict_source, round_video)
 
 
 async def caption(client, text, entities):
@@ -198,7 +201,7 @@ async def upload_media(account, client, spec, *, offset=0, total=None, current=N
     handle = await client.upload_file(spec.stream, file_size=spec.size, file_name=transport_name,
                                       progress_callback=progress)
     info = os.fstat(spec.stream.fileno())
-    if fingerprint(info, spec.round_video is not None) != spec.fingerprint:
+    if fingerprint(info, spec.strict_source) != spec.fingerprint:
         raise rpc.InvalidParams("The selected file changed during upload.", field="path")
     if isinstance(handle, (tl.InputFile, tl.InputFileBig)):
         if spec.kind == "photo":
@@ -233,12 +236,21 @@ async def confirmations(client, peer, chat_id, response, random_ids):
     return result
 
 
-def album_media_id(media):
+def native_media_id(media):
     if isinstance(media, tl.MessageMediaPhoto) and isinstance(media.photo, tl.Photo):
         return "photo", media.photo.id
     if isinstance(media, tl.MessageMediaDocument) and isinstance(media.document, tl.Document):
         return "document", media.document.id
     return None
+
+
+async def store_media(client, peer, uploaded, spec):
+    stored = await client(functions.messages.UploadMediaRequest(peer=peer, media=uploaded))
+    if spec.kind == "photo" and isinstance(stored, tl.MessageMediaPhoto) and isinstance(stored.photo, tl.Photo):
+        return tl.InputMediaPhoto(utils.get_input_photo(stored.photo), spoiler=spec.spoiler), stored
+    if spec.kind != "photo" and isinstance(stored, tl.MessageMediaDocument) and isinstance(stored.document, tl.Document):
+        return tl.InputMediaDocument(utils.get_input_document(stored.document), spoiler=spec.spoiler), stored
+    raise rpc.Internal("Telegram did not return the uploaded media.")
 
 
 def album_confirmations(p, response, inputs, expected_media):
@@ -266,7 +278,7 @@ def album_confirmations(p, response, inputs, expected_media):
             if update.message.id in mapped_ids:
                 if update.message.id in received:
                     raise rpc.Internal(failure)
-                received[update.message.id] = item, album_media_id(update.message.media)
+                received[update.message.id] = item, native_media_id(update.message.media)
     result = []
     reply_id = p.reply_to.message_id if p.reply_to else p.topic_id
     for sent, media_id in zip(inputs, expected_media, strict=True):
@@ -418,6 +430,77 @@ async def send_file(account, client, p, *, current=None, send_final=None):
     return dto.MessageResult(message=result[0])
 
 
+def check_scheduled_media(media, projected, spec):
+    if projected is None or projected.kind != spec.kind or media.ttl_seconds is not None:
+        raise scheduled.fail()
+    if spec.kind == "photo":
+        if getattr(media, "live_photo", False) or getattr(media, "video", None) is not None:
+            raise scheduled.fail()
+    elif (media.round or media.voice or spec.kind != "video" and media.video
+            or projected.filename != spec.filename or projected.mime != spec.mime or projected.bytes != spec.size):
+        raise scheduled.fail()
+
+
+async def send_scheduled_file(account, client, p, current):
+    when = scheduled.date_for_write(p.schedule_at)
+    if (p.kind in ("voice", "video_note") or p.ttl_seconds is not None
+            or p.reply_to is not None and (p.reply_to.quote_text is not None or p.reply_to.quote_offset is not None)):
+        raise rpc.NotSupported("Telegram can schedule ordinary attachments with unquoted replies.",
+                               capability=scheduled_create.FILE_CAPABILITY)
+    reply = reply_header(p)
+    writer = round_video_transport.Writer(client, current)
+    original_data = account.data
+
+    def check_current():
+        writer.check()
+        scheduled.date_for_write(when)
+
+    with local_file(p.path) as (stream, size, filename):
+        spec = specification(stream, size, filename, p, strict_source=True)
+        text, entities = await caption(client, p.caption, p.entities)
+        check_current()
+        peer = await resolve_chat(client, p.chat_id)
+        check_current()
+        if not scheduled.exact_peer(peer, p.chat_id):
+            raise scheduled.fail()
+        await account.progress(0, size, direction="upload", force=True)
+        check_current()
+        uploaded = await upload_media(account, client, spec, current=check_current)
+        check_current()
+        # UploadMedia installs a concrete media identity without enqueuing a
+        # message. The delayed send and its original receipt must both use it.
+        media, stored = await store_media(client, peer, uploaded, spec)
+        check_scheduled_media(stored, media_info(stored), spec)
+        expected = native_media_id(stored)
+        if expected is None or type(expected[1]) is not int or expected[1] == 0:
+            raise scheduled.fail()
+
+        def check_input():
+            check_current()
+            if fingerprint(os.fstat(stream.fileno()), spec.strict_source) != spec.fingerprint:
+                raise rpc.InvalidParams("The selected file changed during upload.", field="path")
+
+        check_input()
+        request = functions.messages.SendMediaRequest(
+            peer=peer, media=media, message=text, entities=entities, reply_to=reply, silent=p.silent, schedule_date=when)
+        scheduled.changed(account)
+        try:
+            response = await writer.send_scheduled_file(request, check_input)
+            raw, result = scheduled_create.confirmed_message(response, p, request)
+            if (raw.invert_media or raw.offline or native_media_id(raw.media) != expected
+                    or bool(raw.media.spoiler) != bool(media.spoiler)):
+                raise scheduled.fail()
+            check_scheduled_media(raw.media, result.media, spec)
+            await account.progress(size, size, direction="upload", force=True)
+            writer.check()
+        except (Exception, asyncio.CancelledError):
+            raise scheduled.unknown() from None
+        finally:
+            if account.data is original_data:
+                scheduled.changed(account)
+    return dto.MessageResult(message=result)
+
+
 async def send_album(account, client, p):
     if p.schedule_at is not None:
         raise rpc.NotSupported("Scheduled Telegram albums are unavailable.", capability="send.album")
@@ -452,15 +535,9 @@ async def send_album(account, client, p):
         inputs, expected_media, offset = [], [], 0
         for spec, text, entities in prepared:
             uploaded = await upload_media(account, client, spec, offset=offset, total=total)
-            stored = await client(functions.messages.UploadMediaRequest(peer=peer, media=uploaded))
-            if spec.kind == "photo" and isinstance(stored, tl.MessageMediaPhoto) and isinstance(stored.photo, tl.Photo):
-                media = tl.InputMediaPhoto(utils.get_input_photo(stored.photo), spoiler=spec.spoiler)
-            elif spec.kind != "photo" and isinstance(stored, tl.MessageMediaDocument) and isinstance(stored.document, tl.Document):
-                media = tl.InputMediaDocument(utils.get_input_document(stored.document), spoiler=spec.spoiler)
-            else:
-                raise rpc.Internal("Telegram did not return the uploaded album media.")
+            media, stored = await store_media(client, peer, uploaded, spec)
             inputs.append(tl.InputSingleMedia(media=media, message=text, entities=entities))
-            expected_media.append(album_media_id(stored))
+            expected_media.append(native_media_id(stored))
             offset += spec.size
         if len({item.random_id for item in inputs}) != len(inputs):
             raise rpc.Internal("Telegram album members do not have distinct request IDs.")

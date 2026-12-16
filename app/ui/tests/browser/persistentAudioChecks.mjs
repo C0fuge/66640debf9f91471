@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
-export async function checkPersistentAudio({ page, scope, ready, screenshotDir }) {
+export async function checkPersistentAudio({ page, scope, ready, chooseTopic, screenshotDir }) {
   const dialog = page.locator(".cached-media-viewer");
   const bar = page.locator(".persistent-audio");
   const player = bar.locator("audio");
@@ -151,21 +151,21 @@ export async function checkPersistentAudio({ page, scope, ready, screenshotDir }
       cached: window.actionFixture.getTopicCalls().length, listings: window.actionFixture.topicCalls().length,
     }));
     const beforeRemovedTopic = (await calls()).length;
-    await page.evaluate(scope => window.actionFixture.removeTopic(scope.accountId, scope.topicId), scope);
-    await close();
-    await row("voice-first").waitFor();
-    assert.equal((await calls()).length, beforeRemovedTopic, "a removed topic cannot reopen audio from the surviving parent row");
-    assert.deepEqual(await page.evaluate(before => ({
-      cached: window.actionFixture.getTopicCalls().slice(before.cached), listings: window.actionFixture.topicCalls().length,
-    }), topicReads), {
-      cached: [{ method: "getChatTopic", params: { thread: scope } }], listings: topicReads.listings,
-    });
-    // Restore the synthetic topic for the rest of the viewer fixture.
-    await button(page, "Topics").click();
-    const picker = page.locator(".topic-picker");
-    await button(picker, "Refresh topics").click();
-    await button(picker, "Open topic Alpha Remote <topic>").click();
-    await picker.waitFor({ state: "hidden" });
+    const removed = await page.evaluate(scope => window.actionFixture.removeTopic(scope.accountId, scope.topicId), scope);
+    assert.deepEqual(removed?.row.thread, scope);
+    try {
+      await close();
+      await row("voice-first").waitFor();
+      assert.equal((await calls()).length, beforeRemovedTopic, "a removed topic cannot reopen audio from the surviving parent row");
+      assert.deepEqual(await page.evaluate(before => ({
+        cached: window.actionFixture.getTopicCalls().slice(before.cached), listings: window.actionFixture.topicCalls().length,
+      }), topicReads), {
+        cached: [{ method: "getChatTopic", params: { thread: scope } }], listings: topicReads.listings,
+      });
+    } finally {
+      await page.evaluate(topic => window.actionFixture.restoreTopic(topic), removed);
+    }
+    await chooseTopic(removed.row.title);
 
     await open("voice-first");
     await page.evaluate(() => window.actionFixture.holdViewerClose());

@@ -39,7 +39,7 @@ impl Journal {
         let birth=values[0].as_str().ok_or(Error::Busy)?.to_owned();
         let publication=super::super::PublicationIdentity::from_persisted_json(values[1].as_str().ok_or(Error::Busy)?)?;
         if super::super::PublicationIdentity::from_source(original.identity())?!=publication {return Err(Error::Busy);}
-        let evidence=serde_json::to_string(native.canonical().ok_or(Error::Busy)?).map_err(|_|Error::Integrity)?;
+        let evidence=serde_json::to_string(native.evidence().ok_or(Error::Busy)?).map_err(|_|Error::Integrity)?;
         if evidence.len()>1_048_576 {return Err(Error::Busy);}
         refs::detach(tx,original)?;
         let inserted=tx.execute("INSERT INTO managed_source_retirement(source_id,stage_id,nonce,birth_nonce,client_id,dispatch_id,dispatch_nonce,

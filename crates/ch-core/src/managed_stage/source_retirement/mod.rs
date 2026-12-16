@@ -65,9 +65,13 @@ impl StagePublisher {
             // live guards remain necessary for every physical step.
             // Borrowing original in `live` keeps the original metadata lifetime.
             let native=original.native().map_err(|_|Error::Integrity)?;
-            let message=native.message().to_owned();let m=original.identity().manifest();
-            bus.publish_local("managed_source",Applied {account_id:m.scope.account.clone(),event:"local.managed_source_detached".into(),
-                changes:vec![Change::MessagesUpserted {chat_id:m.scope.chat.clone(),created:vec![],updated:vec![message]}],..Default::default()});
+            if matches!(native.evidence(), Some(crate::outbox::RetirementEvidence::History(_))) {
+                let m = original.identity().manifest();
+                bus.publish_local("managed_source", Applied { account_id: m.scope.account.clone(),
+                    event: "local.managed_source_detached".into(), changes: vec![Change::MessagesUpserted {
+                        chat_id: m.scope.chat.clone(), created: vec![], updated: vec![native.message().to_owned()],
+                    }], ..Default::default() });
+            }
             let physical:Result<files::ClosedSourceOutcome>=(|| {
                 live("intent")?;
                 let files=files.mark(&journal,live)?;journal.advance(&writer,"intent","marked")?;live("marked_commit")?;

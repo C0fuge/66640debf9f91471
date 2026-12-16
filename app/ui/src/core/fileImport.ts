@@ -1,7 +1,8 @@
-import type { CoreClient, CoreOperations, ReplySelection, ThreadKey } from "./index";
+import type { CoreClient, CoreOperations, FileStage, ReplySelection, ThreadKey } from "./index";
 import { validConversationRead } from "./conversationRead";
 import { closed } from "./groupCreate";
 import { mediaThread } from "./emojiMedia";
+import { validSchedulePlan } from "./textSchedule";
 
 export const fileImportMethods = ["beginFileImport", "appendFileImport", "finishFileImport", "cancelFileImport"] as const;
 export type FileImportMethod = (typeof fileImportMethods)[number];
@@ -92,6 +93,33 @@ function exactStage(value: Record<string, unknown>, target: StageIdentity) {
   return value.sessionId === target.sessionId && value.stageId === target.stageId && mediaThread(value.thread)
     && value.thread.accountId === target.thread.accountId && value.thread.chatId === target.thread.chatId
     && value.thread.topicId === target.thread.topicId;
+}
+
+export const validCaption = (caption: string) => Array.from(caption).length <= 1024 && new TextEncoder().encode(caption).length <= 4096;
+type ScheduledFileRequest = StageIdentity & { caption: string; asFile: boolean; spoiler: boolean; scheduleAt: string };
+
+export function validScheduledFileRequest(value: unknown): value is ScheduledFileRequest {
+  return closed(value, ["thread", "sessionId", "stageId", "caption", "asFile", "spoiler", "scheduleAt"])
+    && mediaThread(value.thread) && !value.thread.chatId.startsWith("local:") && token(value.sessionId) && token(value.stageId)
+    && typeof value.caption === "string" && validCaption(value.caption) && !/[\ud800-\udfff]/u.test(value.caption)
+    && typeof value.asFile === "boolean" && typeof value.spoiler === "boolean" && validSchedulePlan(value.scheduleAt);
+}
+
+export function validScheduledFileOutcome(value: unknown, target: StageIdentity): value is FileStage {
+  if (!closed(value, fileStageFields) || !exactStage(value, target) || !validFileImportName(value.name)
+    || !decimal(value.bytes) || value.bytes === "0" || value.copiedBytes !== value.bytes
+    || typeof value.format !== "string" || !["jpeg", "png", "mp4", "other"].includes(value.format)
+    || !(value.requestKey === null || typeof value.requestKey === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value.requestKey))) return false;
+  const noOutbox = value.outboxRow === null && value.outboxId === null;
+  const hasOutbox = token(value.outboxId) && typeof value.outboxRow === "string" && ["present", "missing", "unchecked"].includes(value.outboxRow);
+  if (value.state === "admissionUnknown") return hasOutbox && closed(value.error, ["code", "reason", "outcomeUnknown"])
+    && typeof value.error.code === "string" && ["invalid_request", "not_found", "unsupported", "conflict", "unavailable", "internal"].includes(value.error.code)
+    && typeof value.error.reason === "string" && ["unavailable", "invalidVideo", "tooLarge", "targetChanged", "interrupted", "storage", "admissionUnknown", "integrity"].includes(value.error.reason)
+    && value.error.outcomeUnknown === true;
+  if (value.error !== null) return false;
+  if (value.state === "verifying") return noOutbox;
+  if (value.state === "enqueuing") return noOutbox || hasOutbox && value.outboxRow === "unchecked";
+  return value.state === "enqueued" && hasOutbox;
 }
 
 export function validRecordingOutcome(value: unknown, target: StageIdentity, kind: RecordingKind) {

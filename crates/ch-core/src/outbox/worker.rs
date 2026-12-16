@@ -131,10 +131,53 @@ fn pass(
             wake=Some(wake.map_or(inner.now()+250,|w|w.min(inner.now()+250)));
             continue;
         };
+        let managed = super::managed_row(conn, &row)?;
+        let file_schedule = super::is_scheduled_file_row(&row);
+        // A live Core's native observer owns settlement, including after the RPC waiter ends.
+        #[cfg(target_os = "linux")]
+        if file_schedule && row.state == outbox_state::SENDING && managed
+            && super::scheduled_file::settling(inner, &row)
+        {
+            continue;
+        }
+        if file_schedule && managed {
+            #[cfg(target_os = "linux")]
+            if inner.managed.is_none() { continue; }
+            #[cfg(not(target_os = "linux"))]
+            continue;
+        }
+        #[cfg(target_os = "linux")]
+        let schedule = if file_schedule && row.state == outbox_state::QUEUED && managed {
+            super::scheduled_text::lock(&inner.scheduled_files).get(&row.client_id).cloned()
+                .filter(|schedule| schedule.check(conn))
+        } else {
+            None
+        };
+        #[cfg(target_os = "linux")]
+        let schedule_available = schedule.is_some();
+        #[cfg(not(target_os = "linux"))]
+        let schedule_available = false;
+        if file_schedule && !schedule_available {
+            #[cfg(target_os = "linux")]
+            super::scheduled_text::lock(&inner.scheduled_files).remove(&row.client_id);
+            let error = if row.state == outbox_state::SENDING {
+                Inner::unknown_outcome_error("the original scheduled file request was interrupted")
+            } else {
+                ErrorObject::new(ErrorCode::Unavailable, "The original scheduling request was not sent.")
+            };
+            fail_scheduled_file(inner, &g, &row, &error)?;
+            wake = Some(inner.now());
+            continue;
+        }
         // Only the actual live Core source and native producer can dispatch a
         // managed row. Missing live provenance or a plain Outbox::new transport
         // keeps the lane parked; generic send/reconciliation remains barred.
-        if super::managed_row(conn, &row)? {
+        if managed {
+            #[cfg(target_os = "linux")]
+            if schedule.is_some() {
+                let recheck = inner.now() + 1_000;
+                wake = Some(wake.map_or(recheck, |current| current.min(recheck)));
+            }
             #[cfg(target_os="linux")]
             if row.state==outbox_state::QUEUED && online && count<inner.policy.max_parallel_per_account.max(1)
                 && let Some(context)=&inner.managed {
@@ -143,6 +186,9 @@ fn pass(
                     Err(_)=>{wake=Some(wake.map_or(inner.now()+250,|w|w.min(inner.now()+250)));continue;},
                 };
                 let Ok(input)=context.sources.owner_barriers().take_dispatch(&row.client_id) else {continue;};
+                if schedule.is_some() {
+                    super::scheduled_text::lock(&inner.scheduled_files).remove(&row.client_id);
+                }
                 let cancel=CancellationToken::new();let request_id=Arc::new(OnceLock::new());
                 active.insert(row.client_id.clone(),Inflight {row_id:row.id,plugin_id:plugin.into(),request_id:request_id.clone(),
                     account_id:account.into(),chat_id:row.chat_id.clone(),kind:super::OutboxKind::SendFile,cancel:cancel.clone(),reconciling:false});
@@ -151,7 +197,7 @@ fn pass(
                 tasks.spawn(async move {
                     let _send_lease=send_lease;
                     let failed=row.clone();let source=input.id();let failure_ticket=ticket.clone();
-                    if let Err(error)=super::managed_dispatch::dispatch(slot.0.clone(),row,input,ticket,cancel,request_id).await {
+                    if let Err(error)=super::managed_dispatch::dispatch(slot.0.clone(),row,input,ticket,cancel,request_id,schedule).await {
                         #[cfg(any(test, feature = "test-diagnostics"))] super::managed_dispatch::diagnose_local_failure("dispatch_return",&error);
                         warn!(error=%error,"managed source dispatch stayed local or unresolved");
                         super::managed_dispatch::local_failure(&slot.0,failed,source,failure_ticket);
@@ -525,6 +571,24 @@ fn requeue(
         next,
         None,
     )?;
+    let item = Inner::item_in(g, row.id)?;
+    tx.commit().map_err(ch_db::Error::from)?;
+    inner.publish(OutboxChange::Item(item));
+    Ok(())
+}
+
+// A definitive pre-write refusal or interrupted scheduling is local status only.
+// This path never projects a message or changes the managed reader ledger.
+fn fail_scheduled_file(inner: &Inner, g: &Ingest, row: &OutboxRow, error: &ErrorObject) -> Result<()> {
+    let tx = g.db().transaction()?;
+    if !ch_db::get_outbox(&tx, row.id)?.is_some_and(|current| {
+        super::is_scheduled_file_row(&current) && current.account_id == row.account_id
+            && current.chat_id == row.chat_id && current.topic_id == row.topic_id
+            && current.client_id == row.client_id && current.params == row.params && current.state == row.state
+    }) {
+        return Ok(());
+    }
+    ch_db::set_outbox_state(&tx, row.id, outbox_state::FAILED, Some(&serde_json::to_value(error)?), None, None)?;
     let item = Inner::item_in(g, row.id)?;
     tx.commit().map_err(ch_db::Error::from)?;
     inner.publish(OutboxChange::Item(item));

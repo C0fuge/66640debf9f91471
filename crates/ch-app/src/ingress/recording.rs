@@ -58,6 +58,7 @@ impl crate::App {
             as_file: false,
             spoiler: false,
             silent: false,
+            schedule_at: None,
             recording_reply,
         };
         self.ingress

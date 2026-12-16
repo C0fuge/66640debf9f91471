@@ -25,11 +25,16 @@ impl Fixture {
     }
     async fn setup_scoped(start:bool,mode:Option<&str>,publish:bool,topic:Option<&str>)->Self {
         let temp = tempfile::tempdir().unwrap();
-        let plugin = temp.path().join("plugins/fixture");
+        let (plugin_id, api_version) = if mode == Some("scheduled") {
+            ("telegram", "1.19.0")
+        } else {
+            ("fixture", "1.2.0")
+        };
+        let plugin = temp.path().join("plugins").join(plugin_id);
         std::fs::create_dir_all(&plugin).unwrap();
         std::fs::write(plugin.join("peer.py"), include_bytes!("../../tests/fixtures/managed_admission.py")).unwrap();
         std::fs::write(plugin.join("plugin.json"), serde_json::json!({
-            "id":"fixture","name":"Fixture","version":"0.0.1","api_version":"1.2.0",
+            "id":plugin_id,"name":"Fixture","version":"0.0.1","api_version":api_version,
             "entry":["python3","-I","./peer.py"],"brand_color":"#123456",
             "multi_account":true,"auth_methods":["none"]
         }).to_string()).unwrap();
@@ -43,7 +48,7 @@ impl Fixture {
         if let Some(mode)=mode {config.host.env.insert("CH_TEST_SOURCE_MODE".into(),mode.into());}
         config.autostart = false;
         let core = Arc::new(Core::open(config).await.unwrap());
-        let owner = core.accounts().add(NewAccount::new("fixture").id("owner").no_start()).await.unwrap();
+        let owner = core.accounts().add(NewAccount::new(plugin_id).id("owner").no_start()).await.unwrap();
         let db = core.open_db().unwrap();
         let conversation = ch_db::insert_conversation(db.conn(), &ch_db::ConversationRow {
             account_id:"owner".into(), chat_id:"chat".into(),kind:"group".into(),can_post:Some(true),
@@ -56,10 +61,10 @@ impl Fixture {
             // Create the account namespace through the real Host directory
             // service. The exclusive publisher must not invent a missing owner root.
             core.accounts().start("owner").await.unwrap();
-            core.host().stop_account("fixture","owner").await.unwrap();
+            core.host().stop_account(plugin_id,"owner").await.unwrap();
             let binding=core.accounts().storage_binding_for("owner").await.unwrap();
             core.stage_publisher().copy(binding,crate::managed_stage::CopyDescription {
-                stage_id:STAGE.into(),scope:Scope {account:"owner".into(),plugin:"fixture".into(),
+                stage_id:STAGE.into(),scope:Scope {account:"owner".into(),plugin:plugin_id.into(),
                     account_created:owner.created_at,chat:"chat".into(),topic:topic.map(str::to_owned)},
                 created:1,name:"original.bin".into(),size:15,limit:1024,mp4_video:false,
             },memory_copy(b"synthetic bytes"),|_|Ok(())).await.unwrap().client_id
@@ -69,7 +74,7 @@ impl Fixture {
         if start {
             fixture.core.accounts().start("owner").await.unwrap();
             tokio::time::timeout(Duration::from_secs(5), async {
-                while !crate::outbox::is_online(fixture.core.host().account("fixture","owner").as_ref()) {
+                while !crate::outbox::is_online(fixture.core.host().account(plugin_id,"owner").as_ref()) {
                     tokio::task::yield_now().await;
                 }
             }).await.unwrap();
@@ -93,7 +98,17 @@ impl Fixture {
     async fn claim(&self) -> LiveStageClaim {
         let binding = self.core.accounts().storage_binding_for("owner").await.unwrap();
         VerifiedStageBinding::verify_ready(&binding, STAGE, crate::managed_stage::MAX_BYTES, |_| Ok(())).unwrap()
-            .claim(Intent { caption:" exact caption ".into(),as_file:true,spoiler:false, silent: false, recording_reply: None }).unwrap()
+            .claim(Intent { caption:" exact caption ".into(),as_file:true,spoiler:false, silent: false, schedule_at: None, recording_reply: None }).unwrap()
+    }
+    async fn scheduled_claim(&self) -> (LiveStageClaim, Arc<FileSchedule>) {
+        let binding = self.core.accounts().storage_binding_for("owner").await.unwrap();
+        let date = ch_protocol::common::Timestamp::from_unix_millis((ch_db::now_millis() / 1000 + 300) * 1000).unwrap();
+        let schedule = self.outbox.capture_file_schedule(binding.observation(), "chat".into(), Some("topic".into()), date)
+            .await.unwrap();
+        let claim = VerifiedStageBinding::verify_ready(&binding, STAGE, crate::managed_stage::MAX_BYTES, |_| Ok(())).unwrap()
+            .claim(Intent { caption: " exact caption ".into(), as_file: true, spoiler: false,
+                silent: false, schedule_at: Some(date), recording_reply: None }).unwrap();
+        (claim, schedule)
     }
     fn count(&self, table: &str) -> i64 {
         self.core.open_db().unwrap().conn().query_row(&format!("SELECT count(*) FROM {table}"), [], |r|r.get(0)).unwrap()
@@ -694,6 +709,65 @@ async fn actual_native_replacement_between_exposure_and_queue_cannot_use_the_old
     f.close().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn scheduled_file_refuses_actual_write_when_posting_changes_after_exposure() {
+    let f = Fixture::with_mode(true, Some("scheduled")).await;
+    let (claim, schedule) = f.scheduled_claim().await;
+    let (release, hook, entered) = pause("native-before-frame");
+    *f.outbox.inner.managed_checkpoint.lock().unwrap() = Some(hook);
+    let item = f.outbox.enqueue_managed_file_scheduled(claim, schedule).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), entered).await.unwrap().unwrap();
+    assert!(item.echo_message_id.is_none());
+    let db = f.core.open_db().unwrap();
+    db.conn().execute("UPDATE conversation SET can_post=0 WHERE account_id='owner' AND chat_id='chat'", []).unwrap();
+    release.release();
+    wait_attempt_state(&f, "no_wire").await;
+    wait_native_state(&f, item.id, OutboxState::Failed).await;
+    f.assert_no_wire();
+    assert_eq!(f.count("message"), 0);
+    assert!(f.stage().join("bytes").exists());
+    assert!(matches!(f.outbox.retry(item.id), Err(OutboxError::ManagedUnavailable)));
+    f.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn scheduled_file_held_at_byte_zero_loses_its_managed_source_publication_on_close() {
+    let f = Fixture::with_mode(true, Some("scheduled")).await;
+    let (claim, schedule) = f.scheduled_claim().await;
+    let (release, hook, entered) = pause("scheduled-file-writer");
+    *f.outbox.inner.managed_checkpoint.lock().unwrap() = Some(hook);
+    let item = f.outbox.enqueue_managed_file_scheduled(claim, schedule).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), entered).await.unwrap().unwrap();
+    f.assert_no_wire();
+    f.core.managed_sources().close();
+    release.release();
+    wait_attempt_state(&f, "no_wire").await;
+    wait_native_state(&f, item.id, OutboxState::Failed).await;
+    f.assert_no_wire();
+    assert!(f.stage().join("bytes").exists());
+    f.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn scheduled_file_native_settlement_rollback_falls_back_to_unknown_without_replay() {
+    let f = Fixture::with_mode(true, Some("scheduled")).await;
+    let db = f.core.open_db().unwrap();
+    db.conn().execute_batch("CREATE TRIGGER refuse_scheduled_settlement BEFORE UPDATE OF state ON managed_dispatch
+        WHEN NEW.state='positive' BEGIN SELECT RAISE(ABORT, 'fixture settlement rollback'); END;").unwrap();
+    let (claim, schedule) = f.scheduled_claim().await;
+    let item = f.outbox.enqueue_managed_file_scheduled(claim, schedule).await.unwrap();
+    wait_native_state(&f, item.id, OutboxState::Failed).await;
+    assert_eq!(f.outbox.get(item.id).unwrap().last_error.and_then(|error| error.data)
+        .and_then(|data| data.reason).as_deref(), Some("outcome_unknown"));
+    assert_eq!(f.count("managed_dispatch"), 1);
+    assert_eq!(f.count("managed_sent_receipt"), 0);
+    assert_eq!(f.count("message"), 0);
+    assert!(f.stage().join("bytes").exists());
+    assert!(matches!(f.outbox.retry(item.id), Err(OutboxError::ManagedUnavailable)));
+    assert!(f.temp.path().join("wire").exists());
+    f.close().await;
+}
+
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
 async fn actual_native_observer_settles_after_outbox_shutdown_aborts_its_rpc_waiter() {
     let f=Fixture::with_mode(true,Some("early")).await;
@@ -1260,7 +1334,7 @@ async fn actual_other_owner_claim_invalidates_final_delete_epoch_but_not_folder_
     // No raw epoch, capability, caller proof or fake mutation-completion boolean.
     let binding=f.core.accounts().storage_binding_for("other").await.unwrap();
     let claim=VerifiedStageBinding::verify_ready(&binding,id,crate::managed_stage::MAX_BYTES,|_|Ok(())).unwrap()
-        .claim(Intent {caption:String::new(),as_file:true,spoiler:false, silent: false, recording_reply: None }).unwrap();
+        .claim(Intent {caption:String::new(),as_file:true,spoiler:false, silent: false, schedule_at: None, recording_reply: None }).unwrap();
     drop(binding);release.release();
     assert!(matches!(tokio::time::timeout(Duration::from_secs(5),deleting).await.unwrap().unwrap(),Err(RuntimeError::SourceInUse)));
     assert!(f.core.accounts().get("owner").await.unwrap().is_some());
@@ -1339,7 +1413,7 @@ async fn cancellation_after_actual_birth_retains_bytes_and_reports_unknown_inste
     let again=core.stage_publisher().recover_ready(binding.retain_binding(),STAGE.into()).await.unwrap();
     assert!(again==recovered);f.assert_no_admission();f.assert_no_wire();
     let proof=VerifiedStageBinding::verify_ready(&binding,STAGE,1024,|_|Ok(())).unwrap();
-    let claimed=proof.claim(Intent {caption:String::new(),as_file:true,spoiler:false, silent: false, recording_reply: None }).unwrap();drop(claimed);
+    let claimed=proof.claim(Intent {caption:String::new(),as_file:true,spoiler:false, silent: false, schedule_at: None, recording_reply: None }).unwrap();drop(claimed);
     let prior=std::fs::read(f.stage().join("manifest.json")).unwrap();
     assert!(core.stage_publisher().recover_ready(binding.retain_binding(),STAGE.into()).await.is_err());
     assert_eq!(std::fs::read(f.stage().join("manifest.json")).unwrap(),prior);

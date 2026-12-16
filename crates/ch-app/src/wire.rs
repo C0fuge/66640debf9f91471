@@ -16,10 +16,10 @@ pub type Object = Map<String, Value>;
 pub(crate) type Result<T> = std::result::Result<T, Failure>;
 
 // For opt-in literals, default is only applied when the member is absent.
-fn text_schedule_date<'de, D: serde::Deserializer<'de>>(deserializer: D)
+fn schedule_date<'de, D: serde::Deserializer<'de>>(deserializer: D)
     -> std::result::Result<Option<ch_protocol::common::Timestamp>, D::Error> {
     let value = String::deserialize(deserializer)?;
-    let bad = || serde::de::Error::custom("invalid scheduled text date");
+    let bad = || serde::de::Error::custom("invalid schedule date");
     let ms = value.parse::<i64>().map_err(|_| bad())?;
     if ms <= 0 || ms.to_string() != value || ms % 1_000 != 0 {
         return Err(bad());
@@ -398,7 +398,7 @@ pub(crate) enum Request {
         reply_to: Option<crate::replies::Selection>,
         #[serde(default, deserialize_with = "only_true")]
         silent: bool,
-        #[serde(default, deserialize_with = "text_schedule_date")]
+        #[serde(default, deserialize_with = "schedule_date")]
         schedule_at: Option<ch_protocol::common::Timestamp>,
     },
     SearchMedia {thread:Thread,kind:ch_protocol::methods::MediaSearchKind,
@@ -572,7 +572,9 @@ pub(crate) enum Request {
     FinishFileImport { thread: Thread, session_id: String, import_id: String },
     CancelFileImport { thread: Thread, session_id: String, import_id: String },
     EnqueueFile { thread: Thread, session_id: String, stage_id: String, caption: String, as_file: bool, spoiler: bool,
-        #[serde(default)] silent: bool },
+        #[serde(default)] silent: bool,
+        #[serde(default, deserialize_with = "schedule_date")]
+        schedule_at: Option<ch_protocol::common::Timestamp> },
     EnqueueVoice { thread: Thread, session_id: String, stage_id: String, reply_to: Option<crate::replies::Selection> },
     EnqueueVideoNote { thread: Thread, session_id: String, stage_id: String, reply_to: Option<crate::replies::Selection> },
     SendStagedAlbum {
@@ -903,11 +905,11 @@ pub(crate) fn valid_file_import_transport_frame(raw: &str) -> bool {
         && valid_file_import_request(&value["request"])
 }
 
-fn scheduled_text_raw_present(raw: &str) -> bool {
+fn scheduled_send_raw_present(raw: &str) -> bool {
     use ch_protocol::group_create::RawMembers;
     serde_json::from_str::<RawMembers<'_>>(raw).is_ok_and(|fields| {
         fields.0.iter().any(|(name, value)| name == "method"
-            && serde_json::from_str::<String>(value.get()).is_ok_and(|method| method == "enqueueText"))
+            && serde_json::from_str::<String>(value.get()).is_ok_and(|method| matches!(method.as_str(), "enqueueText" | "enqueueFile")))
         && fields.0.iter().any(|(name, value)| name == "params"
             && serde_json::from_str::<RawMembers<'_>>(value.get())
                 .is_ok_and(|params| params.0.iter().any(|(key, _)| key == "scheduleAt")))
@@ -917,7 +919,7 @@ fn scheduled_text_raw_present(raw: &str) -> bool {
 pub(crate) fn valid_scheduled_text_transport_frame(raw: &str) -> bool {
     use ch_protocol::group_create::RawMembers;
     let present = serde_json::from_str::<RawMembers<'_>>(raw).is_ok_and(|fields| {
-        fields.0.iter().any(|(name, value)| name == "request" && scheduled_text_raw_present(value.get()))
+        fields.0.iter().any(|(name, value)| name == "request" && scheduled_send_raw_present(value.get()))
     });
     if !present { return true; }
     if raw.len() > 128 * 1024 { return false; }
@@ -925,7 +927,8 @@ pub(crate) fn valid_scheduled_text_transport_frame(raw: &str) -> bool {
     value.as_object().is_some_and(|members| members.len() == 2)
         && value["id"].as_str().is_some_and(|id| !id.is_empty() && id.len() <= 128)
         && matches!(serde_json::from_value::<Request>(value["request"].clone()),
-            Ok(Request::EnqueueText { schedule_at: Some(_), silent: false, .. }))
+            Ok(Request::EnqueueText { schedule_at: Some(_), silent: false, .. }
+                | Request::EnqueueFile { schedule_at: Some(_), silent: false, .. }))
 }
 
 pub(crate) fn valid_unread_attention_transport_frame(raw: &str) -> bool {

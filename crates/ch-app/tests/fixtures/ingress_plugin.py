@@ -26,6 +26,8 @@ for line in sys.stdin:
         promised = isinstance(file_capability, dict) and file_capability.get("source_release") == "on_success"
         layout = capabilities.get("send.album", {}).get("layout")
         api = "1.18.0" if layout == "single_message" else "1.17.0" if layout == "grouped_messages" else "1.2.0" if promised else "1.0.0"
+        if capabilities.get("send.schedule_file") is True:
+            api = "1.19.0"
         write({"id": key, "result": {"api_version": api, "plugin_version": "0.0.1",
                "capabilities": capabilities}})
     elif method == "account.start":
@@ -54,6 +56,11 @@ for line in sys.stdin:
                    "topic_id": p.get("topic_id"), "direction": "out", "sent_at": "2026-01-01T00:00:00.000Z",
                    "text": p.get("caption", ""), "media": {"kind": p["kind"],
                    "filename": p.get("filename"), "bytes": len(content)}}
+        if "schedule_at" in p:
+            message.update(id=str(800 + sequence), sent_at=p["schedule_at"], is_scheduled=True)
+            message["media"]["has_spoiler"] = p.get("spoiler", False)
+            if Path(os.environ["CH_FIXTURE_TRACE"]).with_name("wrong-scheduled-file-date").is_file():
+                message["sent_at"] = "2026-01-01T00:00:00.000Z"
         if p["kind"] in {"voice", "video_note"}:
             message["media"].update(duration=p["duration"], mime=p["mime"])
             if "reply_to" in p:

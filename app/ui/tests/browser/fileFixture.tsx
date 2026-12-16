@@ -24,21 +24,26 @@ const videoNoteSupport = options.has("videoNote");
 const voiceLock = options.has("voiceLock");
 const silentFileSupport = options.has("silentFile");
 const silentAlbumSupport = options.has("silentAlbum");
+const scheduledFileSupport = options.has("scheduleFile");
 
 // Typed synthetic receipts. The import scenario alone receives disposable fixture bytes.
 const sessionId = "1".repeat(32);
-const plugin: PluginSummary = { pluginId: importSupport ? "telegram" : "fixture", name: "Fixture", brandColor: null, phase: "running",
+const plugin: PluginSummary = { pluginId: importSupport || scheduledFileSupport ? "telegram" : "fixture", name: "Fixture", brandColor: null, phase: "running",
   capabilities: { "send.text": true, "send.file": true, "send.as_file": true, "send.spoiler": true,
-    ...(importSupport ? { "send.album": { layout: "grouped_messages", max: 10 }, "send.entities": { types: ["bold", "mention"] } } : {}),
+    ...(importSupport || scheduledFileSupport ? { "send.album": { layout: "grouped_messages", max: 10 } } : {}),
+    ...(importSupport ? { "send.entities": { types: ["bold", "mention"] } } : {}),
+    ...(scheduledFileSupport ? { "send.schedule": true, "send.schedule_file": true } : {}),
     ...(silentFileSupport || silentAlbumSupport ? { "send.silent": true } : {}),
     ...(voiceSupport && !options.has("noVoiceCap") ? { "send.voice": true } : {}),
     ...(videoNoteSupport && !options.has("noVideoNoteCap") ? { "send.video_note": true } : {}) },
-  ...(importSupport ? { negotiatedApi: { major: 1, minor: 17 } } : {}), authMethods: [], settingsSchema: null };
+  ...(scheduledFileSupport || importSupport ? { negotiatedApi: { major: 1, minor: scheduledFileSupport ? 19 : 17 } } : {}), authMethods: [], settingsSchema: null };
 const accounts = ["Alpha", "Beta"].map(accountId => ({ accountId, pluginId: plugin.pluginId, label: accountId,
   enabled: true, phase: "running" as const, state: "connected", reconnecting: false }));
 const listeners = new Set<(c: CoreChange) => void>();
 const requests: CoreRequest[] = [];
 const stages: FileStage[] = [];
+const scheduledFiles = new Map<FileStage, OutboxItem>();
+let loseFileSchedule = false;
 const imports = new Map<string, { start: BeginFileImport; bytes: number[] }>();
 let holdImportStep: "begin" | "append" | "finish" | null = null;
 let releaseImport: (() => void) | null = null;
@@ -272,6 +277,7 @@ const client: CoreClient = {
     return structuredClone({ plugins: [plugin], accounts, mediaAccess: { saveCopy: false }, composerAccess: { chooseFile: true,
       ...(importSupport ? { importFile: true as const } : {}), ...(voiceSupport ? { voiceUpload: true as const } : {}),
       ...(videoNoteSupport ? { videoNoteUpload: true as const } : {}), ...(silentFileSupport ? { silentFile: true as const } : {}),
+      ...(scheduledFileSupport ? { scheduleFile: true as const } : {}),
       ...(silentAlbumSupport ? { silentAlbum: true as const, albumReply: true as const } : {}) } });
   },
   listChats: async ({ accountId }) => [chat(accountId)],
@@ -280,6 +286,7 @@ const client: CoreClient = {
     edited: false, deleted: false, delivery: null, replyTo: null } }] : [], moreOlder: false, moreNewer: false,
     ownerContext: importSupport ? { accountId: thread.accountId, sessionId: "a".repeat(32), contextToken: "b".repeat(32) } : null }),
   listOutbox: async ({ thread }): Promise<OutboxItem[]> => [
+    ...structuredClone([...scheduledFiles].filter(([stage]) => equal(stage.thread, thread) && stage.state === "enqueued").map(([, item]) => item)),
     { kind: "sendFile", id: "previous-file", thread, state: "sending", doneBytes: "5", totalBytes: "12", echoRowKey: null, nextAttemptAt: null, outcomeUnknown: false },
     { kind: "sendFile", id: "failed-file", thread, state: "failed", doneBytes: null, totalBytes: null, echoRowKey: null, nextAttemptAt: null, outcomeUnknown: true },
   ],
@@ -359,8 +366,8 @@ const client: CoreClient = {
   },
   startFileSelection: async params => {
     requests.push(structuredClone({ method: "startFileSelection", params }));
-    const stage: FileStage = { ...params, stageId: (++serial).toString(16).padStart(32, "0"), state: "copying", name: "<report>.txt",
-      bytes: "12", copiedBytes: "3", format: "other", outboxId: null, outboxRow: null, error: null };
+    const stage: FileStage = { ...params, stageId: (++serial).toString(16).padStart(32, "0"), state: "copying", name: scheduledFileSupport ? "<report>.png" : "<report>.txt",
+      bytes: "12", copiedBytes: "3", format: scheduledFileSupport ? "png" : "other", outboxId: null, outboxRow: null, error: null };
     stages.unshift(stage); emit(params.thread.accountId);
     if (hold) {
       hold = false;
@@ -372,6 +379,15 @@ const client: CoreClient = {
     requests.push(structuredClone({ method: "enqueueFile", params }));
     const stage = stages.find(s => s.stageId === params.stageId && equal(s.thread, params.thread) && s.sessionId === params.sessionId);
     if (!stage || stage.state !== "ready" || recordingStageKind(stage)) throw { code: "conflict" };
+    if (params.scheduleAt !== undefined) {
+      if (!scheduledFileSupport || params.silent) throw { code: "unsupported" };
+      if (loseFileSchedule) { loseFileSchedule = false; throw { code: "unavailable", outcomeUnknown: true }; }
+      stage.state = "verifying";
+      scheduledFiles.set(stage, { kind: "sendFile", id: (++serial).toString(16).padStart(32, "0"), thread: stage.thread,
+        state: "queued", scheduleAt: params.scheduleAt, doneBytes: null, totalBytes: null, echoRowKey: null, nextAttemptAt: null, outcomeUnknown: false });
+      emit(stage.thread.accountId);
+      return structuredClone(stage);
+    }
     stage.outboxId = (serial + 100).toString(16).padStart(32, "0"); stage.outboxRow = "missing";
     stage.state = mode === "unknown" ? "admissionUnknown" : "enqueued";
     stage.error = mode === "unknown" ? { code: "unavailable", reason: "admissionUnknown", outcomeUnknown: true } : null;
@@ -404,6 +420,7 @@ const client: CoreClient = {
 };
 declare global { interface Window { fileFixture: {
   requests(): CoreRequest[]; ready(account: string): void; mode(value: "unknown" | "consumed"): void;
+  advanceFileSchedule(state: "queued" | "sending" | "sent"): void; loseFileSchedule(): void; cycleFileAccount(accountId: string): void;
   hold(): void; release(): void; capacity(): void; removalUnknown(): void; removalCaption(): string; clearRemovalFixture(): void; storageFailure(): void; reset(): void; draft(): string;
   holdImport(step: "begin" | "append" | "finish"): void; importHeld(): boolean; releaseImport(): void; loseFinish(): void;
   loseVoice(): void; holdVoice(): void; voiceHeld(): boolean; releaseVoice(): void; voiceReset(accountId: string): void; announce(accountId: string): void;
@@ -413,6 +430,26 @@ declare global { interface Window { fileFixture: {
 
 } } }
 window.fileFixture = {
+  advanceFileSchedule(state) {
+    for (const [stage, item] of scheduledFiles) {
+      if (item.state === "sent") continue;
+      stage.state = "enqueued";
+      stage.outboxId = item.id;
+      stage.outboxRow = "present";
+      item.state = state;
+      if (state === "sent") item.scheduledMessageId = "123";
+      emit(stage.thread.accountId);
+    }
+  },
+  loseFileSchedule() { loseFileSchedule = true; },
+  cycleFileAccount(accountId) {
+    const account = accounts.find(row => row.accountId === accountId);
+    if (!account) throw Error("Missing synthetic account");
+    account.state = "disconnected";
+    emit(accountId);
+    account.state = "connected";
+    emit(accountId);
+  },
   nativeCommands() { return structuredClone(nativeCommands); },
   nativeArmed() { return armed ? structuredClone(armed) : null; },
   nativePasteFocus() { return pasteFocus; },

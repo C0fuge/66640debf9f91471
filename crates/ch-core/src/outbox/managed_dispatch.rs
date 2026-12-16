@@ -9,7 +9,8 @@ use sha2::{Digest,Sha256};
 // and derives the entire wire request from the retained canonical source intent.
 pub(crate) struct ManagedPermit { grant:WireGrant,completion:Completion }
 pub(crate) struct WireGrant {
-    input:SourceInput,producer:NativeProducer,params:serde_json::Value,stopped:CancellationToken,
+    input:Arc<SourceInput>,producer:NativeProducer,params:serde_json::Value,stopped:CancellationToken,
+    scheduled: Option<Arc<ScheduledFileFrame>>,
 }
 impl ManagedPermit {
     pub(crate) fn producer(&self)->&NativeProducer {&self.grant.producer}
@@ -17,16 +18,17 @@ impl ManagedPermit {
 }
 impl WireGrant {
     pub(crate) fn params(&self)->&serde_json::Value {&self.params}
+    pub(crate) fn scheduled(&self) -> Option<Arc<ScheduledFileFrame>> { self.scheduled.clone() }
     pub(crate) fn publish(self,publish:impl FnOnce(&NativeProducer)->bool)->bool {
         if self.stopped.is_cancelled() || !self.producer.live() {return false;}
-        self.input.publish(||!self.stopped.is_cancelled() && self.producer.live() && publish(&self.producer))
+        self.input.with_publication(||!self.stopped.is_cancelled() && self.producer.live() && publish(&self.producer))
             .unwrap_or(false)
     }
 }
 
 #[derive(Clone)]
-struct Attempt {
-    id:i64,nonce:String,source:i64,stage:String,fingerprint:String,row:OutboxRow,
+pub(super) struct Attempt {
+    pub(super) id:i64,nonce:String,source:i64,stage:String,fingerprint:String,row:OutboxRow,
     owner:AccountRow,producer_nonce:String,releases_source:bool,
     origin:LogicalOwnerObservation,
     _send_lease:Arc<crate::clear_history::SendLease>,
@@ -108,10 +110,11 @@ pub(super) fn local_failure(inner:&Inner,row:OutboxRow,source:i64,ticket:NativeP
 pub(crate) struct Completion {
     proofs:ManagedProofWriter,attempt:Attempt,publisher:Publisher,ticket:NativeProofTicket,
     producer:NativeProducer,target:crate::managed_sources::OwnerBarriers,
+    activity: Mutex<Option<Arc<scheduled_file::SettlementActivity>>>,
 }
 #[derive(Debug)]
 struct MatchingNativeReceipt {source:i64,dispatch:i64,nonce:String,digest:String,message:String,
-    canonical:Option<super::native_canonical::NativeCanonicalRefs>}
+    evidence:Option<RetirementEvidence>}
 #[derive(Debug)]
 struct Settlement {changes:Vec<OutboxChange>,matched:Option<MatchingNativeReceipt>}
 impl Settlement {fn unchanged()->Self {Self {changes:vec![],matched:None}}}
@@ -134,14 +137,16 @@ impl Completion {
             producer_nonce: producer.nonce().into(), releases_source: false, origin: producer.origin(),
             _send_lease: Arc::new(send_lease) };
         let publisher = Publisher { changes: broadcast::channel(1).0, bus: None, wake: None };
-        Self { proofs, attempt, publisher, ticket, producer, target: core.managed_sources().owner_barriers() }
+        Self { proofs, attempt, publisher, ticket, producer, target: core.managed_sources().owner_barriers(),
+            activity: Mutex::new(None) }
     }
 }
 
 impl Completion {
     pub(crate) fn timeout(&self) {
         Self {proofs:self.proofs.clone(),attempt:self.attempt.clone(),publisher:self.publisher.clone(),ticket:self.ticket.clone(),
-            producer:self.producer.clone(),target:self.target.clone()}
+            producer:self.producer.clone(),target:self.target.clone(),
+            activity:Mutex::new(scheduled_text::lock(&self.activity).take())}
             .failure("unknown","native file reply timed out");
     }
     pub(crate) fn no_wire(self) {self.failure("no_wire","native frame was definitely not queued");}
@@ -156,6 +161,7 @@ impl Completion {
             Ok(message)=>message,
             Err(_)=>{self.failure("unknown","native file response did not match its canonical request");return;}
         };
+        let activity = self.activity.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
         let attempt=self.attempt;let original=attempt.clone();let publisher=self.publisher;
         let producer=self.producer;let target=self.target;
         let receipt=self.proofs.submit_native(self.ticket,move|scope|settle(scope,&attempt,&message,&digest));
@@ -163,6 +169,7 @@ impl Completion {
             // Actual DB work is already counted. Only this correlated native
             // observer joins the original promise with its known FULL result.
             tokio::spawn(async move {
+                let _activity = activity;
                 let result=receipt.await;
                 #[cfg(test)]
                 if !matches!(&result,Ok(Ok(Ok(_)))) {eprintln!("native managed proof did not commit: {result:?}");}
@@ -174,7 +181,7 @@ impl Completion {
                             let observed=super::NativeSourceObservation {
                                 stage:original.stage,source:matched.source,dispatch:matched.dispatch,
                                 dispatch_nonce:matched.nonce,fingerprint:original.fingerprint,client:original.row.client_id,
-                                producer,response_digest:matched.digest,message:matched.message,canonical:matched.canonical,
+                                producer,response_digest:matched.digest,message:matched.message,evidence:matched.evidence,
                             };
                             let _=target.observe_native(observed);
                     }
@@ -185,6 +192,7 @@ impl Completion {
     }
 
     fn failure(self,state:&'static str,reason:&'static str) {
+        let activity = self.activity.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
         let attempt=self.attempt;let publisher=self.publisher;
         let receipt=self.proofs.submit_native(self.ticket,move|scope|->Result<Vec<OutboxChange>> {
             let tx=scope.transaction();
@@ -206,6 +214,7 @@ impl Completion {
             Ok(vec![])
         });
         if let Ok(receipt)=receipt {tokio::spawn(async move {
+            let _activity = activity;
             let result=receipt.await;
                 #[cfg(test)]
                 if !matches!(&result,Ok(Ok(Ok(_)))) {eprintln!("native managed proof did not commit: {result:?}");}
@@ -222,7 +231,21 @@ fn validated_message(attempt:&Attempt,value:&serde_json::Value)->Result<ch_proto
         Some("video")=>MediaKind::Video,Some("voice")=>MediaKind::Voice,Some("video_note")=>MediaKind::VideoNote,
         _=>return Err(OutboxError::AdmissionConflict),
     };
-    if message.id.is_empty() || message.id.len()>4096 || message.id.starts_with("local:") || message.direction!=Direction::Out
+    let schedule_at = attempt.row.params.get("schedule_at");
+    let scheduled_receipt_valid = schedule_at.is_none_or(|date| {
+        date.as_str().and_then(|date| ch_protocol::common::Timestamp::parse(date).ok()) == Some(message.sent_at)
+            && message.is_scheduled == Some(true)
+            && scheduled_file_id(&message.id)
+            && message.text.as_deref().unwrap_or_default() == attempt.row.params["caption"].as_str().unwrap_or_default()
+            && message.media.as_ref().is_some_and(|media| media.has_spoiler == (attempt.row.params["spoiler"] == true))
+            && message.reply_to.is_none() && message.forward_from.is_none() && message.grouped_id.is_none()
+            && message.entities.as_ref().is_none_or(Vec::is_empty)
+            && message.action.is_none() && message.poll.is_none() && message.location.is_none()
+            && message.contact_card.is_none() && message.dice.is_none()
+            && !matches!(message.delivery, Some(ch_protocol::dto::Delivery::Sending | ch_protocol::dto::Delivery::Failed))
+    });
+    if !scheduled_receipt_valid || (schedule_at.is_none() && message.is_scheduled == Some(true))
+        || message.id.is_empty() || message.id.len()>4096 || message.id.starts_with("local:") || message.direction!=Direction::Out
         || message.chat_id!=attempt.row.chat_id || message.topic_id!=attempt.row.topic_id
         || message.media.as_ref().is_none_or(|media|media.kind!=expected)
         || matches!(expected, MediaKind::Voice | MediaKind::VideoNote)
@@ -259,6 +282,9 @@ fn settle(scope:&ManagedProofTransaction<'_,'_>,attempt:&Attempt,message:&ch_pro
             return Err(OutboxError::AdmissionConflict);
         }
         return Ok(Settlement::unchanged());
+    }
+    if super::is_scheduled_file_row(&row) {
+        return settle_scheduled(tx, attempt, &row, &ids, digest);
     }
     let mut changes=Vec::new();
     // Handle already-adopted exact Sent BEFORE the ordinary Sending-only guard.
@@ -312,36 +338,73 @@ fn settle(scope:&ManagedProofTransaction<'_,'_>,attempt:&Attempt,message:&ch_pro
             },
         }
     } else {return Ok(Settlement::unchanged());}
-    // Delivery is independent of physical source closure. Older live peers may
-    // send successfully without promising that all source readers have settled.
-    tx.execute("UPDATE managed_dispatch SET state=?5,result_ids_json=?2,response_digest=?3,
-        updated_at=?4 WHERE id=?1",rusqlite::params![attempt.id,serde_json::to_string(&ids)?,digest,now_millis(),
-            if attempt.releases_source {"positive"} else {"unknown"}]).map_err(ch_db::Error::from)?;
-    if attempt.releases_source {
-        tx.execute("UPDATE managed_source SET settled_dispatch_id=?2,updated_at=?3 WHERE id=?1",
-            rusqlite::params![attempt.source,attempt.id,now_millis()]).map_err(ch_db::Error::from)?;
-    }
-    if attempt.origin.is_revoked() {return Err(OutboxError::AdmissionConflict);}
+    record_dispatch_result(tx, attempt, &ids, digest)?;
     let current=ch_db::get_outbox(tx,row.id)?.ok_or(OutboxError::AdmissionConflict)?;
     super::sent_history::record(tx,attempt.id,digest,&current)?;
     // Descriptive readback, not a Source/FD-close factory. A successful native
     // observation with failed canonical projection cannot supply this match.
     let matched=if attempt.releases_source {
         let current=ch_db::get_outbox(tx,row.id)?.ok_or(OutboxError::AdmissionConflict)?;
-        let exact:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM managed_source s JOIN managed_dispatch d ON d.id=s.settled_dispatch_id
-            WHERE s.id=?1 AND s.state='retained' AND d.id=?2 AND d.source_id=s.id AND d.nonce=?3
-              AND d.state='positive' AND d.source_release='on_success' AND d.response_digest=?4 AND d.result_ids_json=?5)",
-            rusqlite::params![attempt.source,attempt.id,attempt.nonce,digest,serde_json::to_string(&ids)?],|r|r.get(0))
-            .map_err(ch_db::Error::from)?;
+        let exact = source_release_confirmed(tx, attempt, &ids, digest)?;
         if exact && current.state==outbox_state::SENT && current.result_message_ids.as_ref()==Some(&ids) {
             Some(MatchingNativeReceipt {source:attempt.source,dispatch:attempt.id,nonce:attempt.nonce.clone(),
                 digest:digest.into(),message:message.id.clone(),
-                canonical:super::native_canonical::capture(tx,&current,&message.id)?})
+                evidence:super::native_canonical::capture(tx,&current,&message.id)?.map(RetirementEvidence::History)})
         } else {None}
     } else {None};
     Ok(Settlement {changes,matched})
 }
 
+
+// The queue receipt plus the same original native reader-closure policy can
+// authorize a separate retirement mode, without visiting History.
+fn settle_scheduled(tx: &rusqlite::Connection, attempt: &Attempt, row: &OutboxRow,
+    ids: &[String], digest: &str) -> Result<Settlement> {
+    if row.echo_message_id.is_some() || attempt.origin.is_revoked()
+        || !(row.state == outbox_state::SENDING || row.state == outbox_state::FAILED
+            && row.last_error.as_ref().is_some_and(|error| error["data"]["reason"] == "outcome_unknown"))
+    {
+        return Ok(Settlement::unchanged());
+    }
+    ch_db::set_outbox_sent(tx, row.id, ids)?;
+    record_dispatch_result(tx, attempt, ids, digest)?;
+    let confirmed = ch_db::get_outbox(tx, row.id)?.ok_or(OutboxError::AdmissionConflict)?;
+    let item = OutboxItem::from_row(&confirmed);
+    let schedule_at = item.schedule_at.ok_or(OutboxError::AdmissionConflict)?;
+    if item.state != OutboxState::Sent || item.echo_message_id.is_some()
+        || item.result_message_ids.as_deref() != Some(ids) || ids.len() != 1 || !scheduled_file_id(&ids[0])
+    {
+        return Err(OutboxError::AdmissionConflict);
+    }
+    super::sent_history::record(tx, attempt.id, digest, &confirmed)?;
+    let matched = source_release_confirmed(tx, attempt, ids, digest)?.then(|| MatchingNativeReceipt {
+        source: attempt.source, dispatch: attempt.id, nonce: attempt.nonce.clone(), digest: digest.into(),
+        message: ids[0].clone(), evidence: Some(RetirementEvidence::Scheduled { outbox: row.id, schedule_at }),
+    });
+    Ok(Settlement { changes: vec![OutboxChange::Item(item)], matched })
+}
+
+// A logical receipt is independent of the original producer's reader-closure promise.
+fn record_dispatch_result(tx: &rusqlite::Connection, attempt: &Attempt, ids: &[String], digest: &str) -> Result<()> {
+    tx.execute("UPDATE managed_dispatch SET state=?5,result_ids_json=?2,response_digest=?3,
+        updated_at=?4 WHERE id=?1", rusqlite::params![attempt.id, serde_json::to_string(ids)?, digest, now_millis(),
+            if attempt.releases_source { "positive" } else { "unknown" }]).map_err(ch_db::Error::from)?;
+    if attempt.releases_source {
+        tx.execute("UPDATE managed_source SET settled_dispatch_id=?2,updated_at=?3 WHERE id=?1",
+            rusqlite::params![attempt.source, attempt.id, now_millis()]).map_err(ch_db::Error::from)?;
+    }
+    if attempt.origin.is_revoked() { return Err(OutboxError::AdmissionConflict); }
+    Ok(())
+}
+
+fn source_release_confirmed(tx: &rusqlite::Connection, attempt: &Attempt, ids: &[String], digest: &str) -> Result<bool> {
+    if !attempt.releases_source { return Ok(false); }
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM managed_source s JOIN managed_dispatch d ON d.id=s.settled_dispatch_id
+        WHERE s.id=?1 AND s.state='retained' AND d.id=?2 AND d.source_id=s.id AND d.nonce=?3
+          AND d.state='positive' AND d.source_release='on_success' AND d.response_digest=?4 AND d.result_ids_json=?5)",
+        rusqlite::params![attempt.source, attempt.id, attempt.nonce, digest, serde_json::to_string(ids)?], |row| row.get(0))
+        .map_err(ch_db::Error::from)?)
+}
 
 // A failed consumer projection does not erase a previously authenticated native
 // observation. These scoped status writes never rewrite media/ref-bearing slots.
@@ -371,7 +434,7 @@ fn projection_unavailable(tx:&rusqlite::Connection,row:&OutboxRow,echo:&ch_db::M
     changes.push(OutboxChange::Item(OutboxItem::from_row(&updated)));Ok(changes)
 }
 
-fn matching_attempt(conn:&rusqlite::Connection,attempt:&Attempt)->Result<Option<OutboxRow>> {
+pub(super) fn matching_attempt(conn:&rusqlite::Connection,attempt:&Attempt)->Result<Option<OutboxRow>> {
     if attempt.origin.is_revoked() {return Ok(None);}
     let Some(row)=ch_db::get_outbox(conn,attempt.row.id)? else {return Ok(None);};
     if row.account_id!=attempt.row.account_id || row.client_id!=attempt.row.client_id
@@ -396,20 +459,29 @@ fn matching_attempt(conn:&rusqlite::Connection,attempt:&Attempt)->Result<Option<
 }
 
 pub(super) async fn dispatch(inner:Arc<Inner>,row:OutboxRow,input:SourceInput,
-    ticket:NativeProofTicket,cancel:CancellationToken,request_id:Arc<OnceLock<i64>>) -> Result<()> {
+    ticket:NativeProofTicket,cancel:CancellationToken,request_id:Arc<OnceLock<i64>>,
+    schedule: Option<Arc<FileSchedule>>) -> Result<()> {
     let context=inner.managed.clone().ok_or(OutboxError::ManagedUnavailable)?;
     let identity=input.identity().clone();let observation=input.owner().clone();
     let owner=observation.owner().clone();
-    let canonical=identity.request().map_err(|_|OutboxError::AdmissionConflict)?
-        .params(&owner.account_id,&identity.manifest().client_id);
+    let request = identity.request().map_err(|_| OutboxError::AdmissionConflict)?;
+    let canonical = request.params(&owner.account_id, &identity.manifest().client_id);
     if row.params!=canonical || row.account_id!=owner.account_id || row.client_id!=identity.manifest().client_id
         || row.kind!="send_file" || row.method!="messages.send_file" || row.state!=outbox_state::QUEUED {
         return Err(OutboxError::AdmissionConflict);
     }
-    let Ok(producer)=context.host.source_producer(&owner.plugin_id,&owner.account_id).await else {
-        // No live original native producer means no wire or raw fallback.
-        // This selection stays parked rather than recapturing a replacement.
-        return Ok(());
+    let producer = if let Some(original) = &schedule {
+        if !original.live() || !original.matches(&observation, &request) {
+            return Err(OutboxError::AdmissionConflict);
+        }
+        original.producer().clone()
+    } else {
+        if super::is_scheduled_file_row(&row) { return Err(OutboxError::ManagedUnavailable); }
+        let Ok(producer) = context.host.source_producer(&owner.plugin_id, &owner.account_id).await else {
+            // No live original native producer means no wire or raw fallback.
+            return Ok(());
+        };
+        producer
     };
     if producer.account()!=owner.account_id || producer.plugin()!=owner.plugin_id || !producer.live() {
         return Err(OutboxError::AdmissionConflict);
@@ -455,6 +527,7 @@ pub(super) async fn dispatch(inner:Arc<Inner>,row:OutboxRow,input:SourceInput,
     let fingerprint=identity.to_persisted_json().map_err(|_|OutboxError::AdmissionConflict)?;
     let source=input.id();let original=observation;let native=producer.clone();let stop=stopped.clone();
     let expected=row.clone();
+    let dispatch_schedule = schedule.clone();
     let attempt=context.sources.proofs().with_transaction(move|full|->Result<Attempt> {
         let tx=full.transaction();
         let send_lease=Arc::new(full.ingest().ordinary_send_fence().send(&expected.account_id,&expected.chat_id)?);
@@ -468,15 +541,23 @@ pub(super) async fn dispatch(inner:Arc<Inner>,row:OutboxRow,input:SourceInput,
         scope.check().map_err(|_|OutboxError::ManagedUnavailable)?;
         let current_owner=ch_db::get_account(tx,&owner.account_id)?.ok_or(OutboxError::AdmissionConflict)?;
         if !current_owner.enabled {return Err(OutboxError::ManagedUnavailable);}
-        let echo=current.echo_message_id.and_then(|id|ch_db::get_message_by_id(tx,id).ok().flatten())
-            .ok_or(OutboxError::AdmissionConflict)?;
-        let target=ch_db::get_conversation_by_id(tx,echo.conversation_id)?.ok_or(OutboxError::AdmissionConflict)?;
-        if echo.message_id!=format!("local:{}",current.client_id) || echo.topic_id!=current.topic_id
-            || target.account_id!=owner.account_id || target.chat_id!=current.chat_id || target.is_gone
-            || target.can_post==Some(false) {return Err(OutboxError::AdmissionConflict);}
-        if let Some(topic)=&current.topic_id
-            && !ch_db::get_topic(tx,target.id,topic)?.is_some_and(|topic|!topic.closed && !topic.is_gone)
-        {return Err(OutboxError::AdmissionConflict);}
+        let history_target = if let Some(schedule) = &dispatch_schedule {
+            if current.echo_message_id.is_some() || !schedule.check(tx) {
+                return Err(OutboxError::AdmissionConflict);
+            }
+            None
+        } else {
+            let echo=current.echo_message_id.and_then(|id|ch_db::get_message_by_id(tx,id).ok().flatten())
+                .ok_or(OutboxError::AdmissionConflict)?;
+            let target=ch_db::get_conversation_by_id(tx,echo.conversation_id)?.ok_or(OutboxError::AdmissionConflict)?;
+            if echo.message_id!=format!("local:{}",current.client_id) || echo.topic_id!=current.topic_id
+                || target.account_id!=owner.account_id || target.chat_id!=current.chat_id || target.is_gone
+                || target.can_post==Some(false) {return Err(OutboxError::AdmissionConflict);}
+            if let Some(topic)=&current.topic_id
+                && !ch_db::get_topic(tx,target.id,topic)?.is_some_and(|topic|!topic.closed && !topic.is_gone)
+            {return Err(OutboxError::AdmissionConflict);}
+            Some(target)
+        };
         if !identity.manifest().check_recording_reply(tx)? {
             return Err(OutboxError::AdmissionConflict);
         }
@@ -499,11 +580,12 @@ pub(super) async fn dispatch(inner:Arc<Inner>,row:OutboxRow,input:SourceInput,
             .map_err(ch_db::Error::from)?;
         let nonce:String=tx.query_row("SELECT lower(hex(randomblob(16)))",[],|r|r.get(0)).map_err(ch_db::Error::from)?;
         let now=now_millis();
+        let releases_source = native.releases_source();
         tx.execute("INSERT INTO managed_dispatch(nonce,source_id,producer_id,outbox_id,client_id,method,
             params_json,source_fingerprint,source_release,state,created_at,updated_at)
             VALUES(?1,?2,?3,?4,?5,'messages.send_file',?6,?7,?9,'exposed',?8,?8)",
             rusqlite::params![nonce,source,producer,current.id,current.client_id,intent,fingerprint,now,
-                native.releases_source().then_some("on_success")]).map_err(ch_db::Error::from)?;
+                releases_source.then_some("on_success")]).map_err(ch_db::Error::from)?;
         let id=tx.last_insert_rowid();
         tx.execute("INSERT INTO managed_outbox_dispatch(outbox_id,dispatch_id) VALUES(?1,?2)",
             rusqlite::params![current.id,id]).map_err(ch_db::Error::from)?;
@@ -512,27 +594,35 @@ pub(super) async fn dispatch(inner:Arc<Inner>,row:OutboxRow,input:SourceInput,
         // Final original lifetime/owner check, still before FULL commit.
         original.check(tx).map_err(|_|OutboxError::AdmissionConflict)?;
         scope.check().map_err(|_|OutboxError::ManagedUnavailable)?;
-        if !ch_db::get_account(tx,&owner.account_id)?.is_some_and(|owner|owner.enabled)
-            || !ch_db::get_conversation_by_id(tx,target.id)?.is_some_and(|latest|
-                latest.created_at==target.created_at && latest.account_id==target.account_id
-                && latest.chat_id==target.chat_id && latest.kind==target.kind && !latest.is_gone && latest.can_post!=Some(false))
-        {return Err(OutboxError::AdmissionConflict);}
-        if let Some(topic)=&current.topic_id
-            && !ch_db::get_topic(tx,target.id,topic)?.is_some_and(|topic|!topic.closed && !topic.is_gone)
-        {return Err(OutboxError::AdmissionConflict);}
+        if let Some(schedule) = &dispatch_schedule {
+            if !schedule.check(tx) { return Err(OutboxError::AdmissionConflict); }
+        } else if let Some(target) = history_target {
+            if !ch_db::get_account(tx,&owner.account_id)?.is_some_and(|owner|owner.enabled)
+                || !ch_db::get_conversation_by_id(tx,target.id)?.is_some_and(|latest|
+                    latest.created_at==target.created_at && latest.account_id==target.account_id
+                    && latest.chat_id==target.chat_id && latest.kind==target.kind && !latest.is_gone && latest.can_post!=Some(false))
+            {return Err(OutboxError::AdmissionConflict);}
+            if let Some(topic)=&current.topic_id
+                && !ch_db::get_topic(tx,target.id,topic)?.is_some_and(|topic|!topic.closed && !topic.is_gone)
+            {return Err(OutboxError::AdmissionConflict);}
+        }
         if stop.is_cancelled() || !native.live() {return Err(OutboxError::ManagedUnavailable);}
         Ok(Attempt {_send_lease:send_lease,id,nonce,source,stage:identity.manifest().stage_id.clone(),fingerprint,row:current,owner,producer_nonce:native.nonce().into(),
-            releases_source:native.releases_source(),origin:native.origin()})
+            releases_source,origin:native.origin()})
     }).await.map_err(|_error| {
         #[cfg(any(test, feature = "test-diagnostics"))] diagnose_writer_failure(&_error);
         OutboxError::ManagedUnavailable
     })?.inspect_err(|_error| {
         #[cfg(any(test, feature = "test-diagnostics"))] diagnose_local_failure("attempt_domain",_error);
     })?;
-    let publisher=Publisher::for_row(&inner,&row);
+    let input = Arc::new(input);
+    let scheduled = schedule.map(|original| Arc::new(ScheduledFileFrame::new(&inner, original,
+        attempt.clone(), input.clone(), stopped.clone())));
+    let publisher = Publisher::for_row(&inner, &row);
+    let activity = scheduled.as_ref().map(|_| scheduled_file::SettlementActivity::register(&inner, &row, publisher.wake.clone()));
     let completion=Completion {proofs:context.sources.proofs().clone(),attempt,ticket,publisher,
-        producer:producer.clone(),target:context.sources.owner_barriers()};
-    let permit=ManagedPermit {grant:WireGrant {input,producer,params:row.params,stopped},completion};
+        producer:producer.clone(),target:context.sources.owner_barriers(),activity:Mutex::new(activity)};
+    let permit=ManagedPermit {grant:WireGrant {input,producer,params:row.params,stopped,scheduled},completion};
     #[cfg(test)]
     {
         let checkpoint=inner.managed_checkpoint.lock().unwrap().clone();

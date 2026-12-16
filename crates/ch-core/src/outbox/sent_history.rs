@@ -1,9 +1,9 @@
-//! Immutable descriptive Sent history. Never reconstructs active rows or IO grants.
+//! Immutable descriptive native receipts. Never reconstructs active rows or IO grants.
 use super::*;
 use rusqlite::OptionalExtension;
 #[derive(Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SentV1 {
+struct SentSnapshot {
     version:u8,
     id:i64,
     account_id:String,
@@ -16,6 +16,8 @@ struct SentV1 {
     attempts:u32,
     #[serde(deserialize_with="Deserialize::deserialize")]
     next_attempt_at:Option<Millis>,
+    #[serde(default, deserialize_with="present_schedule", skip_serializing_if="Option::is_none")]
+    schedule_at:Option<Millis>,
     #[serde(deserialize_with="Deserialize::deserialize")]
     last_error:Option<ErrorObject>,
     #[serde(deserialize_with="Deserialize::deserialize")]
@@ -29,9 +31,14 @@ struct SentV1 {
     created_at:Millis,
     updated_at:Millis,
 }
-impl SentV1 {
+fn present_schedule<'de, D: serde::Deserializer<'de>>(deserializer: D)
+    -> std::result::Result<Option<Millis>, D::Error> {
+    Millis::deserialize(deserializer).map(Some)
+}
+
+impl SentSnapshot {
     #[cfg(target_os="linux")]
-    fn capture(item:OutboxItem)->Self {Self {version:1,
+    fn capture(item:OutboxItem)->Self {Self {version:if item.schedule_at.is_some() {2} else {1},
         id:item.id,
         account_id:item.account_id,
         chat_id:item.chat_id,
@@ -41,6 +48,7 @@ impl SentV1 {
         state:item.state,
         attempts:item.attempts,
         next_attempt_at:item.next_attempt_at,
+        schedule_at:item.schedule_at,
         last_error:item.last_error,
         echo_message_id:item.echo_message_id,
         result_message_ids:item.result_message_ids,
@@ -58,7 +66,7 @@ impl SentV1 {
         kind:self.kind,
         state:self.state,
         attempts:self.attempts,
-        next_attempt_at:self.next_attempt_at,schedule_at:None,
+        next_attempt_at:self.next_attempt_at,schedule_at:self.schedule_at,
         last_error:self.last_error,
         echo_message_id:self.echo_message_id,
         result_message_ids:self.result_message_ids,
@@ -89,12 +97,20 @@ pub(super) fn read(conn:&rusqlite::Connection,client:&str)->Result<Option<Receip
     let string=|i:usize|values[i].as_str().ok_or(OutboxError::AdmissionConflict);
     let snapshot_value:serde_json::Value=serde_json::from_str(string(11)?)?;
     if !snapshot_value.is_object() {return Err(OutboxError::AdmissionConflict);}
-    let snapshot:SentV1=serde_json::from_value(snapshot_value)?;
-    if snapshot.version!=1 {return Err(OutboxError::AdmissionConflict);}
+    let snapshot:SentSnapshot=serde_json::from_value(snapshot_value)?;
+    let version = snapshot.version;
     let item=snapshot.item();
     let params:serde_json::Value=serde_json::from_str(string(8)?)?;
     let ids:Vec<Id>=serde_json::from_str(string(9)?)?;
-    let request=OutboxRequest::SendFile(serde_json::from_value::<MessagesSendFileParams>(params.clone())?);
+    let file: MessagesSendFileParams = serde_json::from_value(params.clone())?;
+    match (version, file.schedule_at, item.schedule_at) {
+        (1, None, None) => {}
+        (2, Some(date), Some(ms)) if valid_text_schedule(date, 0) && ms == date.unix_millis()
+            && item.echo_message_id.is_none() && string(2)? == "telegram"
+            && ids.first().is_some_and(|id| scheduled_file_id(id)) => {}
+        _ => return Err(OutboxError::AdmissionConflict),
+    }
+    let request = OutboxRequest::SendFile(file);
     request.validate()?;
     if item.state!=OutboxState::Sent || item.kind!=OutboxKind::SendFile || item.client_id!=client
         || Some(item.id)!=values[0].as_i64() || item.account_id!=string(1)? || item.chat_id.as_str()!=string(4)?
@@ -128,6 +144,29 @@ pub(super) fn read(conn:&rusqlite::Connection,client:&str)->Result<Option<Receip
     Ok(Some(Receipt {item,params,plugin:string(2)?.into(),birth:values[3].as_i64().ok_or(OutboxError::AdmissionConflict)?}))
 }
 
+/// Recent exact-thread queue confirmations remain readable after physical compaction.
+#[cfg(target_os = "linux")]
+pub(super) fn compacted_scheduled(conn: &rusqlite::Connection, account: &str, chat: &str,
+    topic: Option<&str>) -> Result<Vec<OutboxItem>> {
+    let mut query = conn.prepare_cached("SELECT h.client_id FROM managed_sent_receipt h
+        JOIN account a ON a.account_id=h.account_id AND a.plugin_id=h.plugin_id AND a.created_at=h.account_created_at
+        WHERE h.account_id=?1 AND h.chat_id=?2 AND h.topic_id IS ?3 AND h.plugin_id='telegram'
+            AND json_type(h.item_json, '$.schedule_at')='integer'
+            AND NOT EXISTS(SELECT 1 FROM outbox o WHERE o.client_id=h.client_id)
+        ORDER BY h.outbox_id DESC LIMIT 128").map_err(ch_db::Error::from)?;
+    let ids = query.query_map(rusqlite::params![account, chat, topic], |row| row.get::<_, String>(0))
+        .map_err(ch_db::Error::from)?;
+    let mut items = Vec::new();
+    for id in ids {
+        if let Some(receipt) = read(conn, &id.map_err(ch_db::Error::from)?)?
+            && receipt.item.schedule_at.is_some()
+        {
+            items.push(receipt.item);
+        }
+    }
+    Ok(items)
+}
+
 #[cfg(target_os="linux")]
 pub(super) fn record(conn:&rusqlite::Connection,dispatch:i64,digest:&str,row:&OutboxRow)->Result<()> {
     let item=OutboxItem::from_row(row);
@@ -139,7 +178,7 @@ pub(super) fn record(conn:&rusqlite::Connection,dispatch:i64,digest:&str,row:&Ou
         if !exact || existing.item!=item || existing.params!=row.params {return Err(OutboxError::AdmissionConflict);}
         return Ok(());
     }
-    let snapshot=serde_json::to_string(&SentV1::capture(item))?;
+    let snapshot=serde_json::to_string(&SentSnapshot::capture(item))?;
     let count=conn.execute("INSERT INTO managed_sent_receipt(client_id,outbox_id,source_id,stage_id,birth_nonce,
         dispatch_id,dispatch_nonce,producer_nonce,account_id,plugin_id,account_created_at,chat_id,topic_id,path,
         fingerprint_json,params_json,result_ids_json,response_digest,item_json,created_at,settled_at)

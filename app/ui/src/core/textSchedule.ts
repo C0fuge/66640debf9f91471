@@ -30,24 +30,43 @@ function validScheduledOutcome(value: Record<string, unknown>) {
     && identifier(id) && !id.startsWith("local:") && !/[\ud800-\udfff]/u.test(id);
 }
 
-export function validTextAcceptance(value: unknown, thread: ThreadKey, scheduleAt?: string): value is OutboxItem {
+function validAcceptance(value: unknown, thread: ThreadKey): value is Record<string, unknown> {
   if (!object(value) || !object(value.thread)) return false;
-  return value.kind === "sendText" && identifier(value.id)
+  return identifier(value.id)
     && value.thread.accountId === thread.accountId && value.thread.chatId === thread.chatId && value.thread.topicId === thread.topicId
     && typeof value.state === "string" && ["queued", "sending", "sent", "failed", "cancelled"].includes(value.state)
-    && typeof value.outcomeUnknown === "boolean" && value.doneBytes === null && value.totalBytes === null
-    && (value.nextAttemptAt === null || value.state === "queued" && decimal(value.nextAttemptAt))
+    && typeof value.outcomeUnknown === "boolean"
+    && (value.nextAttemptAt === null || value.state === "queued" && decimal(value.nextAttemptAt));
+}
+
+export function validTextAcceptance(value: unknown, thread: ThreadKey, scheduleAt?: string): value is OutboxItem {
+  return validAcceptance(value, thread) && value.kind === "sendText" && value.doneBytes === null && value.totalBytes === null
     && (scheduleAt === undefined
       ? !Object.hasOwn(value, "scheduleAt") && !Object.hasOwn(value, "scheduledMessageId")
         && (value.echoRowKey === null || decimal(value.echoRowKey) && BigInt(value.echoRowKey) > 0n)
       : scheduledTime(scheduleAt) && value.scheduleAt === scheduleAt && value.echoRowKey === null && validScheduledOutcome(value));
 }
 
-export function scheduledTextOutboxStatus(item: OutboxItem, scope: ThreadKey) {
-  if (!Object.hasOwn(item, "scheduleAt") && !Object.hasOwn(item, "scheduledMessageId")) return null;
+const progressBytes = (value: string | null) => value === null || decimal(value) && BigInt(value) >= 0n;
+function validScheduledFileOutbox(item: OutboxItem, scheduleAt: string) {
+  const { thread, doneBytes, totalBytes, scheduledMessageId } = item;
+  return validAcceptance(item, thread) && item.kind === "sendFile" && item.scheduleAt === scheduleAt
+    && item.echoRowKey === null && !Object.hasOwn(item, "messageId") && validScheduledOutcome(item)
+    && progressBytes(doneBytes) && progressBytes(totalBytes)
+    && (doneBytes === null || totalBytes === null || BigInt(doneBytes) <= BigInt(totalBytes))
+    && (item.state !== "sent" || typeof scheduledMessageId === "string" && /^[1-9]\d{0,9}$/.test(scheduledMessageId)
+      && Number(scheduledMessageId) <= 2147483647);
+}
+
+const hasScheduleFields = (item: OutboxItem) => Object.hasOwn(item, "scheduleAt") || Object.hasOwn(item, "scheduledMessageId");
+export const isScheduledFileOutboxItem = (item: OutboxItem) => item.kind === "sendFile" && hasScheduleFields(item);
+
+export function scheduledOutboxStatus(item: OutboxItem, scope: ThreadKey) {
+  if (!hasScheduleFields(item)) return null;
   const { thread, scheduleAt } = item;
   if (thread.accountId !== scope.accountId || thread.chatId !== scope.chatId
     || scope.topicId !== null && thread.topicId !== scope.topicId
-    || !scheduledTime(scheduleAt) || !validTextAcceptance(item, thread, scheduleAt) || item.outcomeUnknown) return "unconfirmed";
+    || !scheduledTime(scheduleAt) || item.outcomeUnknown
+    || !(item.kind === "sendFile" ? validScheduledFileOutbox(item, scheduleAt) : validTextAcceptance(item, thread, scheduleAt))) return "unconfirmed";
   return item.state === "sent" ? "confirmed" : null;
 }

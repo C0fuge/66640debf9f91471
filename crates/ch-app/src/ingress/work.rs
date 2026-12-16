@@ -7,7 +7,7 @@ use std::panic::AssertUnwindSafe;
 enum Action {
     Choose(Arc<dyn OpenFileDialog>),
     NativeDrop(PathBuf, Arc<DropAuthority>),
-    Send(fs::Intent),
+    Send(fs::Intent, Option<Arc<ch_core::outbox::FileSchedule>>),
     Discard,
 }
 type Work<T> = std::result::Result<T, Problem>;
@@ -322,6 +322,22 @@ impl Service {
         if recording.is_some_and(|kind| !kind.supported(&handshake.capabilities)) {
             return Err(Failure::Unsupported);
         }
+        let schedule = if let Some(date) = intent.schedule_at {
+            if !ch_core::outbox::valid_text_schedule(date, ch_db::now_millis()) {
+                return Err(Failure::Invalid);
+            }
+            if !self.core.host().supports_file_schedule(&owner.plugin_id, &owner.account_id) {
+                return Err(Failure::Unsupported);
+            }
+            let binding = self.core.accounts().storage_binding_for(&owner.account_id).await?;
+            if binding.owner().plugin_id != owner.plugin_id || binding.owner().created_at != owner.created_at {
+                return Err(Failure::Conflict);
+            }
+            Some(self.outbox.capture_file_schedule(binding.observation(), thread.chat_id.clone(),
+                thread.topic_id.clone(), date).await.map_err(|error| Failure::from(&error))?)
+        } else {
+            None
+        };
         let mut l = lock(&self.ledger);
         if let Some(v) = existing(&l)? {
             return Ok(v);
@@ -335,7 +351,7 @@ impl Service {
         e.state = State::Verifying;
         e.intent = Some(intent.clone());
         e.problem = None;
-        Ok(self.launch(&mut l, n, owner, Action::Send(intent), Some(handshake)))
+        Ok(self.launch(&mut l, n, owner, Action::Send(intent, schedule), Some(handshake)))
     }
     pub(crate) async fn cancel(
         self: &Arc<Self>,
@@ -575,9 +591,9 @@ impl Job {
                     // may report Ready, after this actual worker drops the scan slot.
                     Ok(Some(copied))
                 }
-                Action::Send(i) => {
+                Action::Send(i, schedule) => {
                     let store=j.s.store()?;let a=j.s.fs_owner(&j.owner);
-                    j.admit(&store, &a, &i, &life, &binding).map(|()| None)
+                    j.admit(&store, &a, &i, schedule, &life, &binding).map(|()| None)
                 },
                 Action::Discard => j.discard(&life, &binding).map(|()| None),
             }
@@ -675,6 +691,7 @@ impl Job {
         store: &fs::Store,
         owner: &fs::Owner,
         i: &fs::Intent,
+        schedule: Option<Arc<ch_core::outbox::FileSchedule>>,
         life: &CancellationToken,
         binding: &ch_core::runtime::AccountStorageBinding,
     ) -> Work<()> {
@@ -700,7 +717,14 @@ impl Job {
         {
             return Err(fs::Error::Integrity.into());
         }
-        let verified: fs::Verified = stage.verify_bound(binding, limit, |_| self.check(life))?;
+        let check = || {
+            self.check(life)?;
+            if schedule.as_ref().is_some_and(|original| !original.live()) {
+                return Err(fs::Error::TargetChanged);
+            }
+            Ok(())
+        };
+        let verified: fs::Verified = stage.verify_bound(binding, limit, |_| check())?;
         if self.owner.plugin_id == "telegram" && m.format == fs::Format::Mp4
             && !i.as_file && !verified.valid_telegram_video()? {
             return Err(Problem::new("invalid_request", "invalidVideo"));
@@ -725,7 +749,7 @@ impl Job {
         // The same lock as cancel decides which side wins the hand-off.
         {
             let mut l = lock(&self.s.ledger);
-            self.check(life)?;
+            check()?;
             let e = l.entries.get_mut(&self.seq).ok_or(fs::Error::Integrity)?;
             if e.state != State::Verifying {
                 return Err(fs::Error::Cancelled.into());
@@ -755,8 +779,12 @@ impl Job {
             None
         };
         let claim=claim.into_core()?;
-        tokio::runtime::Handle::current().block_on(self.s.outbox.enqueue_managed_file_checked_for_run(claim, original_run))
-            .map_err(|_|Problem::unknown())?;
+        tokio::runtime::Handle::current().block_on(async {
+            match schedule {
+                Some(original) => self.s.outbox.enqueue_managed_file_scheduled(claim, original).await,
+                None => self.s.outbox.enqueue_managed_file_checked_for_run(claim, original_run).await,
+            }
+        }).map_err(|_| Problem::unknown())?;
         self.update(|e| {
             e.proven = true;
             e.state = State::Enqueued;

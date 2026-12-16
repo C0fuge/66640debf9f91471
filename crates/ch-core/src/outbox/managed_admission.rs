@@ -60,33 +60,34 @@ pub enum ManagedAdmissionError {
 type AdmissionResult = std::result::Result<OutboxItem, ManagedAdmissionError>;
 
 // Snapshot captured internally from existing DB rows, never supplied by a caller.
-struct Target { conversation: ch_db::ConversationRow, topic: Option<ch_db::TopicRow> }
+pub(super) struct Target { conversation: ch_db::ConversationRow, topic: Option<ch_db::TopicRow> }
 
 impl Target {
-    fn capture(conn: &rusqlite::Connection, owner: &AccountRow, request: &OutboxRequest) -> Result<Self> {
-        let conversation = ch_db::get_conversation(conn, &owner.account_id, request.chat_id())?
+    pub(super) fn capture(conn: &rusqlite::Connection, owner: &AccountRow,
+        chat: &str, topic: Option<&str>) -> Result<Self> {
+        let conversation = ch_db::get_conversation(conn, &owner.account_id, chat)?
             .ok_or(OutboxError::AdmissionConflict)?;
-        let topic = request.topic_id().map(|id| ch_db::get_topic(conn, conversation.id, id))
+        let topic = topic.map(|id| ch_db::get_topic(conn, conversation.id, id))
             .transpose()?.flatten();
         Ok(Self { conversation, topic })
     }
 
-    fn check(&self, conn: &rusqlite::Connection, observation: &AccountStorageObservation,
-        request: &OutboxRequest) -> Result<()> {
+    pub(super) fn check(&self, conn: &rusqlite::Connection, observation: &AccountStorageObservation,
+        chat: &str, topic: Option<&str>) -> Result<()> {
         observation.check(conn).map_err(|_| OutboxError::AdmissionConflict)?;
         let owner = observation.owner();
         if !ch_db::get_account(conn, &owner.account_id)?.is_some_and(|row| row.enabled) {
             return Err(OutboxError::ManagedUnavailable);
         }
         let old = &self.conversation;
-        let current = ch_db::get_conversation(conn, &owner.account_id, request.chat_id())?
+        let current = ch_db::get_conversation(conn, &owner.account_id, chat)?
             .filter(|row| row.id == old.id && row.created_at == old.created_at
                 && row.account_id == owner.account_id && row.chat_id == old.chat_id
                 && row.kind == old.kind && !row.is_gone && row.can_post != Some(false))
             .ok_or(OutboxError::AdmissionConflict)?;
-        match (&self.topic, request.topic_id()) {
+        match (&self.topic, topic) {
             (None, None) => {}
-            (Some(old), Some(id)) if old.conversation_id == current.id && &old.topic_id == id => {
+            (Some(old), Some(id)) if old.conversation_id == current.id && old.topic_id == id => {
                 if !ch_db::get_topic(conn, current.id, id)?.is_some_and(|row|
                     row.id == old.id && row.created_at == old.created_at && !row.closed && !row.is_gone)
                 { return Err(OutboxError::AdmissionConflict); }
@@ -129,6 +130,17 @@ impl Outbox {
     /// Also preserve the app's original account interval across fresh local admission.
     pub async fn enqueue_managed_file_checked_for_run(&self, claim: LiveStageClaim,
         original_run: Option<CancellationToken>) -> AdmissionResult {
+        self.enqueue_managed_file(claim, original_run, None).await
+    }
+
+    /// Admit a file only for its previously captured connected scheduling interval.
+    pub async fn enqueue_managed_file_scheduled(&self, claim: LiveStageClaim,
+        schedule: Arc<FileSchedule>) -> AdmissionResult {
+        self.enqueue_managed_file(claim, None, Some(schedule)).await
+    }
+
+    async fn enqueue_managed_file(&self, claim: LiveStageClaim, original_run: Option<CancellationToken>,
+        schedule: Option<Arc<FileSchedule>>) -> AdmissionResult {
         // Intrinsic composition identity precedes every lookup. This is not a
         // fresh run/posting/byte eligibility check that could hide an old receipt.
         let context = self.inner.managed.clone().ok_or(ManagedAdmissionError::Unavailable)?;
@@ -136,6 +148,11 @@ impl Outbox {
         let client = claim.manifest().client_id.clone();
         let request = claim.canonical_request().map_err(|_| OutboxError::AdmissionConflict)?;
         let domain = Domain::capture(&context, &observation, &claim.manifest().stage_id, &request)?;
+        let OutboxRequest::SendFile(params) = &request else { return Err(OutboxError::AdmissionConflict.into()); };
+        if match &schedule {
+            Some(original) => !original.matches(&observation, &request),
+            None => params.schedule_at.is_some(),
+        } { return Err(OutboxError::AdmissionConflict.into()); }
         // Retained receipts precede fresh service/run/rights/bytes/used-state checks.
         if let Some(item) = self.lookup_managed_receipt(&context.sources, &domain, &observation, &client, &request).await? { return Ok(item); }
         let outbox = self.clone();
@@ -143,7 +160,7 @@ impl Outbox {
         let host = context.host;
         let owned_domain = domain.clone();
         let runtime = tokio::runtime::Handle::current();
-        match context.sources.run(move || outbox.admit_managed_owned(claim, &sources, &host, owned_domain, &runtime, original_run)).await {
+        match context.sources.run(move || outbox.admit_managed_owned(claim, &sources, &host, owned_domain, &runtime, original_run, schedule)).await {
             Ok(result) => result,
             Err(managed_sources::Error::Task) => Err(ManagedAdmissionError::Unknown),
             Err(_) => {
@@ -184,7 +201,8 @@ impl Outbox {
     }
 
     fn admit_managed_owned(&self, claim: LiveStageClaim, sources: &Arc<ManagedSources>,
-        host: &HostHandle, domain: Domain, runtime: &tokio::runtime::Handle, original_run: Option<CancellationToken>) -> AdmissionResult {
+        host: &HostHandle, domain: Domain, runtime: &tokio::runtime::Handle, original_run: Option<CancellationToken>,
+        schedule: Option<Arc<FileSchedule>>) -> AdmissionResult {
         let owner = claim.owner_binding().owner().clone();
         let client = claim.manifest().client_id.clone();
         let stage = claim.manifest().stage_id.clone();
@@ -212,7 +230,7 @@ impl Outbox {
         let scope = host.file_admission_scope(&owner.plugin_id, &owner.account_id, &params, bytes);
         let target = {
             let g = self.inner.ingest();
-            Target::capture(g.db().conn(), &owner, &request)
+            Target::capture(g.db().conn(), &owner, request.chat_id(), request.topic_id().map(String::as_str))
         };
         // Preserve preparation/validation errors until AFTER exact lookup inside writer.
         let material = identity.clone().map_err(|_| OutboxError::AdmissionConflict)
@@ -228,6 +246,8 @@ impl Outbox {
         let stopped = sources.stopped();
         #[cfg(test)] self.at_managed("before-writer");
         let outbox = self.clone();
+        let pending_schedule = schedule.clone();
+        let pending_client = client.clone();
         let result = runtime.block_on(sources.proofs().with_transaction(move |full| {
             let tx = full.transaction();
             let _send=full.ingest().ordinary_send_fence().send(&owner.account_id,request.chat_id())?;
@@ -251,7 +271,10 @@ impl Outbox {
                 }
                 scope.check().map_err(|_| OutboxError::ManagedUnavailable)?;
                 domain.check_in(tx, &observation, &request)?;
-                target.check(tx, &observation, &request)?;
+                target.check(tx, &observation, request.chat_id(), request.topic_id().map(String::as_str))?;
+                if schedule.as_ref().is_some_and(|original| !original.check(tx)) {
+                    return Err(OutboxError::ManagedUnavailable);
+                }
                 if !identity.manifest().check_recording_reply(tx)? {
                     return Err(OutboxError::AdmissionConflict);
                 }
@@ -287,8 +310,22 @@ impl Outbox {
             }
             // Last DB rights/owner/run check is the admission linearization point.
             fresh()?;
+            if let Some(schedule) = &schedule {
+                let mut pending = scheduled_text::lock(&outbox.inner.scheduled_files);
+                pending.retain(|_, original| original.live());
+                if !schedule.live() || pending.len() >= scheduled_file::CAPACITY || pending.contains_key(&client) {
+                    return Err(OutboxError::ManagedUnavailable);
+                }
+                pending.insert(client, schedule.clone());
+            }
             Ok(Written { item, applied, source: Some((source, identity)) })
         }));
+        if !matches!(&result, Ok(Ok(_))) && let Some(original) = &pending_schedule {
+            let mut pending = scheduled_text::lock(&self.inner.scheduled_files);
+            if pending.get(&pending_client).is_some_and(|value| Arc::ptr_eq(value, original)) {
+                pending.remove(&pending_client);
+            }
+        }
         let written = match result {
             Ok(Ok(written)) => written,
             Ok(Err(error)) => {

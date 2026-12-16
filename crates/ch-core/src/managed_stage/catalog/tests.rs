@@ -22,8 +22,8 @@ impl Fixture {
         stage_at(&self.data, account, stage, client, phase)
     }
 }
-fn claimed() -> Phase { Phase::Claimed(Intent { caption: String::new(), as_file: false, spoiler: false, silent: false, recording_reply: None }) }
-fn consumed() -> Phase { Phase::Consumed(Intent { caption: String::new(), as_file: false, spoiler: false, silent: false, recording_reply: None }) }
+fn claimed() -> Phase { Phase::Claimed(Intent { caption: String::new(), as_file: false, spoiler: false, silent: false, schedule_at: None, recording_reply: None }) }
+fn consumed() -> Phase { Phase::Consumed(Intent { caption: String::new(), as_file: false, spoiler: false, silent: false, schedule_at: None, recording_reply: None }) }
 
 fn stage_at(data: &Path, account: &str, stage: &str, client: &str, phase: Phase) -> PathBuf {
     let uploads = data.join("accounts").join(account).join("uploads");

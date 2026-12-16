@@ -269,7 +269,7 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
     const finalResources=await resources();assert.equal(finalResources.created,finalResources.disposed);assert.equal(finalResources.unsafeRevocations,0);assert.deepEqual(await snapshot(),original);
     await checkCachedGalleryActions({page,scope,open,close,ready,screenshotDir});
     await checkCachedAudioPlaylist({page,scope,ready});
-    await checkPersistentAudio({page,scope,ready,screenshotDir});
+    await checkPersistentAudio({page,scope,ready,chooseTopic,screenshotDir});
     await files();
     assert.deepEqual(await snapshot(),original);
   }finally{

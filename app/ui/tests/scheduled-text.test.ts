@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CoreRequest, OutboxItem } from "../src/core";
 import { createClient } from "../src/core/adapters/client";
-import { scheduledTextOutboxStatus, scheduledTime, validSchedulePlan, validTextAcceptance } from "../src/core/textSchedule";
+import { scheduledOutboxStatus, scheduledTime, validSchedulePlan, validTextAcceptance } from "../src/core/textSchedule";
 import { captureScheduledDraft, changeOutbox, DraftEntry, sendDraft, sendScheduledDraft } from "../src/components/composer/drafts";
 
 const thread = { accountId:"owner", chatId:"original-chat", topicId:"topic" };
@@ -58,10 +58,10 @@ test("the decoder and outbox require the same concrete native ID before claiming
   let actual: unknown = native;
   const client = createClient(async () => ({ ok:true, value:actual }), subscribe);
   assert.deepEqual(await client.enqueueText(input), native);
-  assert.equal(scheduledTextOutboxStatus(native, thread), "confirmed");
-  assert.equal(scheduledTextOutboxStatus({ ...native, scheduledMessageId:"-73" }, thread), "confirmed");
-  assert.equal(scheduledTextOutboxStatus(initial, thread), null);
-  assert.equal(scheduledTextOutboxStatus({ ...initial, state:"failed", outcomeUnknown:true }, thread), "unconfirmed");
+  assert.equal(scheduledOutboxStatus(native, thread), "confirmed");
+  assert.equal(scheduledOutboxStatus({ ...native, scheduledMessageId:"-73" }, thread), "confirmed");
+  assert.equal(scheduledOutboxStatus(initial, thread), null);
+  assert.equal(scheduledOutboxStatus({ ...initial, state:"failed", outcomeUnknown:true }, thread), "unconfirmed");
   for (const wrong of [
     terminal,
     { ...terminal, scheduledMessageId:"local:73" },
@@ -77,10 +77,10 @@ test("the decoder and outbox require the same concrete native ID before claiming
       const failure = error as { outcomeUnknown: boolean; retrySafe: boolean };
       return failure.outcomeUnknown === true && failure.retrySafe === false;
     });
-    assert.equal(scheduledTextOutboxStatus(wrong as OutboxItem, thread), "unconfirmed");
+    assert.equal(scheduledOutboxStatus(wrong as OutboxItem, thread), "unconfirmed");
   }
-  assert.equal(scheduledTextOutboxStatus(native, { ...thread, topicId:"other-topic" }), "unconfirmed");
-  assert.equal(scheduledTextOutboxStatus(native, { ...thread, topicId:null }), "confirmed");
+  assert.equal(scheduledOutboxStatus(native, { ...thread, topicId:"other-topic" }), "unconfirmed");
+  assert.equal(scheduledOutboxStatus(native, { ...thread, topicId:null }), "confirmed");
 });
 
 test("a lost scheduled admission keeps exact draft/reply and blocks immediate, silent and scheduled replay", async () => {

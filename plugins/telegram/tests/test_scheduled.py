@@ -525,7 +525,6 @@ def test_scheduled_text_capability_does_not_enable_other_scheduled_sends(core, t
     start(core)
     base = {"account_id": "a", "chat_id": "17", "schedule_at": "2030-01-02T03:04:05Z"}
     for method, params in [
-        ("messages.send_file", {"path": str(tmp_path / "absent")}),
         ("messages.send_album", {"items": [{"path": str(tmp_path / "absent")}] * 2}),
         ("messages.forward", {"from_chat_id": "18", "to_chat_id": "17", "message_ids": ["7"]}),
         ("polls.create", {"question": "Schedule?", "options": ["Yes", "No"]}),

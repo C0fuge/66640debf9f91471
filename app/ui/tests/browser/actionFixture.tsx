@@ -1483,7 +1483,21 @@ Object.assign(window, { actionFixture: {
     publish(accountId);
   },
   changeTopic(accountId:string,id:string,title:string,closed=false){const row=topicCache.get(accountId)!.find(item=>item.thread.topicId===id)!;row.title=title;row.closed=closed;publishTopics(accountId);},
-  removeTopic(accountId:string,id:string){topicCache.set(accountId,topicCache.get(accountId)!.filter(row=>row.thread.topicId!==id));publishTopics(accountId);},
+  removeTopic(accountId: string, id: string) {
+    const topics = topicCache.get(accountId)!;
+    const index = topics.findIndex(row => row.thread.topicId === id);
+    if (index < 0) return null;
+    const [row] = topics.splice(index, 1);
+    publishTopics(accountId);
+    return { row, index };
+  },
+  restoreTopic({ row, index }: { row: TopicSummary; index: number }) {
+    const { accountId, topicId } = row.thread;
+    const topics = topicCache.get(accountId)!;
+    if (topics.some(item => item.thread.topicId === topicId)) throw Error("Synthetic topic already exists");
+    topics.splice(index, 0, row);
+    publishTopics(accountId);
+  },
   refreshParent(accountId:string){publish(accountId);},
   parentPosting(accountId:string,value:boolean|null){forumPosting.set(accountId,value);publish(accountId);},
   memberCalls:()=>memberCalls,nextMembers(mode:typeof nextMembers){nextMembers=mode;},

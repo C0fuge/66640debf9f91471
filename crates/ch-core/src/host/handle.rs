@@ -133,6 +133,17 @@ impl FileAdmissionScope {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn stable_scheduled_file_api(raw: &str) -> bool {
+    ch_protocol::ApiVersion::parse(raw).is_ok_and(|version| {
+        version.major == 1 && version.minor >= 19
+            && (version.rest.is_empty() || version.rest.strip_prefix('+').is_some_and(|build| {
+                build.split('.').all(|part| !part.is_empty()
+                    && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'))
+            }))
+    })
+}
+
 impl HostHandle {
     /// Capture the actual accepted original interval WITHOUT retaining a storage
     /// lease across the human chooser. IDs or a later current run cannot replace it.
@@ -541,6 +552,24 @@ impl HostHandle {
     /// this token permanently, even if the same account later looks identical.
     pub fn connected_account_token(&self, plugin_id: &str, account_id: &str) -> Option<CancellationToken> {
         self.0.registry.connected_account_token(plugin_id, account_id, |record| self.visible(record))
+    }
+
+    /// Single-file scheduling requires the current Telegram API and both Boolean flags.
+    #[cfg(target_os = "linux")]
+    pub fn supports_file_schedule(&self, plugin: &str, account: &str) -> bool {
+        if plugin != "telegram" || !stable_scheduled_file_api(ch_protocol::API_VERSION)
+            || self.connected_account_token(plugin, account).is_none()
+        {
+            return false;
+        }
+        let registry = self.0.registry.lock();
+        let Some(entry) = registry.get(plugin) else { return false; };
+        let PluginState::Running { api_version, capabilities, .. } = &entry.state else { return false; };
+        stable_scheduled_file_api(api_version)
+            && entry.info.manifest.as_ref().is_some_and(|manifest| manifest.api_version.as_str() == api_version.as_str())
+            && ["send.schedule", "send.schedule_file"].iter().all(|cap| {
+                matches!(capabilities.get(cap), Some(ch_protocol::Flag::Bool(true)))
+            })
     }
 
     pub(crate) fn revoke_account_run(&self, plugin_id: &str, account_id: &str) {
@@ -1184,3 +1213,14 @@ fn to_info(d: &Discovered) -> PluginInfo {
 #[cfg(all(test, target_os = "linux"))]
 #[path = "directory_tests.rs"]
 mod directory_tests;
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn scheduled_file_api_requires_a_stable_compatible_version() {
+    for version in ["1.19.0", "1.19.1+build.2", "1.20.0"] {
+        assert!(stable_scheduled_file_api(version), "{version}");
+    }
+    for version in ["1.18.9", "2.0.0", "1.19.0-rc.1", "1.20.0-dev+build", "1.19.0+", "1.19.0+bad..metadata"] {
+        assert!(!stable_scheduled_file_api(version), "{version}");
+    }
+}

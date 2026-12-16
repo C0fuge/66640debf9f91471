@@ -41,6 +41,8 @@ def managed_file(frame):
                          "filename": params.get("filename")}}
     if _source_mode == "canonical-success":
         message["id"] = "42"
+    if _source_mode == "scheduled":
+        message.update(id="42", sent_at=params["schedule_at"], is_scheduled=True)
     if _source_mode == "cycles":
         message["id"] = "remote-" + exposure[4]
         message["media"]["path"] = params["path"]
@@ -71,6 +73,9 @@ for line in sys.stdin:
             result["capabilities"]["send.file"]["source_release"] = True
         elif _source_mode and _source_mode not in ("old-peer", "old-bool-peer"):
             result["capabilities"]["send.file"]["source_release"] = "on_success"
+        if _source_mode == "scheduled":
+            result["api_version"] = "1.19.0"
+            result["capabilities"].update({"send.schedule": True, "send.schedule_file": True})
         if _source_mode == "old-peer":
             result["api_version"] = "1.1.0"
         elif _source_mode == "old-bool-peer":

@@ -32,6 +32,7 @@ pub(crate) struct NativeProducer {
     supports_silent: bool,
     supports_voice: bool,
     supports_text_schedule: bool,
+    supports_file_schedule: bool,
     supports_unread_attention: (bool, bool),
     supports_video_note: bool,
 }
@@ -47,6 +48,7 @@ impl NativeProducer {
             supports_silent: matches!(capabilities.get("send.silent"), Some(ch_protocol::Flag::Bool(true))),
             supports_voice: RecordingKind::Voice.supported(capabilities),
             supports_text_schedule: matches!(capabilities.get("send.schedule"), Some(ch_protocol::Flag::Bool(true))),
+            supports_file_schedule: matches!(capabilities.get("send.schedule_file"), Some(ch_protocol::Flag::Bool(true))),
             supports_unread_attention: (
                 matches!(capabilities.get("mentions.unread"), Some(ch_protocol::Flag::Bool(true))),
                 matches!(capabilities.get("reactions.unread"), Some(ch_protocol::Flag::Bool(true))),
@@ -55,6 +57,9 @@ impl NativeProducer {
     }
     pub(crate) fn supports_silent(&self) -> bool { self.supports_silent }
     pub(crate) fn supports_text_schedule(&self) -> bool { self.supports_text_schedule }
+    pub(crate) fn supports_file_schedule(&self) -> bool {
+        self.supports_text_schedule && self.supports_file_schedule
+    }
     pub(crate) fn supports_attention(&self, kind: crate::runtime::AttentionKind) -> bool {
         use crate::runtime::AttentionKind;
         match kind {

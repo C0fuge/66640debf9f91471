@@ -1,4 +1,4 @@
-# Contact Hub plugin API, version 1.18.0
+# Contact Hub plugin API, version 1.19.0
 
 This is the public contract between the Contact Hub core (the "host") and a
 messenger plugin. It is self-contained: with this document and the JSON Schemas in
@@ -163,6 +163,12 @@ baseline is App144/native108of129/API1.15/schema16; App148/native110of130/API1.1
 is candidate arithmetic only. No Native/Host/App/UI implementation is activated
 by this typed seam. See [ADR0077](adr/0077-original-account-sign-out.md).
 
+Version 1.19.0 adds the optional boolean `send.schedule_file` capability for
+a single scheduled attachment through `messages.send_file`. The current
+desktop uses this path only with actual Core and plugin API at least 1.19, the
+literal capability `true`, and the existing file and scheduling capabilities.
+The method registry and wire types remain unchanged.
+
 ## 1. Model and vocabulary
 
 - **Core / host**: the Contact Hub process. It spawns plugins, owns the database
@@ -315,7 +321,7 @@ this same mechanism, with no private shortcuts.
 | `id` | string, `^[a-z][a-z0-9_]{1,31}$` | yes | The platform id. Appears in `account_id`s, log names and `ext` namespaces. Immutable once published. |
 | `name` | string | yes | Human name of the platform ("Discord"). |
 | `version` | semver string | yes | The plugin's own version. |
-| `api_version` | semver string | yes | The API this plugin implements (this document: `1.18.0`). Compared by major version (§18). |
+| `api_version` | semver string | yes | The API this plugin implements (this document: `1.19.0`). Compared by major version (§18). |
 | `entry` | array of strings, ≥1 | yes | argv to spawn. `entry[0]` that starts with `./` is resolved against the plugin directory; otherwise it is looked up on `PATH`. The working directory is the plugin directory. |
 | `icon` | string | no | Path, relative to the plugin directory, of an SVG or PNG. |
 | `brand_color` | `#RRGGBB` | yes | Used for the platform badge. |
@@ -1223,6 +1229,17 @@ the send. An absent `comment_review` retains the ordinary send contract.
   `waveform?: [integer]`.
 - result: `message: Message`.
 - Progress via `transfer.progress` with this request's id; cancellable.
+
+With `send.schedule_file: true`, a supplied `schedule_at` is a concrete future
+time for one ordinary attachment. The acknowledged outgoing `Message` has the
+exact original chat and topic, `is_scheduled: true`, `sent_at` equal to the
+requested time and a positive ID from the native scheduled queue. A scheduled
+receipt never creates an ordinary History row or delivery echo. The existing
+`send.file.source_release` promise still governs source ownership. If the
+native acknowledgement cannot be proved, retain an unknown outcome without
+replay. A supported date is at least 60 seconds ahead at dispatch and excludes
+the online-only sentinel. Ordinary immediate file sends keep their existing
+behavior. Album scheduling is a separate operation.
 
 **`messages.send_album`** (`send.album`)
 - params: `account_id`, `chat_id`, `items: [{path, caption?, entities?, spoiler?,
@@ -2398,6 +2415,7 @@ conformance suite calls each one.
 | `messages.get` | `messages.get` | |
 | `send.entities` | `entities` on `messages.send`/`send_file`/`edit` | `{types: [all Entity types]}` — which entity types can be *sent* |
 | `send.schedule` | `schedule_at` | |
+| `send.schedule_file` | `schedule_at` on `messages.send_file` | Boolean 1.19 capability for the exact single-file queue receipt, used with `send.file` and `send.schedule`. |
 | `send.silent` | `silent` | |
 | `send.no_webpage` | `no_webpage` | |
 | `send.effects` | `effect_id` | |
@@ -2645,7 +2663,7 @@ the same visibility warning.
 
 ## 18. Versioning and stability
 
-- `api_version` is **semver**. This document is `1.18.0`. The core and the plugin
+- `api_version` is **semver**. This document is `1.19.0`. The core and the plugin
   each state theirs in `initialize`; they are compatible when the **major** versions
   are equal. (The amendments listed under "Changes since the first draft" were made
   before anything shipped and did not bump the version.)

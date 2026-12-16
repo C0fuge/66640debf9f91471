@@ -1,4 +1,4 @@
-"""One original round video, scheduled text, or channel comment on the pinned writer.
+"""One original round video, scheduled send, or channel comment on the pinned writer.
 
 Telethon can requeue RequestState after loss even when its waiter is cancelled.
 Tag this final through that original queue and gate its physical writer handoff.
@@ -227,6 +227,11 @@ class Writer:
         if type(request) is not SendMessageRequest or request.schedule_date is None:
             raise _unavailable()
         return await self._send(request, check_date, exact_result=True)
+
+    async def send_scheduled_file(self, request, check_file_and_date):
+        if type(request) is not SendMediaRequest or request.schedule_date is None:
+            raise _unavailable()
+        return await self._send(request, check_file_and_date, exact_result=True)
 
     async def send_comment(self, request, check_target):
         if (type(request) is not SendMessageRequest or type(request.peer) is not InputPeerChannel

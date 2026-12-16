@@ -3,10 +3,10 @@ import { useLocale } from "../i18n";
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type Ref, type RefObject } from "react";
 import type { AccountSummary,ChatSummary, ComposerProps, CoreChange, CoreClient, OutboxItem,PluginSummary } from "../core";
 import { maxVideoNoteBytes, maxVoiceBytes } from "../core/fileImport";
-import { scheduledTextOutboxStatus, scheduledTime } from "../core/textSchedule";
+import { isScheduledFileOutboxItem, scheduledOutboxStatus, scheduledTime } from "../core/textSchedule";
 import { captureScheduledDraft, changeOutbox, checkAcceptance, currentScheduledDraft, draftFor, editDraftEntities, sendDraft, sendScheduledDraft,
   supportedDraftFormatting, toggleDraftFormatting, type DraftFormatting, type ScheduledDraft } from "./composer/drafts";
-import { PlannedTextTime, ScheduleTextDialog } from "./composer/ScheduleTextDialog";
+import { PlannedSendTime, ScheduleTextDialog } from "./composer/ScheduleTextDialog";
 import { ScheduledMessagesPanel } from "./thread/ScheduledMessagesPanel";
 import { RichText } from "./thread/RichText";
 import { useSendWithCtrlEnter } from "../preferences/PreferencesProvider";
@@ -288,7 +288,7 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
       </button>
       {open && <ul className="composer-outbox-list" aria-label={t("Message outbox")}>
         {items.map(item => {
-          const schedule = scheduledTextOutboxStatus(item, thread);
+          const schedule = scheduledOutboxStatus(item, thread);
           return <li key={JSON.stringify([threadId(item.thread), item.id])}>
             <div className="composer-outbox-row">
               <span className="composer-item-label">{item.kind === "sendFile" ? t("File · ") : ""}
@@ -296,12 +296,12 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
                   : schedule === "confirmed" ? t("Scheduled for delivery") : renderNotice(stateLabel[item.state])} <small title={item.id}>{item.id}</small>
                 {thread.topicId === null && item.thread.topicId !== null && <small>{t("Topic {id}", { id: item.thread.topicId })}</small>}
               </span>
-              {(item.state === "queued" || item.state === "sending") &&
+              {(item.state === "queued" || item.state === "sending") && !isScheduledFileOutboxItem(item) &&
                 <button type="button" disabled={outboxLocked} onClick={() => updateOutbox(item, "cancel")}>{t("Cancel")}</button>}
               {item.kind === "sendText" && item.scheduleAt === undefined && item.state === "failed" && confirmItem !== item.id &&
                 <button type="button" disabled={outboxLocked || restricted} onClick={() => updateOutbox(item, "retry")}>{t("Retry")}</button>}
             </div>
-            {scheduledTime(item.scheduleAt) && <div className="composer-file-meta">{t("Scheduled for")} <PlannedTextTime scheduleAt={item.scheduleAt} /></div>}
+            {scheduledTime(item.scheduleAt) && <div className="composer-file-meta">{t("Scheduled for")} <PlannedSendTime scheduleAt={item.scheduleAt} /></div>}
             {schedule === "unconfirmed" && <div className="composer-warning">{t("Scheduling could not be confirmed for this outbox item.")}</div>}
             {uploadNotice(item, locale) && <div className="composer-file-meta">{uploadNotice(item, locale)}</div>}
             {item.kind === "sendFile" && item.outcomeUnknown && <div className="composer-warning">{t("Delivery could not be confirmed. Sending this file again could duplicate it.")}</div>}
@@ -320,7 +320,7 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
       <span>{t(draft.scheduleStatus.phase === "pending" ? "Submitting scheduled message…"
         : draft.scheduleStatus.phase === "accepted" ? "Message accepted for scheduling."
         : "The schedule request could not be confirmed. Your draft was kept.")}</span>
-      {" "}<PlannedTextTime scheduleAt={draft.scheduleStatus.scheduleAt} />
+      {" "}<PlannedSendTime scheduleAt={draft.scheduleStatus.scheduleAt} />
       {draft.scheduleStatus.phase !== "pending" && <div className="composer-file-toolbar">
         <button type="button" onClick={() => { setOpen(true); outbox.reload(); }}>{t("Check outbox")}</button>
         {canReadScheduled && <button type="button" onClick={() => setScheduleQueueOpen(true)}>{t("Open scheduled messages")}</button>}

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { earliestScheduleDelay, latestScheduledTime, validSchedulePlan } from "../../core/textSchedule";
 import { useLocale } from "../../i18n";
 import { MessagePreview } from "../../preferences/MessagePreview";
@@ -10,7 +10,7 @@ import "../thread/scheduled-messages.css";
 const minute = 60_000;
 const roundedLocalMinute = (time: number) => localScheduledTime(String(Math.ceil(time / minute) * minute)).slice(0, 16);
 
-export function PlannedTextTime({ scheduleAt }: { scheduleAt: string }) {
+export function PlannedSendTime({ scheduleAt }: { scheduleAt: string }) {
   const { locale } = useLocale();
   const result = new Date(Number(scheduleAt));
   return <time dateTime={result.toISOString()}>
@@ -18,10 +18,12 @@ export function PlannedTextTime({ scheduleAt }: { scheduleAt: string }) {
   </time>;
 }
 
-export function ScheduleTextDialog({ draft, title, enabled, close, confirm }: {
-  draft: ScheduledDraft; title: string; enabled: boolean; close: () => void; confirm: (scheduleAt: string) => void;
-}) {
-  const { t, renderNotice } = useLocale();
+interface ReviewProps {
+  title: string; enabled: boolean; close: () => void; confirm: (scheduleAt: string) => void;
+}
+
+export function ScheduleSendDialog({ label, title, enabled, close, confirm, children }: ReviewProps & { label: string; children: ReactNode }) {
+  const { t } = useLocale();
   const heading = useId(), inputId = useId(), help = useId();
   const dialog = useRef<HTMLDialogElement>(null), input = useRef<HTMLInputElement>(null);
   const [local, setLocal] = useState(() => roundedLocalMinute(Date.now() + 60 * minute));
@@ -42,7 +44,7 @@ export function ScheduleTextDialog({ draft, title, enabled, close, confirm }: {
 
   return <dialog ref={dialog} className="account-dialog scheduled-messages-panel schedule-text-dialog" aria-labelledby={heading}
     onCancel={event => { event.preventDefault(); close(); }}>
-    <header><h2 id={heading}>{t("Schedule message")}</h2></header>
+    <header><h2 id={heading}>{label}</h2></header>
     <div className="account-dialog-body">
       <p dir="auto">{title || t("Conversation")}</p>
       <div className="scheduled-message-editor">
@@ -51,16 +53,9 @@ export function ScheduleTextDialog({ draft, title, enabled, close, confirm }: {
           min={roundedLocalMinute(now + earliestScheduleDelay)} max={localScheduledTime(latestScheduledTime).slice(0, 16)}
           onChange={event => { setLocal(event.target.value); setNow(Date.now()); }} />
         <p id={help}>{t("Choose a time at least one minute ahead. The time shown uses your device time zone.")}</p>
-        {selected !== null && <p>{t("Scheduled for")} <PlannedTextTime scheduleAt={selected} /></p>}
+        {selected !== null && <p>{t("Scheduled for")} <PlannedSendTime scheduleAt={selected} /></p>}
       </div>
-      {draft.reply && <div className="composer-reply" aria-label={t("Selected reply")}>
-        <div><strong>{t("Reply to message")}</strong><div dir="auto"><MessagePreview>
-          {draft.reply.previewLabel ? renderNotice(draft.reply.previewLabel) : draft.reply.preview}
-        </MessagePreview></div></div>
-      </div>}
-      <div className="scheduled-confirmation" dir="auto"><MessagePreview>
-        <RichText text={draft.text} entities={draft.entities} />
-      </MessagePreview></div>
+      {children}
     </div>
     <footer>
       <button type="button" onClick={close}>{t("Cancel")}</button>
@@ -71,4 +66,18 @@ export function ScheduleTextDialog({ draft, title, enabled, close, confirm }: {
       }}>{t("Confirm scheduled send")}</button>
     </footer>
   </dialog>;
+}
+
+export function ScheduleTextDialog({ draft, ...review }: ReviewProps & { draft: ScheduledDraft }) {
+  const { t, renderNotice } = useLocale();
+  return <ScheduleSendDialog {...review} label={t("Schedule message")}>
+    {draft.reply && <div className="composer-reply" aria-label={t("Selected reply")}>
+      <div><strong>{t("Reply to message")}</strong><div dir="auto"><MessagePreview>
+        {draft.reply.previewLabel ? renderNotice(draft.reply.previewLabel) : draft.reply.preview}
+      </MessagePreview></div></div>
+    </div>}
+    <div className="scheduled-confirmation" dir="auto"><MessagePreview>
+      <RichText text={draft.text} entities={draft.entities} />
+    </MessagePreview></div>
+  </ScheduleSendDialog>;
 }

@@ -726,7 +726,7 @@ struct PendingOwner {
     #[cfg(target_os = "linux")]
     origin: Option<Arc<LogicalOwnerObservation>>,
     #[cfg(target_os = "linux")]
-    recording: Option<Arc<RecordingPublication>>,
+    managed: Option<Arc<ManagedPublication>>,
 }
 struct Pending {
     owner: PendingOwner,
@@ -757,6 +757,7 @@ trait FramePublication: Send + Sync {
     fn scheduled_publication(&self) -> Option<&crate::outbox::ScheduledTextFrame> {
         None
     }
+    fn scheduled_file_publication(&self) -> Option<&crate::outbox::ScheduledFileFrame> { None }
     fn unread_attention(&self) -> Option<(&crate::runtime::unread_attention::AttentionFrame, &Registry)> {
         None
     }
@@ -764,8 +765,9 @@ trait FramePublication: Send + Sync {
 }
 
 #[cfg(target_os = "linux")]
-struct RecordingPublication {
-    kind: crate::managed_stage::RecordingKind,
+struct ManagedPublication {
+    kind: Option<crate::managed_stage::RecordingKind>,
+    scheduled: Option<Arc<crate::outbox::ScheduledFileFrame>>,
     connection: std::sync::Weak<Conn>,
     producer: super::NativeProducer,
     cancel: CancellationToken,
@@ -777,31 +779,44 @@ struct RecordingPublication {
 #[cfg(target_os = "linux")]
 struct LateManagedFile {
     completion: Box<crate::outbox::ManagedCompletion>,
-    recording: Option<Arc<RecordingPublication>>,
+    managed: Option<Arc<ManagedPublication>>,
 }
 
 #[cfg(target_os = "linux")]
-impl FramePublication for RecordingPublication {
+impl FramePublication for ManagedPublication {
     fn publication_gate(&self) -> Option<&Mutex<()>> { Some(&self.publication) }
 
     fn admit(&self) -> bool {
         let Some(conn) = self.connection.upgrade() else { return false; };
+        let eligible = conn.pending().get(&self.id).is_some_and(|record| {
+            record.owner.managed.as_ref().is_some_and(|publication| std::ptr::eq(publication.as_ref(), self))
+                && !self.cancel.is_cancelled() && Instant::now() < record.deadline
+                && self.kind.is_none_or(|kind| self.producer.supports_recording(kind))
+                && (self.scheduled.is_none() || self.producer.supports_file_schedule())
+                && self.producer.same_connection(&conn.producer)
+        });
+        if !eligible { self.refuse_publication(); }
+        eligible
+    }
+
+    fn scheduled_file_publication(&self) -> Option<&crate::outbox::ScheduledFileFrame> {
+        self.scheduled.as_deref()
+    }
+
+    fn refuse_publication(&self) {
+        let Some(conn) = self.connection.upgrade() else { return; };
         let mut pending = conn.pending();
-        let Some(record) = pending.get(&self.id).filter(|record|
-            record.owner.recording.as_ref().is_some_and(|recording| std::ptr::eq(recording.as_ref(), self))
-        ) else { return false; };
-        if !self.cancel.is_cancelled() && Instant::now() < record.deadline
-            && self.producer.supports_recording(self.kind) && self.producer.same_connection(&conn.producer)
+        if !pending.get(&self.id).is_some_and(|record|
+            record.owner.managed.as_ref().is_some_and(|publication| std::ptr::eq(publication.as_ref(), self)))
         {
-            return true;
+            return;
         }
-        let original = pending.remove(&self.id).expect("same original pending recording");
+        let original = pending.remove(&self.id).expect("same original pending managed request");
         drop(pending);
         if let PendingKind::ManagedFile(completion) = original.kind {
             completion.no_wire();
         }
-        let _ = original.reply.send(Err(ErrorObject::new(ErrorCode::Cancelled, "recording frame was not published")));
-        false
+        let _ = original.reply.send(Err(ErrorObject::new(ErrorCode::Cancelled, "managed frame was not published")));
     }
 
     fn published(&self) { self.published.store(true, Ordering::Release); }
@@ -962,27 +977,27 @@ impl Conn {
     fn with_response_owner<T>(&self, id: i64,
         response: impl FnOnce(&mut HashMap<i64, Pending>, &mut HashMap<i64, LateManagedFile>) -> T,
     ) -> Option<T> {
-        let recording = {
+        let publication = {
             let pending = self.pending();
             match pending.get(&id) {
-                Some(record) => record.owner.recording.clone(),
-                None => self.late().get(&id).and_then(|record| record.recording.clone()),
+                Some(record) => record.owner.managed.clone(),
+                None => self.late().get(&id).and_then(|record| record.managed.clone()),
             }
         };
         // Same lock order as actual byte zero and timeout hand-off. A match from
         // the first lookup alone cannot grant authority over a newer entry.
-        let _publication = recording.as_ref().map(|recording| recording.publication.lock()
+        let _publication = publication.as_ref().map(|publication| publication.publication.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner));
-        if recording.as_ref().is_some_and(|recording| !recording.published.load(Ordering::Acquire)) {
+        if publication.as_ref().is_some_and(|publication| !publication.published.load(Ordering::Acquire)) {
             return None;
         }
         let mut pending = self.pending();
         let mut late = self.late();
         let current = match pending.get(&id) {
-            Some(record) => record.owner.recording.as_ref(),
-            None => late.get(&id).and_then(|record| record.recording.as_ref()),
+            Some(record) => record.owner.managed.as_ref(),
+            None => late.get(&id).and_then(|record| record.managed.as_ref()),
         };
-        let same = match (recording.as_ref(), current) {
+        let same = match (publication.as_ref(), current) {
             (None, None) => true,
             (Some(original), Some(current)) => Arc::ptr_eq(original, current),
             _ => false,
@@ -999,9 +1014,9 @@ impl Conn {
                 && let PendingKind::ManagedFile(completion) = p.kind
             {
                 completion.timeout();
-                let recording = p.owner.recording;
-                if recording.is_none() || late.len() < 4 {
-                    late.insert(id, LateManagedFile { completion, recording });
+                let publication = p.owner.managed;
+                if publication.is_none() || late.len() < 4 {
+                    late.insert(id, LateManagedFile { completion, managed: publication });
                 }
                 notify = Some(p.reply);
                 true
@@ -1022,13 +1037,13 @@ impl Conn {
 
     #[cfg(target_os = "linux")]
     async fn watch_managed_cancel(self: Arc<Self>, id: i64, cancel: CancellationToken,
-        done: oneshot::Receiver<()>, recording: Option<Arc<RecordingPublication>>) {
+        done: oneshot::Receiver<()>, publication: Option<Arc<ManagedPublication>>) {
         tokio::select! {
             _ = cancel.cancelled() => {
-                let allowed = if let Some(recording) = recording {
-                    let _publication = recording.publication.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    recording.published.load(Ordering::Acquire) && self.pending().get(&id).is_some_and(|p|
-                        p.owner.recording.as_ref().is_some_and(|current| Arc::ptr_eq(&recording, current)))
+                let allowed = if let Some(publication) = publication {
+                    let _publication = publication.publication.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    publication.published.load(Ordering::Acquire) && self.pending().get(&id).is_some_and(|p|
+                        p.owner.managed.as_ref().is_some_and(|current| Arc::ptr_eq(&publication, current)))
                 } else {
                     self.pending().contains_key(&id)
                 };
@@ -1039,22 +1054,22 @@ impl Conn {
     }
 
     #[cfg(target_os = "linux")]
-    fn expire_recordings(&self, now: Instant) {
+    fn expire_guarded_managed(&self, now: Instant) {
         let overdue = self.pending().values().filter(|p| p.deadline <= now)
-            .filter_map(|p| p.owner.recording.clone()).collect::<Vec<_>>();
-        for recording in overdue {
+            .filter_map(|p| p.owner.managed.clone()).collect::<Vec<_>>();
+        for publication in overdue {
             // Same order as writer and reader. Keep Pending locked until the
             // positively published observer is inserted in the bounded late map.
-            let _publication = recording.publication.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _publication = publication.publication.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut pending = self.pending();
-            let Some(p) = pending.remove(&recording.id) else { continue; };
-            let published = recording.published.load(Ordering::Acquire);
+            let Some(p) = pending.remove(&publication.id) else { continue; };
+            let published = publication.published.load(Ordering::Acquire);
             if let PendingKind::ManagedFile(completion) = p.kind {
                 if published {
                     completion.timeout();
                     let mut late = self.late();
                     if late.len() < 4 {
-                        late.insert(recording.id, LateManagedFile { completion, recording: Some(recording.clone()) });
+                        late.insert(publication.id, LateManagedFile { completion, managed: Some(publication.clone()) });
                     }
                 } else {
                     completion.no_wire();
@@ -1062,7 +1077,7 @@ impl Conn {
             }
             drop(pending);
             if published {
-                self.send_cancel(recording.id);
+                self.send_cancel(publication.id);
             }
             let _ = p.reply.send(Err(timeout_error(p.method)));
         }
@@ -1379,24 +1394,25 @@ impl Supervisor {
         if request_id.set(id).is_err() {
             completion.no_wire();let _=reply.send(Err(HostError::ShuttingDown));return;
         }
-        let recording = grant.params()["kind"].as_str().and_then(crate::managed_stage::RecordingKind::from_wire)
-            .map(|kind| Arc::new(RecordingPublication { kind,
-                connection: Arc::downgrade(conn), producer: permit_producer,
-                cancel: cancel.clone(), id, publication: Mutex::new(()), published: AtomicBool::new(false),
-            }));
+        let kind = grant.params()["kind"].as_str().and_then(crate::managed_stage::RecordingKind::from_wire);
+        let scheduled = grant.scheduled();
+        let publication = (kind.is_some() || scheduled.is_some()).then(|| Arc::new(ManagedPublication {
+            kind, scheduled, connection: Arc::downgrade(conn), producer: permit_producer,
+            cancel: cancel.clone(), id, publication: Mutex::new(()), published: AtomicBool::new(false),
+        }));
         let frame=match encode(&Request::new(id,"messages.send_file",grant.params())) {
             Ok(frame)=>frame,Err(error)=>{completion.no_wire();let _=reply.send(Err(HostError::Json(error)));return;}
         };
         let (tx,rx)=oneshot::channel();let (done_tx,done_rx)=oneshot::channel();
         let timeout=self.config.request_timeout("messages.send_file");
-        conn.pending().insert(id,Pending {owner:PendingOwner { recording: recording.clone(), ..Default::default() },
+        conn.pending().insert(id,Pending {owner:PendingOwner { managed: publication.clone(), ..Default::default() },
             kind:PendingKind::ManagedFile(Box::new(completion)),
             method:"messages.send_file",deadline:Instant::now()+timeout,timeout,reply:tx,_done:Some(done_tx)});
         if !grant.publish(|producer| {
             if cancel.is_cancelled() || !producer.same_connection(&conn.producer) {
                 return false;
             }
-            if let Some(gate) = &recording {
+            if let Some(gate) = &publication {
                 conn.send_owned_frame(frame, gate.clone(), gate.clone())
             } else {
                 conn.send_frame(frame)
@@ -1406,7 +1422,7 @@ impl Supervisor {
                 && let PendingKind::ManagedFile(completion)=pending.kind {completion.no_wire();}
             let _=reply.send(Err(HostError::code(ErrorCode::Internal,"managed frame was not queued")));return;
         }
-        tokio::spawn(conn.clone().watch_managed_cancel(id, cancel, done_rx, recording));
+        tokio::spawn(conn.clone().watch_managed_cancel(id, cancel, done_rx, publication));
         tokio::spawn(async move {
             let result=match rx.await {Ok(Ok(value))=>Ok(value),Ok(Err(error))=>Err(HostError::rpc(error)),Err(_)=>Err(HostError::ShuttingDown)};
             let _=reply.send(result);
@@ -2211,14 +2227,14 @@ impl Supervisor {
     fn sweep(&self, conn: &Arc<Conn>) -> Option<String> {
         let now = Instant::now();
         #[cfg(target_os = "linux")]
-        conn.expire_recordings(now);
+        conn.expire_guarded_managed(now);
         let expired: Vec<(i64, Pending)> = {
             let mut g = conn.pending();
             let ids: Vec<i64> = g
                 .iter()
                 .filter(|(_, p)| {
                     #[cfg(target_os = "linux")]
-                    if p.owner.recording.is_some() { return false; }
+                    if p.owner.managed.is_some() { return false; }
                     p.deadline <= now
                 })
                 .map(|(id, _)| *id)
@@ -2285,7 +2301,7 @@ impl Supervisor {
                     completion.timeout();
                     // Keep the exact actual observer after the ordinary RPC
                     // deadline. No re-read/re-send or replacement producer.
-                    if conn.late().len()<4 {conn.late().insert(id,LateManagedFile {completion,recording:None});}
+                    if conn.late().len()<4 {conn.late().insert(id,LateManagedFile {completion,managed:None});}
                     let _=p.reply.send(Err(timeout_error(p.method)));
                 }
                 PendingKind::Ping => {
@@ -2891,6 +2907,12 @@ async fn writer_loop<W:tokio::io::AsyncWrite+Unpin>(mut stdin: W, mut rx: mpsc::
                         return Poll::Ready(Ok(None));
                     }
                     if let Some(scheduled) = publication.scheduled_publication() {
+                        return scheduled.with_current(write).unwrap_or_else(|| {
+                            publication.refuse_publication();
+                            Poll::Ready(Ok(None))
+                        });
+                    }
+                    if let Some(scheduled) = publication.scheduled_file_publication() {
                         return scheduled.with_current(write).unwrap_or_else(|| {
                             publication.refuse_publication();
                             Poll::Ready(Ok(None))

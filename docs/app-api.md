@@ -203,10 +203,20 @@ The four operations and exact shapes are in [ADR0009](adr/0009-single-file-compo
 
 - `startFileSelection({thread,sessionId,requestKey})` captures one explicit user choice. A same-key replay returns its existing process receipt. Linux desktop uses the native portal, sharing one reservation with Save. The browser demo has no provider unless its isolated devserver starts with `--file-fixture`.
 - `listFileStages` reads up to 16 receipts for the exact thread. Supply either a current-process request key or a continuation token. Recovered durable stages have a null requestKey and the new session ID.
-- `enqueueFile({thread,sessionId,stageId,caption,asFile,spoiler})` starts verification and returns a FileStage. The literal caption is limited to 1024 Unicode scalars and 4096 UTF-8 bytes. Rust rechecks live permissions and options, verifies the immutable staged bytes, and durably claims this stage before its single initial outbox admission.
+- `enqueueFile({thread,sessionId,stageId,caption,asFile,spoiler,silent?,scheduleAt?})` starts verification and returns a FileStage. The literal caption is limited to 1024 Unicode scalars and 4096 UTF-8 bytes. Rust rechecks live permissions and options, verifies the immutable staged bytes, and durably claims this stage before its single initial outbox admission.
 - `cancelFileSelection({thread,sessionId,stageId})` requests local cancellation or explicit ready-file discard. Once admission has started, use `cancelOutbox` on an eligible retained delivery receipt. Failure to prove a ready file unreferenced retains its bytes.
 
 `Inventory.composerAccess.chooseFile` indicates native provider setup. Selection/copy, local admission and network transfer have independent states. UI receives bounded metadata and opaque identifiers. Recover a lost start through its key, then read its stage; a lost enqueue never warrants a new file send. A consumed stage with a missing outbox row still proves local admission. A recovered claim with a missing row stays admissionUnknown. Neither permits resubmission. All file mutations can return transport outcomeUnknown; list is a read.
+
+The optional `scheduleAt` is a canonical whole-second Unix millisecond string
+for one prepared Telegram photo, video or document at least 60 seconds ahead.
+The desktop exposes it only with `composerAccess.scheduleFile` and the original
+stable plugin API 1.19 or later. Schedule and silent send are separate choices.
+A verified scheduled ID produces an Outbox receipt with its original
+`scheduleAt` and a null History echo. Confirmed sources can be retired after
+the original full settlement and source closure. Exact-thread Outbox reads
+include their bounded recent receipts after retirement. Unknown outcomes
+retain the source without redispatch.
 
 Retained bytes are limited to 2 GiB/file, 4 GiB/account, 8 GiB total and 16 byte stages. The service keeps consumed and uncertain files. Reaching a byte or stage ceiling can prevent future selections until reference-safe reclamation is implemented. A process accepts 4096 selection keys, at most four owned jobs and one active copy/hash scan. Explicit discard and reads remain available at the key limit.
 

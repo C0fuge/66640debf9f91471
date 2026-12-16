@@ -44,6 +44,7 @@ tags belong to the person linked to those chats.
 | Service messages | Show typed Telegram and MAX events as separate timeline rows and use the exact latest saved event in chat previews. Open a verified pin target from its original thread. Import the legacy service details together with the original archived message. |
 | Persistent audio player | Keep a saved track playing in the app audio bar while opening a different chat or account. Pause, seek, choose another locally available track, return to its original message or close the player. The player releases revoked media when the original topic, chat or account becomes invalid. |
 | Saved photo clipboard | Copy the open saved photo as an image and open a saved attachment's original folder from the Linux desktop viewer. Keep the viewer open and reject a closed attachment session. |
+| Scheduled Telegram attachment | Explicitly review the time and caption of one prepared photo, video or document. A correlated queue receipt confirms scheduling. The message first appears in ordinary History after Telegram delivers it. |
 | Scheduled Telegram queue | Edit the time of eligible formatted and link-preview text without losing its appearance. Replace text with a plain draft after explicit review. Send now or delete an eligible queued attachment, while keeping its content read-only. Protected special or grouped entries remain visible. |
 | Silent attachment sends | Choose to send an individual prepared file or an album without sound during attachment review. An album can use the current selected reply after explicit review. Ordinary sends retain their default delivery settings. |
 | Telegram media captions | Add, edit or remove the caption of an outgoing photo, video, GIF, audio or document. Keep the original file, album membership and locally downloaded bytes. |
@@ -59,7 +60,7 @@ tags belong to the person linked to those chats.
 
 | Area | Work to verify or complete from the old UI |
 |---|---|
-| Composer and message actions | Scheduling new attachments and management of special or grouped Telegram queue entries. |
+| Composer and message actions | Scheduling new albums, recordings and expiring attachments, explicit reply routing for newly scheduled attachments, and management of special or grouped Telegram queue entries. |
 | Media | Per-chat-kind download policies. |
 | Desktop and privacy | Inline notification reply and mark-read actions. Direct-click tray icon toggling. Review passcode, activity history and cache controls against the old workflows. |
 | Installation | A standalone AppImage. |

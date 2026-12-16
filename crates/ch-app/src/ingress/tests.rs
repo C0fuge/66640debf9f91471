@@ -15,6 +15,140 @@ struct Fixture {
     thread: Thread,
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn staged_file_schedule_retires_only_confirmed_sources_and_preserves_same_id_history() {
+    for outcome in ["confirmed", "wrong-scheduled-file-date", "lose-reply"] {
+        let confirmed = outcome == "confirmed";
+        let mut capabilities = caps();
+        capabilities["send.schedule"] = json!(true);
+        capabilities["send.schedule_file"] = json!(true);
+        capabilities["send.file"]["source_release"] = json!("on_success");
+        let (f, app) = Fixture::new(capabilities).await;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while call(&app, "inventory", json!({})).await["value"]["composerAccess"]["scheduleFile"] != true {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        if !confirmed { std::fs::write(f.root.path().join(outcome), b"").unwrap(); }
+        let original = app.read(|db| {
+            let chat = ch_db::get_conversation(db.conn(), "fixture", "chat")?.unwrap();
+            let id = ch_db::insert_message(db.conn(), &ch_db::MessageRow {
+                conversation_id: chat.id, message_id: "801".into(), topic_id: Some("topic".into()),
+                direction: "out".into(), text: Some("Unrelated History message".into()),
+                sent_at: ch_db::now_millis(), ..Default::default()
+            })?;
+            Ok(ch_db::get_message_by_id(db.conn(), id)?.unwrap())
+        }).await.unwrap();
+        assert_eq!(f.start(&app, "schedule-file").await["ok"], true);
+        let ready = f.state(&app, "schedule-file", "ready").await;
+        let stage = ready["stageId"].as_str().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while {
+                let ledger = lock(&app.ingress.ledger);
+                ledger.entries[&ledger.ids[stage]].active.is_some()
+            } {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        assert_eq!(app.ingress.store().unwrap().inventory().total.slots, 1);
+        let stage_dir = app.core.host().config().upload_dir("fixture").join(stage);
+        let date = (ch_db::now_millis() / 1000 + 300) * 1000;
+        let mut request = f.enqueue(&app, stage);
+        request["scheduleAt"] = json!(date.to_string());
+        let frame = json!({"id":"schedule-file","request":request}).to_string();
+        assert!(crate::wire::valid_scheduled_text_transport_frame(&frame));
+        let duplicate = frame.replacen(r#""scheduleAt":"#, r#""schedule\u0041t":null,"scheduleAt":"#, 1);
+        assert!(!crate::wire::valid_scheduled_text_transport_frame(&duplicate));
+        let mut null_date = request.clone();
+        null_date["scheduleAt"] = Value::Null;
+        assert_eq!(call(&app, "enqueueFile", null_date).await["ok"], false);
+        let mut silent = request.clone();
+        silent["silent"] = json!(true);
+        assert_eq!(call(&app, "enqueueFile", silent).await["ok"], false);
+        assert!(f.calls().is_empty());
+        assert_eq!(call(&app, "enqueueFile", request.clone()).await["ok"], true);
+        let accepted = f.state(&app, "schedule-file", "enqueued").await;
+        let cid = accepted["outboxId"].as_str().unwrap();
+        let expected = if confirmed { OutboxState::Sent } else { OutboxState::Failed };
+        let final_item = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(item) = app.outbox.get_by_client_id(cid).unwrap()
+                    && matches!(item.state, OutboxState::Sent | OutboxState::Failed)
+                {
+                    break item;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        assert_eq!(final_item.state, expected);
+        assert_eq!(final_item.schedule_at, Some(date));
+        assert_eq!(final_item.echo_message_id, None);
+        if !confirmed {
+            assert!(final_item.result_message_ids.is_none());
+            assert_eq!(final_item.last_error.as_ref().and_then(|error| error.data.as_ref())
+                .and_then(|data| data.reason.as_deref()), Some("outcome_unknown"));
+            assert_eq!(call(&app, "retryOutbox", json!({"thread":f.thread,"id":cid})).await["ok"], false);
+        } else {
+            assert_eq!(final_item.result_message_ids, Some(vec!["801".into()]));
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let db = app.core.open_db().unwrap();
+                    let source: bool = db.conn().query_row(
+                        "SELECT EXISTS(SELECT 1 FROM managed_source WHERE client_id=?1)", [cid], |row| row.get(0),
+                    ).unwrap();
+                    drop(db);
+                    if !source && !stage_dir.exists() && app.ingress.store().unwrap().inventory().total.slots == 0 {
+                        break;
+                    }
+                    assert!(!app.core.storage_failed());
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).await.unwrap();
+            let db = app.core.open_db().unwrap();
+            assert!(ch_db::get_outbox_by_client_id(db.conn(), cid).unwrap().is_none());
+            drop(db);
+            assert_eq!(app.outbox.get_by_client_id(cid).unwrap().unwrap(), final_item);
+            let listing = call(&app, "listOutbox", json!({"thread":f.thread})).await;
+            let rows = listing["value"].as_array().unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["id"], cid);
+            assert_eq!(rows[0]["scheduleAt"], date.to_string());
+            assert_eq!(rows[0]["scheduledMessageId"], "801");
+            assert!(!listing.to_string().contains(stage_dir.to_str().unwrap()));
+            for topic in [None, Some("other-topic")] {
+                let other = json!({"accountId":"fixture","chatId":"chat","topicId":topic});
+                assert_eq!(call(&app, "listOutbox", json!({"thread":other})).await["value"], json!([]));
+            }
+            assert!(app.outbox.list_thread("another-account", "chat", Some("topic")).unwrap().is_empty());
+            assert!(app.outbox.list_thread("fixture", "another-chat", Some("topic")).unwrap().is_empty());
+        }
+        assert_eq!(call(&app, "enqueueFile", request.clone()).await["value"]["outboxId"], cid);
+        request["scheduleAt"] = json!((date + 1000).to_string());
+        assert_eq!(call(&app, "enqueueFile", request).await["error"]["code"], "conflict");
+        let calls = f.calls();
+        assert_eq!(calls.len(), 1);
+        let wire_date = ch_protocol::common::Timestamp::from_unix_millis(date).unwrap();
+        assert_eq!(calls[0]["schedule_at"], json!(wire_date));
+        assert_eq!(calls[0]["topic_id"], "topic");
+        assert_eq!(calls[0]["caption"], " literal  ");
+        let db = app.core.open_db().unwrap();
+        let (messages, history_receipts, sources): (i64, i64, i64) = db.conn().query_row(
+            "SELECT (SELECT count(*) FROM message), (SELECT count(*) FROM managed_sent_receipt),
+                    (SELECT count(*) FROM managed_source WHERE state='retained' AND settled_dispatch_id IS NULL)", [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!(messages, 1);
+        assert_eq!(ch_db::get_message_by_id(db.conn(), original.id).unwrap(), Some(original));
+        assert_eq!((history_receipts, sources), if confirmed { (1, 0) } else { (0, 1) });
+        if !confirmed {
+            assert!(stage_dir.join("bytes").exists());
+            assert_eq!(app.ingress.store().unwrap().inventory().total.slots, 1);
+        }
+        drop(db);
+        app.shutdown().await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn picker_mp4_delivers_the_reviewed_kind_and_settles_exact_native_receipt() {
     let bytes = b"\0\0\0\x10ftypmp42\0\0\0\0";
@@ -178,6 +312,7 @@ impl Fixture {
         std::fs::write(source.path().join("report.txt"), b"reviewed bytes").unwrap();
         let album = caps["send.album"]["layout"].as_str();
         let plugin = match album {
+            _ if caps["send.schedule_file"] == true => "telegram",
             Some("single_message") => "max",
             Some("grouped_messages") => "telegram",
             _ => "ingress_fixture",
@@ -186,6 +321,7 @@ impl Fixture {
         std::fs::create_dir_all(&dir).unwrap();
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ingress_plugin.py");
         let api = match plugin {
+            "telegram" if caps["send.schedule_file"] == true => "1.19.0",
             "max" => "1.18.0",
             "telegram" => "1.17.0",
             _ if caps["send.file"]["source_release"] == "on_success" => "1.2.0",
@@ -493,7 +629,7 @@ async fn claimed_before_core_and_damaged_bytes_recover_without_inserting() {
         as_file: true,
         spoiler: false,
         silent: false,
-        recording_reply: None,
+        schedule_at: None, recording_reply: None,
     };
     let claim = stage
         .verify(fs::MAX_BYTES, |_| Ok(()))

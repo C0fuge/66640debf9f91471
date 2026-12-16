@@ -2,7 +2,8 @@ import { chatWallpaperMethods, validChatWallpaper, validChatWallpaperParams, val
 import { validLocalFolders, validLocalFolderMembership, validLocalFolderPage } from "../localFolders";
 import { chatNotificationMethods, validChatNotificationParams, validChatNotificationSound, validChatNotificationView, validNotificationExceptions,
   type ChatNotificationMethod, type SetChatNotificationMode } from "../chatNotifications";
-import { fileImportMethods, validFileImportParams, validFileImportReply, validRecordingEnqueue, validRecordingOutcome, type FileImportMethod } from "../fileImport";
+import { fileImportMethods, validFileImportParams, validFileImportReply, validRecordingEnqueue, validRecordingOutcome,
+  validScheduledFileRequest, validScheduledFileOutcome, type FileImportMethod } from "../fileImport";
 import { validChatActivityChange } from "../chatActivity";
 import { validChatPreviewFields } from "../chatPreview";
 import { validChatThumbnailDescriptor, validChatThumbnailParams } from "../chatThumbnails";
@@ -210,6 +211,23 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
           throw unknown;
         }
         if (!validTextAcceptance(value, input.thread, input.scheduleAt)) throw unknown;
+        return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
+      }
+      if (name === "enqueueFile" && isObject(params) && Object.hasOwn(params, "scheduleAt")) {
+        if (!validScheduledFileRequest(params)) throw { ...failure("invalid_request"), retrySafe: false };
+        const input = structuredClone({ ...params });
+        const unknown = { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
+        let reply: unknown;
+        try { reply = await send({ method: name, params: input }); }
+        catch { throw unknown; }
+        if (!closed(reply, ["ok", "value"]) && !closed(reply, ["ok", "error"])) throw unknown;
+        let value: unknown;
+        try { value = unpack(reply, true); }
+        catch (cause) {
+          if (isObject(cause)) throw { ...cause, retrySafe: false };
+          throw unknown;
+        }
+        if (!validScheduledFileOutcome(value, input)) throw unknown;
         return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
       }
       if (name === "enqueueVoice" || name === "enqueueVideoNote") {

@@ -158,7 +158,7 @@ fn read_metadata_before_ext_projection_and_original_read_syntax() {
 }
 #[test]
 fn additive_version_capabilities_and_registry_unchanged() {
-    assert_eq!(API_VERSION, "1.18.0");
+    assert_eq!(API_VERSION, "1.19.0");
     assert_eq!(METHODS.len(), 134);
     let methods = ["chats.get", "chats.clear_history"];
     let mut caps = Capabilities::new();

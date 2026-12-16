@@ -58,7 +58,7 @@ impl OwnerBarriers {
         if state.stopped {return Err(Error::Closed);}
         let eligible=|record:&&Record|record.dispatched && !record.retiring
             && record.identity.as_ref().is_some_and(|identity|!identity.manifest().is_group_photo())
-            && record.native.as_ref().is_some_and(|native|native.current() && native.canonical().is_some())
+            && record.native.as_ref().is_some_and(|native|native.current() && native.evidence().is_some())
             && record.deferred.is_none_or(|(old,deadline)|revision.is_some_and(|current|current!=old) || std::time::Instant::now()>=deadline)
             && !record.owner.is_revoked() && !state.closing.contains_key(record.owner.namespace());
         let selected=state.records.values().filter(eligible).filter_map(|r|r.id).filter(|id|*id>after).min()
@@ -345,7 +345,7 @@ impl SourceInput {
     pub(crate) fn owner(&self) -> &AccountStorageObservation {&self.owner}
     pub(crate) fn identity(&self) -> &StageIdentity {&self.identity}
     pub(crate) fn id(&self) -> i64 {self.id}
-    pub(crate) fn publish<R>(self,publish:impl FnOnce()->R) -> Result<R,Error> {
+    pub(crate) fn with_publication<R>(&self,publish:impl FnOnce()->R) -> Result<R,Error> {
         let state=self.barriers.0.lock().unwrap_or_else(PoisonError::into_inner);
         let matches=state.records.get(&self.stage).is_some_and(|record|record.dispatched && record.native.is_none() && !record.retiring
             && record.id==Some(self.id) && record.owner==self.owner && record.identity.as_ref()==Some(&self.identity));

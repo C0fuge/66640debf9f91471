@@ -123,6 +123,7 @@ str_enum! {
         MessagesGet = "messages.get",
         SendEntities = "send.entities",
         SendSchedule = "send.schedule",
+        SendScheduleFile = "send.schedule_file",
         SendSilent = "send.silent",
         SendNoWebpage = "send.no_webpage",
         SendEffects = "send.effects",

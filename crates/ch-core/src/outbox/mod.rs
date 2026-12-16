@@ -32,6 +32,12 @@ pub use scheduled_text::TextSchedule;
 #[cfg(target_os = "linux")]
 pub(crate) use scheduled_text::ScheduledTextFrame;
 #[cfg(target_os = "linux")]
+mod scheduled_file;
+#[cfg(target_os = "linux")]
+pub use scheduled_file::FileSchedule;
+#[cfg(target_os = "linux")]
+pub(crate) use scheduled_file::ScheduledFileFrame;
+#[cfg(target_os = "linux")]
 mod managed_admission;
 #[cfg(target_os="linux")]
 mod managed_dispatch;
@@ -40,7 +46,7 @@ mod native_source_observation;
 #[cfg(target_os="linux")]
 pub(crate) mod native_canonical;
 #[cfg(target_os="linux")]
-pub(crate) use native_source_observation::NativeSourceObservation;
+pub(crate) use native_source_observation::{NativeSourceObservation, RetirementEvidence};
 #[cfg(target_os="linux")]
 pub(crate) use managed_dispatch::{ManagedPermit,Completion as ManagedCompletion};
 pub use text_admission::{TextAdmissionError, TextAdmissionLifetime, TextAdmissionTarget};
@@ -380,6 +386,7 @@ impl OutboxRequest {
                 scheduled_at: p.schedule_at,
                 ..base
             },
+            Self::SendFile(p) if p.schedule_at.is_some() => return None,
             Self::SendFile(p) => LocalEcho {
                 text: p.caption.clone(),
                 entities: p.entities.clone(),
@@ -500,7 +507,7 @@ pub struct OutboxItem {
     pub attempts: u32,
     /// When `queued` and set: not before this (unix ms).
     pub next_attempt_at: Option<Millis>,
-    /// Original scheduling date, when this is a scheduled text receipt.
+    /// Original scheduling date, when this is a scheduled send.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule_at: Option<Millis>,
     /// The last error, if any attempt failed.
@@ -531,7 +538,7 @@ impl OutboxItem {
             state: OutboxState::parse(&r.state).unwrap_or(OutboxState::Failed),
             attempts: u32::try_from(r.attempts).unwrap_or(u32::MAX),
             next_attempt_at: r.next_attempt_at,
-            schedule_at: is_scheduled_text_row(r).then_some(r.params["schedule_at"].as_str())
+            schedule_at: (is_scheduled_text_row(r) || is_scheduled_file_row(r)).then_some(r.params["schedule_at"].as_str())
                 .flatten().and_then(|date| ch_protocol::common::Timestamp::parse(date).ok())
                 .map(|date| date.unix_millis()),
             last_error: r
@@ -614,6 +621,10 @@ pub(crate) struct Inner {
     paused: Mutex<HashSet<String>>,
     #[cfg(target_os = "linux")]
     scheduled_text: Mutex<HashMap<String, Arc<ScheduledTextFrame>>>,
+    #[cfg(target_os = "linux")]
+    scheduled_files: Mutex<HashMap<String, Arc<FileSchedule>>>,
+    #[cfg(target_os = "linux")]
+    scheduled_file_settlements: Mutex<HashMap<String, std::sync::Weak<scheduled_file::SettlementActivity>>>,
     stopping: CancellationToken,
     wall_start: Millis,
     clock_start: tokio::time::Instant,
@@ -653,6 +664,14 @@ fn validate_admission_id(id: &str) -> Result<()> {
 
 pub(crate) fn is_scheduled_text_row(row: &OutboxRow) -> bool {
     row.method == "messages.send" && row.params.get("schedule_at").is_some()
+}
+
+pub(crate) fn is_scheduled_file_row(row: &OutboxRow) -> bool {
+    row.method == "messages.send_file" && row.params.get("schedule_at").is_some()
+}
+
+fn scheduled_file_id(id: &str) -> bool {
+    id.parse::<i32>().is_ok_and(|value| value > 0 && value.to_string() == id)
 }
 
 /// The concrete whole-second date understood by the scheduling connectors.
@@ -726,6 +745,10 @@ impl Outbox {
                 paused: Mutex::new(HashSet::new()),
                 #[cfg(target_os = "linux")]
                 scheduled_text: Mutex::default(),
+                #[cfg(target_os = "linux")]
+                scheduled_files: Mutex::default(),
+                #[cfg(target_os = "linux")]
+                scheduled_file_settlements: Mutex::default(),
                 stopping,
                 wall_start: now_millis(),
                 clock_start: tokio::time::Instant::now(),
@@ -930,6 +953,9 @@ impl Outbox {
         if matches!(&request, OutboxRequest::SendText(params) if params.schedule_at.is_some()) {
             return Err(OutboxError::InvalidRequest("scheduled text requires original admission".into()));
         }
+        if matches!(&request, OutboxRequest::SendFile(params) if params.schedule_at.is_some()) {
+            return Err(OutboxError::InvalidRequest("scheduled files require managed admission".into()));
+        }
         request.validate()?;
         let kind = request.kind();
         let (applied, item) = {
@@ -1093,7 +1119,7 @@ impl Outbox {
         let _send=g.ordinary_send_fence().send(&row.account_id,&row.chat_id)?;
         if managed_row(g.db().conn(), &row)? { return Err(OutboxError::ManagedUnavailable); }
         let state = OutboxState::parse(&row.state).unwrap_or(OutboxState::Failed);
-        if is_scheduled_text_row(&row) || state != OutboxState::Failed {
+        if is_scheduled_text_row(&row) || is_scheduled_file_row(&row) || state != OutboxState::Failed {
             return Err(OutboxError::WrongState {
                 id,
                 state,
@@ -1184,6 +1210,21 @@ impl Outbox {
             .iter()
             .map(OutboxItem::from_row)
             .collect())
+    }
+
+    /// Compose the thread's active items and recent compacted queue confirmations.
+    pub fn list_thread(&self, account: &str, chat: &str, topic: Option<&str>) -> Result<Vec<OutboxItem>> {
+        let g = self.inner.ingest();
+        let conn = g.db().conn();
+        let snapshot = conn.unchecked_transaction().map_err(ch_db::Error::from)?;
+        let mut items: Vec<_> = ch_db::list_outbox(&snapshot, account, None)?.iter()
+            .filter(|row| row.chat_id == chat && (row.topic_id.as_deref() == topic
+                || topic.is_none() && !is_scheduled_file_row(row)))
+            .map(OutboxItem::from_row).collect();
+        #[cfg(target_os = "linux")]
+        items.extend(sent_history::compacted_scheduled(&snapshot, account, chat, topic)?);
+        items.sort_by_key(|item| item.id);
+        Ok(items)
     }
 
     /// Record progress only for the exact in-flight wire request, plugin and account.
@@ -1390,7 +1431,7 @@ impl Inner {
     }
 
     fn adopted_id(g: &Ingest, row: &OutboxRow) -> Result<Option<Id>> {
-        if is_scheduled_text_row(row) || managed_row(g.db().conn(), row)? { return Ok(None); }
+        if is_scheduled_text_row(row) || is_scheduled_file_row(row) || managed_row(g.db().conn(), row)? { return Ok(None); }
         let Some(echo) = row.echo_message_id else {
             return Ok(None);
         };

@@ -97,7 +97,7 @@ pub(crate) async fn dispatch_frames_admitted_with_import_origin<A: Clone, F: Fut
                             return Err(io::Error::other("Invalid batch forward request").into());
                         }
                         if !valid_scheduled_text_transport_frame(&data) {
-                            return Err(io::Error::other("Invalid scheduled text request").into());
+                            return Err(io::Error::other("Invalid scheduled send request").into());
                         }
                         if !valid_unread_attention_transport_frame(&data) {
                             return Err(io::Error::other("Invalid unread attention request").into());
@@ -134,7 +134,7 @@ pub(crate) async fn dispatch_frames_admitted_with_import_origin<A: Clone, F: Fut
                         if frame.id.is_empty() || frame.id.len()>128 || active.len()>=16 || !active.insert(frame.id.clone()){admit("",Some(&admission));break;}
                         let mutation = sound_mutation || wallpaper_mutation || matches!(frame.request["method"].as_str(), Some("sendChannelComment" | "markUnreadAttentionRead" | "forwardMessage" | "forwardMessageToChats" | "setGhostMode" | "setAccountPrivacy" | "setAccountTwoFactor" | "signOutAccount" | "setChatFolderRules" | "reorderPinnedChats" | "leaveChat" | "updateOwnProfile" | "enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "startGroupPhotoSelection" | "cancelGroupPhotoSelection" | "discardGroupPhotoSelection" | "cancelFileSelection" | "enqueueFile" | "enqueueVoice" | "enqueueVideoNote" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
                         let nonretryable = sound_mutation || wallpaper_mutation || matches!(frame.request["method"].as_str(), Some("sendChannelComment" | "markUnreadAttentionRead" | "forwardMessage" | "forwardMessageToChats" | "enqueueVoice" | "enqueueVideoNote" | "setAccountPrivacy" | "setAccountTwoFactor" | "signOutAccount" | "setChatFolderRules" | "reorderPinnedChats" | "leaveChat" | "updateOwnProfile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"))
-                            || frame.request["method"] == "enqueueText"
+                            || matches!(frame.request["method"].as_str(), Some("enqueueText" | "enqueueFile"))
                                 && frame.request["params"].get("scheduleAt").is_some();
                         let joining=frame.request["method"]=="joinGroupByLink";
                         let creation=frame.request["method"]=="createGroup";

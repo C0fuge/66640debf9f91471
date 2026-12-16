@@ -796,6 +796,22 @@ fn envelope_method_names_include_the_v1_vendor_namespace() {
 }
 
 #[test]
+fn scheduled_file_capability_is_known_and_boolean() {
+    let schema = Schemas::load();
+    let validator = schema.validator("capabilities.json#/$defs/Capabilities");
+    assert_eq!(
+        CapabilityKey::from("send.schedule_file"),
+        CapabilityKey::SendScheduleFile
+    );
+    for value in [json!(false), json!(true)] {
+        assert!(validator.is_valid(&json!({"send.schedule_file": value})));
+    }
+    for value in [json!(null), json!(1), json!({})] {
+        assert!(!validator.is_valid(&json!({"send.schedule_file": value})));
+    }
+}
+
+#[test]
 fn source_release_schema_is_open_but_does_not_accept_malformed_known_shapes() {
     let validator = Schemas::load().validator("capabilities.json#/$defs/Capabilities");
     for value in [

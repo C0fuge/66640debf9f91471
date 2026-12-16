@@ -764,6 +764,7 @@ export const featureMessages = {
   "Scheduled messages": {en:"Scheduled messages",ru:"Отложенные сообщения"},
   "Whole-chat scheduled queue, including all topics.": {en:"Whole-chat scheduled queue, including all topics.",ru:"Очередь всего чата, включая все темы."},
   "Schedule message": { en: "Schedule message", ru: "Запланировать сообщение" },
+  "Schedule file": { en: "Schedule file", ru: "Запланировать отправку файла" },
   "Confirm scheduled send": { en: "Confirm scheduled send", ru: "Подтвердить отложенную отправку" },
   "Scheduled for": { en: "Scheduled for", ru: "Время отправки" },
   "Scheduled for delivery": { en: "Scheduled for delivery", ru: "Запланировано" },

@@ -38,6 +38,7 @@ try {
   assert.equal(await page.getByRole("button", { name: "Retry", exact: true }).count(), 0, "failed files have no retry control");
   await page.evaluate(() => window.fileFixture.ready("Alpha"));
   await files().getByLabel("File caption", { exact: true }).fill(" literal file caption ");
+  assert.equal(await files().getByRole("button", { name: "Schedule file", exact: true }).count(), 0);
   await files().getByRole("checkbox", { name: "Send without sound", exact: true }).check();
   assert.equal(await count("enqueueFile"), 0, "review and options are local only");
   assert.equal(await files().locator("report").count(), 0, "filename remains escaped text");
@@ -61,6 +62,7 @@ try {
   await files().getByText("Added to outbox. Delivery record unavailable.", { exact: true }).waitFor();
   assert.equal(await count("enqueueFile"), 2);
   assert.equal(await page.evaluate(() => "silent" in window.fileFixture.requests().filter(r => r.method === "enqueueFile").at(-1).params), false);
+  assert.equal(await page.evaluate(() => "scheduleAt" in window.fileFixture.requests().filter(r => r.method === "enqueueFile").at(-1).params), false);
   await chooseChat("Beta"); await page.evaluate(() => window.fileFixture.hold());
   await page.getByRole("button", { name: "Choose file", exact: true }).click();
   await chooseChat("Alpha"); await page.evaluate(() => window.fileFixture.release());
@@ -116,6 +118,100 @@ try {
   await page.getByRole("heading", { name: "Storage is unavailable", exact: true }).waitFor();
   assert.equal(await page.getByRole("button").count(), 0, "late window uses the storage failure reply without an event");
   assert.equal(await count("enqueueFile"), 0);
+
+  await page.goto(new URL("?scheduleFile&silentFile", server.resolvedUrls.local[0]).href);
+  await chooseChat("Alpha");
+  const message = page.getByLabel("Message", { exact: true });
+  await message.fill("Separate text draft");
+  const prepare = async () => {
+    await page.getByRole("button", { name: "Choose file", exact: true }).click();
+    await files().getByText("Copying file…", { exact: true }).waitFor();
+    await page.evaluate(() => window.fileFixture.ready("Alpha"));
+    return files().locator(".composer-file-stage").filter({ hasText: "Ready to send" });
+  };
+  const stage = await prepare();
+  const schedule = stage.getByRole("button", { name: "Schedule file", exact: true });
+  const review = page.getByRole("dialog", { name: "Schedule file", exact: true });
+  const confirm = review.getByRole("button", { name: "Confirm scheduled send", exact: true });
+  const dateInput = review.getByLabel("Planned local date and time");
+  const planned = await page.evaluate(() => {
+    const time = new Date(Math.floor((Date.now() + 3600000) / 60000) * 60000);
+    const pad = number => String(number).padStart(2, "0");
+    return { local: `${time.getFullYear()}-${pad(time.getMonth() + 1)}-${pad(time.getDate())}T${pad(time.getHours())}:${pad(time.getMinutes())}`,
+      unix: String(time.getTime()), iso: time.toISOString() };
+  });
+  const caption = "  <literal attachment caption> 😀  ";
+  await stage.getByRole("checkbox", { name: "Add to album" }).check();
+  assert.equal(await schedule.count(), 0);
+  await stage.getByRole("checkbox", { name: "Add to album" }).uncheck();
+  await stage.getByRole("checkbox", { name: "Send without sound" }).check();
+  assert.equal(await schedule.isDisabled(), true);
+  await stage.getByRole("checkbox", { name: "Send without sound" }).uncheck();
+  await stage.getByLabel("File caption").fill(caption);
+  await stage.getByRole("checkbox", { name: "Send as file" }).check();
+  await stage.getByRole("checkbox", { name: "Spoiler" }).check();
+  await schedule.click();
+  await review.waitFor();
+  assert.equal(await dateInput.evaluate(input => input === document.activeElement), true);
+  await dateInput.fill("2000-01-01T10:00");
+  assert.equal(await confirm.isDisabled(), true);
+  await review.getByRole("button", { name: "Cancel", exact: true }).click();
+  await review.waitFor({ state: "hidden" });
+  assert.equal(await count("enqueueFile"), 0);
+  await schedule.click();
+  await dateInput.fill(planned.local);
+  await page.evaluate(() => window.fileFixture.cycleFileAccount("Beta"));
+  assert.equal(await review.isVisible(), true);
+  // Both lifecycle events arrive before the first refreshed snapshot can observe the disconnect.
+  await page.evaluate(() => window.fileFixture.cycleFileAccount("Alpha"));
+  await review.waitFor({ state: "hidden" });
+  assert.equal(await count("enqueueFile"), 0);
+  assert.equal(await stage.getByLabel("File caption").inputValue(), caption);
+  await schedule.click();
+  await dateInput.fill(planned.local);
+  assert.equal(await review.locator("time").getAttribute("datetime"), planned.iso);
+  const preview = review.locator(".scheduled-confirmation");
+  assert.equal(await preview.locator("strong").textContent(), "<report>.png");
+  assert.equal(await preview.locator("p").nth(1).textContent(), caption);
+  assert.match(await preview.textContent(), /Send as file.*Spoiler/);
+  await confirm.evaluate(button => button.click());
+  assert.equal(await count("enqueueFile"), 0, "a programmatic confirmation cannot schedule a file");
+  await snapshot("scheduled-file-review.png");
+  await confirm.click();
+  await files().getByText("Checking saved file…", { exact: true }).waitFor();
+  const sent = await page.evaluate(() => window.fileFixture.requests().filter(request => request.method === "enqueueFile"));
+  const original = await page.evaluate(() => window.fileFixture.requests().find(request => request.method === "startFileSelection").params);
+  assert.deepEqual(sent, [{ method: "enqueueFile", params: { thread: original.thread, sessionId: original.sessionId,
+    stageId: "3".padStart(32, "0"), caption, asFile: true, spoiler: true, scheduleAt: planned.unix } }]);
+  assert.equal(await files().locator("time").getAttribute("datetime"), planned.iso);
+  await page.evaluate(() => window.fileFixture.advanceFileSchedule("queued"));
+  await page.getByRole("button").filter({ hasText: /^Outbox/ }).click();
+  const outbox = page.getByLabel("Message outbox", { exact: true });
+  const scheduledRow = outbox.locator("li").filter({ has: page.locator("time") });
+  await scheduledRow.getByText(/File · Queued/).waitFor();
+  assert.equal(await scheduledRow.getByRole("button", { name: "Cancel", exact: true }).count(), 0);
+  assert.equal(await outbox.getByRole("button", { name: "Cancel", exact: true }).count(), 1, "ordinary outbox cancel remains available");
+  await page.evaluate(() => window.fileFixture.advanceFileSchedule("sending"));
+  await scheduledRow.getByText(/File · Sending/).waitFor();
+  assert.equal(await scheduledRow.getByRole("button", { name: "Cancel", exact: true }).count(), 0);
+  await page.evaluate(() => window.fileFixture.advanceFileSchedule("sent"));
+  await outbox.getByText(/Scheduled for delivery/).waitFor();
+  assert.equal(await outbox.locator("time").getAttribute("datetime"), planned.iso);
+  assert.equal(await outbox.getByRole("button", { name: "Retry", exact: true }).count(), 0);
+  assert.equal(await message.inputValue(), "Separate text draft");
+
+  const unknown = await prepare();
+  await unknown.getByLabel("File caption").fill("Keep this file caption");
+  await page.evaluate(() => window.fileFixture.loseFileSchedule());
+  await unknown.getByRole("button", { name: "Schedule file", exact: true }).click();
+  await dateInput.fill(planned.local);
+  await confirm.click();
+  await unknown.getByText(/The send request could not be confirmed/).waitFor();
+  assert.equal(await unknown.getByLabel("File caption").inputValue(), "Keep this file caption");
+  assert.equal(await unknown.getByRole("button", { name: "Send file", exact: true }).isDisabled(), true);
+  assert.equal(await unknown.getByRole("button", { name: "Schedule file", exact: true }).isDisabled(), true);
+  await files().getByRole("button", { name: "Reload file status", exact: true }).click();
+  assert.equal(await count("enqueueFile"), 2);
   assert.deepEqual(errors, []);
   console.log("File composer passed Chromium checks.");
 } finally { await browser?.close(); await server.close(); }

@@ -626,8 +626,8 @@ async fn original_recording_responses_and_cancellation_require_actual_byte_zero(
         let completion = crate::outbox::ManagedCompletion::for_recording_transport_test(&core, producer.clone(), kind);
         let id = 61;
         let cancel = CancellationToken::new();
-        let gate = Arc::new(RecordingPublication {
-            kind,
+        let gate = Arc::new(ManagedPublication {
+            kind: Some(kind), scheduled: None,
             id, producer, cancel: cancel.clone(), connection: Arc::downgrade(&conn),
             publication: Mutex::new(()), published: AtomicBool::new(false),
         });
@@ -635,7 +635,7 @@ async fn original_recording_responses_and_cancellation_require_actual_byte_zero(
         let (done, done_rx) = oneshot::channel();
         let deadline = Instant::now() + Duration::from_secs(8);
         conn.pending().insert(id, Pending {
-            owner: PendingOwner { recording: Some(gate.clone()), ..Default::default() },
+            owner: PendingOwner { managed: Some(gate.clone()), ..Default::default() },
             kind: PendingKind::ManagedFile(Box::new(completion)),
             method: "messages.send_file", deadline, timeout: Duration::from_secs(8), reply, _done: Some(done),
         });
@@ -665,7 +665,7 @@ async fn original_recording_responses_and_cancellation_require_actual_byte_zero(
         assert!(conn.pending().contains_key(&id) && !conn.late().contains_key(&id), "{mode}");
 
         if mode == "timeout" {
-            conn.expire_recordings(deadline);
+            conn.expire_guarded_managed(deadline);
             peer.write_all(&success).await.unwrap();
             reader_checkpoint(&conn, &mut peer, deadline).await;
         } else if mode == "cancel" {
@@ -686,7 +686,7 @@ async fn original_recording_responses_and_cancellation_require_actual_byte_zero(
             peer.write_all(malformed).await.unwrap();
             reader_checkpoint(&conn, &mut peer, deadline).await;
             assert!(response.try_recv().unwrap().is_err());
-            assert!(conn.late().get(&id).and_then(|late| late.recording.as_ref())
+            assert!(conn.late().get(&id).and_then(|late| late.managed.as_ref())
                 .is_some_and(|original| Arc::ptr_eq(original, &gate)));
             peer.write_all(&success).await.unwrap();
             reader_checkpoint(&conn, &mut peer, deadline).await;

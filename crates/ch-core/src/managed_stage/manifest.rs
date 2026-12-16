@@ -39,6 +39,8 @@ pub struct Intent {
     pub spoiler: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub silent: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule_at: Option<ch_protocol::common::Timestamp>,
     #[serde(default, rename = "voice_reply", skip_serializing_if = "Option::is_none")]
     pub recording_reply: Option<RecordingReply>,
 }
@@ -78,7 +80,9 @@ impl RecordingReply {
 }
 impl Intent {
     pub fn check(&self) -> Result<()> {
-        if self.caption.len() > 4096 || self.caption.chars().count() > 1024 {
+        if self.caption.len() > 4096 || self.caption.chars().count() > 1024
+            || self.schedule_at.is_some_and(|date| self.silent || self.recording_reply.is_some()
+                || !crate::outbox::valid_text_schedule(date, 0)) {
             Err(Error::Integrity)
         } else {
             Ok(())
@@ -344,11 +348,13 @@ impl Manifest {
         intent.check()?;
         if self.recording_kind().is_some() {
             if !intent.caption.is_empty() || intent.as_file || intent.spoiler || intent.silent
+                || intent.schedule_at.is_some()
                 || intent.recording_reply.as_ref().is_some_and(|r| !r.bounded())
             {
                 return Err(Error::Integrity);
             }
-        } else if intent.recording_reply.is_some() {
+        } else if intent.recording_reply.is_some()
+            || intent.schedule_at.is_some() && self.scope.plugin != "telegram" {
             return Err(Error::Integrity);
         }
         Ok(())
@@ -411,7 +417,7 @@ mod tests {
 
     #[test]
     fn v1_phase_and_nullable_topic_wire_shape_is_unchanged() {
-        let intent = Intent { caption: " literal ".into(), as_file: true, spoiler: false, silent: false, recording_reply: None };
+        let intent = Intent { caption: " literal ".into(), as_file: true, spoiler: false, silent: false, schedule_at: None, recording_reply: None };
         assert_eq!(serde_json::to_value(Phase::Ready).unwrap(), json!("ready"));
         assert_eq!(serde_json::to_value(Phase::Claimed(intent.clone())).unwrap(),
             json!({"claimed":{"caption":" literal ","as_file":true,"spoiler":false}}));
