@@ -1,0 +1,71 @@
+name: Linux AppImage
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Passing Verify run for this exact commit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build-and-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      TARGET_RUN: ${{ inputs.run_id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check packaging sources
+        run: python3 -m unittest discover -s tools/app -p 'test_*.py'
+      - name: Collect exact Verify evidence and original Rust artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET_RUN" =~ ^[1-9][0-9]*$ ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TARGET_RUN" |
+            jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+              .name == "Verify" and .head_sha == $sha and .head_repository.full_name == $repo
+              and .status == "completed" and .conclusion == "success"' >/dev/null
+          python3 tools/verification/cloud_report.py --repo "$GITHUB_REPOSITORY" \
+            --run "$TARGET_RUN" --out "$RUNNER_TEMP/appimage-evidence"
+          artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TARGET_RUN/artifacts?per_page=100" |
+            jq -er --arg name "ci-rust-$GITHUB_SHA" '
+              [.artifacts[] | select(.name == $name and (.expired | not))]
+              | select(length == 1) | .[0].id')
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > "$RUNNER_TEMP/appimage-rust.zip"
+      - name: Install Linux desktop and smoke test libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus-x11 gnome-keyring libglib2.0-bin \
+            libgtk-3-0t64 libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libxdo3 \
+            squashfs-tools xauth xdotool xvfb
+      - name: Assemble from verified binaries and locked plugins
+        run: |
+          mkdir "$RUNNER_TEMP/appimage-output"
+          python3 tools/app/package_appimage.py --source "$GITHUB_WORKSPACE" \
+            --report "$RUNNER_TEMP/appimage-evidence/report.json" \
+            --rust-artifact "$RUNNER_TEMP/appimage-rust.zip" \
+            --output "$RUNNER_TEMP/appimage-output/ContactHub-x86_64.AppImage"
+      - name: Smoke the actual AppImage with an offline disposable profile
+        run: |
+          sudo unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --init-groups -- \
+            /usr/bin/timeout --kill-after=5s 110s /bin/bash tools/app/appimage/smoke.sh \
+            "$RUNNER_TEMP/appimage-output/ContactHub-x86_64.AppImage" \
+            "$RUNNER_TEMP/appimage-evidence/report.json" "$RUNNER_TEMP/appimage-rust.zip"
+          cd "$RUNNER_TEMP/appimage-output"
+          sha256sum ContactHub-x86_64.AppImage | tee ContactHub-x86_64.AppImage.sha256 >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: contact-hub-appimage-${{ github.sha }}
+          path: ${{ runner.temp }}/appimage-output/
+          if-no-files-found: error
+          retention-days: 7

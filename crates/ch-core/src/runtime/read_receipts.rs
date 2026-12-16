@@ -13,7 +13,7 @@ use ch_protocol::{
 use rusqlite::Connection;
 use tokio_util::sync::CancellationToken;
 
-use super::{AccountStorageObservation, Core};
+use super::{AccountStorageObservation, Core, NotificationActionEpoch, NotificationActionGuard};
 use crate::{history::ChatKey, ingest::Ingest};
 
 /// Failure of the original explicit read.
@@ -52,12 +52,14 @@ struct Frontier {
 #[derive(Clone)]
 struct Original {
     owner: AccountStorageObservation,
+    me_user_id: Option<String>,
     thread: ChatKey,
     generation: HistoryGeneration,
     row_id: i64,
     row_birth: i64,
     row_time: i64,
     message_id: String,
+    require_ordinary: bool,
 }
 
 impl Original {
@@ -84,7 +86,7 @@ impl Original {
             return Ok(None);
         }
         if !ch_db::get_account(conn, &self.thread.account_id)?
-            .is_some_and(|row| row.enabled && row.me_user_id == self.owner.owner().me_user_id)
+            .is_some_and(|row| row.enabled && row.me_user_id == self.me_user_id)
         {
             return Ok(None);
         }
@@ -94,6 +96,7 @@ impl Original {
                 && row.sent_at == self.row_time
                 && row.topic_id == self.thread.topic_id
                 && incoming_receipt_anchor(row)
+                && (!self.require_ordinary || row.action.is_none())
         }) else {
             return Ok(None);
         };
@@ -173,6 +176,7 @@ pub struct ReadObservation {
     run: CancellationToken,
     caps: Arc<Capabilities>,
     scope: super::incoming_read::ReadScopeStamps,
+    notification_epoch: Option<NotificationActionEpoch>,
 }
 
 impl ReadObservation {
@@ -184,6 +188,19 @@ impl ReadObservation {
     /// Original chat and topic identity independent of the current anchor.
     pub fn scope_identity(&self) -> &str {
         &self.scope.identity
+    }
+
+    fn current(&self) -> bool {
+        !self.run.is_cancelled()
+            && !self.original.owner.is_revoked()
+            && self.notification_epoch.as_ref().is_none_or(NotificationActionEpoch::current)
+    }
+
+    fn enter(&self) -> Option<Option<NotificationActionGuard<'_>>> {
+        match &self.notification_epoch {
+            Some(epoch) => Some(Some(epoch.enter()?)),
+            None => Some(None),
+        }
     }
 }
 
@@ -225,9 +242,7 @@ impl ReadFrame {
     }
 
     pub(crate) fn matches_run(&self, caps: &Arc<Capabilities>) -> bool {
-        !self.observed.run.is_cancelled()
-            && !self.observed.original.owner.is_revoked()
-            && Arc::ptr_eq(&self.observed.caps, caps)
+        self.observed.current() && Arc::ptr_eq(&self.observed.caps, caps)
     }
 
     pub(crate) fn with_frontier<T>(&self, publish: impl FnOnce() -> T) -> Option<T> {
@@ -235,8 +250,7 @@ impl ReadFrame {
         let ingest = self.ingest.try_lock().ok()?;
         let conn = ingest.db().conn();
         let snapshot = conn.unchecked_transaction().ok()?;
-        if self.observed.run.is_cancelled()
-            || self
+        if self
                 .observed
                 .original
                 .snapshot(&snapshot)
@@ -247,7 +261,8 @@ impl ReadFrame {
         {
             return None;
         }
-        Some(publish())
+        let _publication = self.observed.enter()?;
+        self.observed.current().then(publish)
     }
 
     pub(crate) fn note_publication(&self) {
@@ -255,7 +270,8 @@ impl ReadFrame {
     }
 
     pub(crate) fn note_ghost_local(&self) -> bool {
-        self.disposition.set(Disposition::GhostLocal).is_ok()
+        self.observed.notification_epoch.is_none()
+            && self.disposition.set(Disposition::GhostLocal).is_ok()
     }
 
     pub(crate) fn matches_inbox_echo(&self, event: &ReadInboxEvent) -> bool {
@@ -324,29 +340,28 @@ impl ReadFrame {
         }
     }
 
-    fn check_commit(&self, conn: &Connection) -> bool {
-        if self.observed.run.is_cancelled() || self.observed.original.owner.is_revoked() {
-            return false;
-        }
-        let Some(current) = self.observed.original.snapshot(conn).ok().flatten() else {
-            return false;
-        };
+    fn check_commit(&self, conn: &Connection) -> Option<Option<NotificationActionGuard<'_>>> {
+        let current = self.observed.original.snapshot(conn).ok().flatten()?;
         if current.parent_forum != self.observed.frontier.parent_forum
             || current.topic_scope != self.observed.frontier.topic_scope
         {
-            return false;
+            return None;
         }
-        if self.disposition.get() == Some(&Disposition::NativePublished) && self.plugin() == "max" {
-            return self.inbox_echo.load(Ordering::Acquire) == ZERO_ECHO
-                && current == self.observed.frontier;
-        }
-        current == self.observed.frontier
+        let valid = if self.disposition.get() == Some(&Disposition::NativePublished) && self.plugin() == "max" {
+            self.inbox_echo.load(Ordering::Acquire) == ZERO_ECHO
+                && current == self.observed.frontier
+        } else {
+            current == self.observed.frontier
             // Some connectors send their genuine matching read.inbox update
             // before replying. Only accept that exact, fully read frontier.
             || (current.last_message_at == self.observed.frontier.last_message_at
                 && current.watermark.as_deref() == Some(&self.observed.original.message_id)
                 && current.count == 0
                 && current.marked_unread != Some(true))
+        };
+        if !valid { return None; }
+        let commit = self.observed.enter()?;
+        self.observed.current().then_some(commit)
     }
 }
 
@@ -383,6 +398,7 @@ impl Core {
             .connected_account_token(plugin, &thread.account_id)
             .ok_or(MarkReadError::Unavailable)?;
         let original = Original {
+            me_user_id: owner.owner().me_user_id.clone(),
             owner,
             thread,
             generation,
@@ -390,6 +406,7 @@ impl Core {
             row_birth: row.created_at,
             row_time: row.sent_at,
             message_id: row.message_id.clone(),
+            require_ordinary: false,
         };
         let capture = original.clone();
         let (frontier, scope) = self
@@ -419,14 +436,72 @@ impl Core {
             run,
             caps,
             scope,
+            notification_epoch: None,
         })
+    }
+
+    /// Observe the exact committed popup target from its original native run.
+    /// The caller's final gate is checked at first publication and local commit.
+    pub async fn observe_notification_read(
+        &self,
+        target: super::IncomingReadTarget,
+        epoch: NotificationActionEpoch,
+    ) -> Result<ReadObservation, MarkReadError> {
+        let (owner, generation, run, me_user_id) = target.notification_scope();
+        let (owner, generation, run, me_user_id) =
+            (owner.clone(), generation.clone(), run.clone(), me_user_id.map(str::to_owned));
+        let plugin = &owner.owner().plugin_id;
+        if target.thread().topic_id.is_some() && plugin != "telegram" {
+            return Err(MarkReadError::Unsupported);
+        }
+        let caps = self.host().plugin_state(plugin)
+            .and_then(|state| state.capabilities().cloned())
+            .ok_or(MarkReadError::Unavailable)?;
+        if caps.get("read_receipts") != Some(&Flag::Bool(true)) {
+            return Err(MarkReadError::Unsupported);
+        }
+        let (original, frontier, scope) = self.ingest().with_ingest(move |ingest| {
+            let read = ingest.db().conn().unchecked_transaction()?;
+            if !target.notification_current(&read) {
+                return Ok::<_, ch_db::Error>(None);
+            }
+            let Some(row) = ch_db::get_message_by_id(&read, target.row_key())? else {
+                return Ok(None);
+            };
+            let original = Original {
+                owner, me_user_id,
+                thread: target.thread().clone(),
+                generation,
+                row_id: row.id,
+                row_birth: row.created_at,
+                row_time: row.sent_at,
+                message_id: row.message_id,
+                require_ordinary: true,
+            };
+            Ok(original.snapshot_and_observe(&read, |chat, row, frontier| {
+                let owner = original.owner.owner();
+                let mut identity = owner.clone();
+                identity.me_user_id.clone_from(&original.me_user_id);
+                super::incoming_read::scope_stamps(
+                    &identity, chat, &original.generation, frontier.topic_scope, row,
+                )
+            })?.filter(|(_, scope)| scope.revision == target.scope_revision())
+                .map(|(frontier, scope)| (original, frontier, scope)))
+        }).await.map_err(|_| MarkReadError::Unavailable)?
+            .map_err(|_| MarkReadError::Unavailable)?
+            .ok_or(MarkReadError::Conflict)?;
+        let observed = ReadObservation {
+            original, frontier, run, caps, scope,
+            notification_epoch: Some(epoch.bind_storage(self.managed_proofs().notification_failure_epoch())),
+        };
+        observed.current().then_some(observed).ok_or(MarkReadError::Conflict)
     }
 
     pub(crate) async fn original_read_frame(
         &self,
         observed: ReadObservation,
     ) -> Result<Arc<ReadFrame>, MarkReadError> {
-        if observed.run.is_cancelled() {
+        if !observed.current() {
             return Err(MarkReadError::Conflict);
         }
         let binding = self

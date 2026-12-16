@@ -1,3 +1,5 @@
+import { AppLockButton } from "../components/AppLock";
+import { lockSupport } from "../core/appLock";
 import { NotificationExceptionsDialog } from "../components/notifications/NotificationExceptionsDialog";
 import { SettingsSearch } from "./SettingsSearch";
 import { settingAnchor, type SettingTarget } from "./settingsSearch";
@@ -31,6 +33,7 @@ export function AppSettings({client}: {client?: CoreClient} = {}){const {state}=
 function PreferencesDialog({client}: {client?: CoreClient}){
   const {store,state,system}=useAppPreferences(),{t,renderNotice}=useLocale();const dialog=useRef<HTMLDialogElement>(null),heading=useId();
   const trayAvailable = !!client?.escapeToTray;
+  const passcodeAvailable = !!client && lockSupport(client) === "complete";
   const preferences=state.draft,defaults=themeTokens({...preferences,incomingBubble:null,outgoingBubble:null},system);
   const palette = resolvePalette(preferences.theme, system);
   const suggestions=accentPresets(palette),selectedAccent=suggestions.indexOf(preferences.accent);
@@ -47,6 +50,7 @@ function PreferencesDialog({client}: {client?: CoreClient}){
   if (!exceptionsAvailable) unavailable.push("notification-exceptions");
   if (!ghostAvailable) unavailable.push("ghost");
   if (!trayAvailable) unavailable.push(...trayTargets);
+  if (!passcodeAvailable) unavailable.push("app-passcode");
   useLayoutEffect(() => {
     const element = dialog.current!;
     element.showModal();
@@ -104,6 +108,7 @@ function PreferencesDialog({client}: {client?: CoreClient}){
     <AutoDownloadSettings value={preferences.autoDownload} disabled={state.saving} edit={autoDownload => store.edit({ autoDownload })}/>
     <fieldset className="preferences-notifications" disabled={state.saving}>
       <legend>{t("Privacy")}</legend>
+      {passcodeAvailable && <AppLockButton inPreferences/>}
       <label className="preferences-check" {...settingAnchor("mark-read-on-open")}>
         <input type="checkbox" checked={preferences.markReadOnOpen === true}
           onChange={event => store.edit({ markReadOnOpen: event.target.checked })}/>

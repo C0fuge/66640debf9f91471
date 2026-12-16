@@ -55,7 +55,7 @@ async fn staged_file_schedule_retires_only_confirmed_sources_and_preserves_same_
         let date = (ch_db::now_millis() / 1000 + 300) * 1000;
         let mut request = f.enqueue(&app, stage);
         request["scheduleAt"] = json!(date.to_string());
-        let frame = json!({"id":"schedule-file","request":request}).to_string();
+        let frame = json!({"id":"schedule-file","request":{"method":"enqueueFile","params":request}}).to_string();
         assert!(crate::wire::valid_scheduled_text_transport_frame(&frame));
         let duplicate = frame.replacen(r#""scheduleAt":"#, r#""schedule\u0041t":null,"scheduleAt":"#, 1);
         assert!(!crate::wire::valid_scheduled_text_transport_frame(&duplicate));

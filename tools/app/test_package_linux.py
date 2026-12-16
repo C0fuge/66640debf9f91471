@@ -11,6 +11,7 @@ import tempfile
 import unittest
 import zipfile
 
+import package_appimage
 import package_linux as bundle
 
 
@@ -107,6 +108,24 @@ class LinuxBundle(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SHA-256"):
             self.package()
         self.assertFalse(self.output.exists())
+
+    def test_appimage_stages_the_same_verified_binaries_and_committed_plugins(self):
+        self.write_source("plugins/telegram/uv.lock", b"uncommitted edit")
+        self.package()
+        appdir, version = package_appimage.stage_bundle(self.source, self.report, self.rust_zip, self.root)
+        metadata = json.loads((appdir / "BUILD.json").read_text())
+        with tarfile.open(self.output) as archive:
+            root = "contact-hub-1.2.3-linux-x86_64/"
+            for path in bundle.BINARIES.values():
+                self.assertEqual((appdir / path).read_bytes(), archive.extractfile(root + path).read())
+        self.assertEqual((appdir / "plugins/telegram/uv.lock").read_bytes(), b"committed fixture\n")
+        self.assertEqual(metadata["commit"], self.sha)
+        self.assertEqual(version, "1.2.3")
+        self.assertEqual(metadata["ciRun"], 42)
+        self.assertEqual(metadata["rustArtifactSha256"], self.evidence["artifacts"]["rust"]["zipSha256"])
+        self.assertEqual(metadata["appImageManifest"], 1)
+        self.assertTrue(package_appimage.TARBALL_ONLY.isdisjoint(metadata["files"]))
+        self.assertTrue(all(not (appdir / name).exists() for name in package_appimage.TARBALL_ONLY))
 
     def test_setup_and_launcher_use_bundle_paths_from_another_cwd(self):
         self.package()

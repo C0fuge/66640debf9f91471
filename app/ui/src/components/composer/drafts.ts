@@ -366,9 +366,13 @@ export function replaceDraftEntities(entities: readonly TextEntity[], start: num
   });
 }
 
+export function supportsOutboxRetry(item: OutboxItem) {
+  return item.kind === "sendText" && item.scheduleAt === undefined && item.retryAllowed !== false;
+}
+
 export async function changeOutbox(entry: DraftEntry, client: CoreClient, item: OutboxItem,
   action: "cancel" | "retry", confirmed: boolean) {
-  if (action === "retry" && (item.kind === "sendFile" || item.scheduleAt !== undefined)) throw { code: "unsupported" };
+  if (action === "retry" && !supportsOutboxRetry(item)) throw { code: "unsupported" };
   if (action === "cancel" && isScheduledFileOutboxItem(item)) throw { code: "unsupported" };
   if (entry.snapshot().outboxPhase || (action === "retry" && item.outcomeUnknown && !confirmed)) return;
   entry.update({ outboxPhase: "updating", outboxNotice: null });

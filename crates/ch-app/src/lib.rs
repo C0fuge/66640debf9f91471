@@ -24,7 +24,7 @@ mod local_folders;
 #[cfg(target_os="linux")]
 pub use notifications::{
     DesktopNotification, NotificationDelivery, NotificationEvents, NotificationOpen,
-    NotificationSuppression, NotificationThread,
+    NotificationRead, NotificationReply, NotificationSuppression, NotificationThread,
 };
 pub use preferences::NativeDialogLocale;
 #[cfg(target_os = "linux")]
@@ -481,6 +481,8 @@ impl App {
     }
 
     pub async fn shutdown(&self) {
+        #[cfg(target_os = "linux")]
+        self.notification_suppression.close();
         let mut tasks = self.tasks.lock().await;
         if let Some(pump) = tasks.pump.take() {
             self.stop.cancel();

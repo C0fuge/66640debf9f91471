@@ -30,6 +30,12 @@ pub(crate) use accounts::{LogicalOwnerObservation, LogicalOwners};
 pub(crate) use accounts::HostStorageView;
 mod bus;
 #[cfg(target_os = "linux")]
+mod notification_epoch;
+#[cfg(target_os = "linux")]
+pub use notification_epoch::NotificationActionEpoch;
+#[cfg(target_os = "linux")]
+pub(crate) use notification_epoch::NotificationActionGuard;
+#[cfg(target_os = "linux")]
 pub(crate) mod auto_download;
 #[cfg(target_os = "linux")]
 pub use auto_download::{AutoDownloadDispatch, AutoDownloadTarget};

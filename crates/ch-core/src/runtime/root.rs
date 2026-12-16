@@ -393,7 +393,7 @@ impl Core {
     /// Negative control status only; grants no file/read/settlement authority.
     pub fn storage_failed(&self)->bool {
         #[cfg(target_os="linux")]
-        {self.managed_proofs.failure_signal().is_cancelled()}
+        {!self.managed_proofs.notification_failure_epoch().current()}
         #[cfg(not(target_os="linux"))]
         {false}
     }

@@ -3,6 +3,8 @@ import type { MessageCatalog } from "./types";
 // Combined notices enumerate the controlled failure + recovery suffixes, so a
 // previously stored notice changes language without parsing native payloads.
 export const featureMessages = {
+  "Passcode": {en:"Passcode",ru:"Код-пароль"},
+  "Only when I lock it": {en:"Only when I lock it",ru:"Только вручную"},
   "Background for this chat": {en:"Background for this chat",ru:"Фон для этого чата"},
   "Use global background": {en:"Use global background",ru:"Использовать общий фон"},
   "Current picture": {en:"Current picture",ru:"Текущее изображение"},

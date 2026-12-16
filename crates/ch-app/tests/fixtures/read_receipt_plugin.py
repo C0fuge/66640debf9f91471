@@ -1,4 +1,5 @@
 """Isolated receipt peer with an actual original-id acknowledgement."""
+from datetime import datetime, timezone
 import json
 import os
 import sys
@@ -47,9 +48,9 @@ for line in sys.stdin:
         reads += 1
         with open(os.environ["CH_READ_TRACE"], "a", encoding="utf-8") as trace:
             trace.write(json.dumps(params) + "\n")
-        if mode in {"good", "hold", "hold-positive", "hold-zero-final"} or mode.startswith("zero-then-"):
+        if mode in {"good", "notification", "hold", "hold-positive", "hold-zero-final"} or mode.startswith("zero-then-"):
             pending = frame
-            if mode == "good" or mode.startswith("zero-then-"):
+            if mode in {"good", "notification"} or mode.startswith("zero-then-"):
                 emit_read(0)
         elif mode == "overlap" and reads > 1:
             pending = frame
@@ -58,6 +59,16 @@ for line in sys.stdin:
             result = {} if mode == "no-event" else {"unexpected": True}
             write({"id": request_id, "result": result})
     elif method == "messages.fetch_recent":
+        if mode in {"notification", "notification-unknown"} and params["chat_id"] in {"12", "13"}:
+            write({"method": "messages.upsert", "params": {
+                "account_id": params["account_id"], "live": True, "messages": [{
+                    "id": params["chat_id"], "chat_id": "chat", "direction": "in",
+                    "sent_at": datetime.now(timezone.utc).isoformat(),
+                    "text": "synthetic incoming",
+                }],
+            }})
+            write({"id": request_id, "result": {"messages": []}})
+            continue
         assert pending is not None and params["account_id"] == pending["params"]["account_id"]
         assert params["limit"] == 1
         if params["chat_id"] == "fixture-release":
@@ -66,6 +77,28 @@ for line in sys.stdin:
             assert params["chat_id"] == "fixture-final" and mode == "hold-zero-final"
             finish({})
         write({"id": request_id, "result": {"messages": []}})
+    elif method == "messages.send" and mode in {"notification", "notification-unknown"}:
+        with open(os.environ["CH_READ_TRACE"] + ".send", "a", encoding="utf-8") as trace:
+            trace.write(json.dumps(params) + "\n")
+        if mode == "notification-unknown":
+            sent_at = datetime.now(timezone.utc).isoformat()
+            write({"method": "messages.upsert", "params": {
+                "account_id": params["account_id"], "messages": [
+                    {"id": "14", "chat_id": params["chat_id"], "direction": "out", "sent_at": sent_at,
+                     "text": "different text with the same client ID", "ext": {"max": {"client_id": params["client_id"]}}},
+                    {"id": "15", "chat_id": params["chat_id"], "direction": "in", "sent_at": sent_at,
+                     "text": "independent incoming"},
+                ],
+            }})
+            write({"id": request_id, "error": {
+                "code": -32006, "message": "Isolated network failure", "data": {"code": "NETWORK"},
+            }})
+        else:
+            write({"id": request_id, "result": {"message": {
+                "id": "14", "chat_id": params["chat_id"], "direction": "out",
+                "sent_at": datetime.now(timezone.utc).isoformat(),
+                "text": params["text"],
+            }}})
     elif method is None and request_id == echo_id:
         assert pending is not None
         if mode == "overlap":

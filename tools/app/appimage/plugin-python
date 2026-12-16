@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+unset CDPATH
+plugin=$(cd -P -- "${0%/*}/../.." && pwd -P)
+root=${plugin%/plugins/*}
+exec "$root/python/bin/python3.13" -IBS "$root/run_plugin.py" "$plugin" "$@"

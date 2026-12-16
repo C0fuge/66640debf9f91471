@@ -28,7 +28,7 @@ mod text_admission;
 #[cfg(target_os = "linux")]
 mod scheduled_text;
 #[cfg(target_os = "linux")]
-pub use scheduled_text::TextSchedule;
+pub use scheduled_text::{NotificationText, TextSchedule};
 #[cfg(target_os = "linux")]
 pub(crate) use scheduled_text::ScheduledTextFrame;
 #[cfg(target_os = "linux")]
@@ -510,6 +510,9 @@ pub struct OutboxItem {
     /// Original scheduling date, when this is a scheduled send.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule_at: Option<Millis>,
+    /// The original desktop notification action has no retry authority.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retry_blocked: bool,
     /// The last error, if any attempt failed.
     pub last_error: Option<ErrorObject>,
     /// The local echo's message rowid.
@@ -541,6 +544,7 @@ impl OutboxItem {
             schedule_at: (is_scheduled_text_row(r) || is_scheduled_file_row(r)).then_some(r.params["schedule_at"].as_str())
                 .flatten().and_then(|date| ch_protocol::common::Timestamp::parse(date).ok())
                 .map(|date| date.unix_millis()),
+            retry_blocked: is_notification_text_row(r),
             last_error: r
                 .last_error
                 .clone()
@@ -664,6 +668,12 @@ fn validate_admission_id(id: &str) -> Result<()> {
 
 pub(crate) fn is_scheduled_text_row(row: &OutboxRow) -> bool {
     row.method == "messages.send" && row.params.get("schedule_at").is_some()
+}
+
+const NOTIFICATION_TEXT_MARKER: &str = "_ch_notification_reply";
+
+pub(crate) fn is_notification_text_row(row: &OutboxRow) -> bool {
+    row.method == "messages.send" && row.params.get(NOTIFICATION_TEXT_MARKER).is_some()
 }
 
 pub(crate) fn is_scheduled_file_row(row: &OutboxRow) -> bool {
@@ -1079,7 +1089,7 @@ impl Outbox {
             OutboxState::Queued => {
                 let item = self.inner.finish_cancelled(&g, &row)?;
                 #[cfg(target_os = "linux")]
-                if is_scheduled_text_row(&row) {
+                if is_scheduled_text_row(&row) || is_notification_text_row(&row) {
                     scheduled_text::lock(&self.inner.scheduled_text).remove(&row.client_id);
                 }
                 self.inner.wake(&row.account_id);
@@ -1119,7 +1129,8 @@ impl Outbox {
         let _send=g.ordinary_send_fence().send(&row.account_id,&row.chat_id)?;
         if managed_row(g.db().conn(), &row)? { return Err(OutboxError::ManagedUnavailable); }
         let state = OutboxState::parse(&row.state).unwrap_or(OutboxState::Failed);
-        if is_scheduled_text_row(&row) || is_scheduled_file_row(&row) || state != OutboxState::Failed {
+        if is_scheduled_text_row(&row) || is_scheduled_file_row(&row)
+            || is_notification_text_row(&row) || state != OutboxState::Failed {
             return Err(OutboxError::WrongState {
                 id,
                 state,
@@ -1431,7 +1442,8 @@ impl Inner {
     }
 
     fn adopted_id(g: &Ingest, row: &OutboxRow) -> Result<Option<Id>> {
-        if is_scheduled_text_row(row) || is_scheduled_file_row(row) || managed_row(g.db().conn(), row)? { return Ok(None); }
+        if is_scheduled_text_row(row) || is_scheduled_file_row(row) || is_notification_text_row(row)
+            || managed_row(g.db().conn(), row)? { return Ok(None); }
         let Some(echo) = row.echo_message_id else {
             return Ok(None);
         };

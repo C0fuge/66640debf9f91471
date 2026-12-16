@@ -8,8 +8,9 @@ test("lock contract is closed, bounded and optional only on CoreClient",()=>{
   assert.equal(lockSupport({} as CoreClient),"absent");
   assert.equal(lockSupport({getAppLock:async()=>view} as unknown as CoreClient),"incomplete");
   assert.equal(validLockState(view),true);
+  assert.equal(validLockState({...view,idleSeconds:0}),true);
   assert.equal(isChange({kind:"appLockChanged"}),true);
-  for(const invalid of [{...view,passcode:"secret"},{...view,configured:false},{...view,idleSeconds:0},{...view,retryAfterMs:-1}])assert.equal(validLockState(invalid),false);
+  for(const invalid of [{...view,passcode:"secret"},{...view,configured:false},{...view,idleSeconds:1},{...view,retryAfterMs:-1}])assert.equal(validLockState(invalid),false);
   for(const idleSeconds of idleDelays)assert.equal(validLockParams("configureAppLock",{existingPasscode:null,passcode:"synthetic",idleSeconds}),true);
   for(const passcode of ["", "abc", "x".repeat(257),true])assert.equal(validLockParams("unlockApp",{passcode}),false);
   assert.equal(validLockParams("lockApp",{passcode:"unexpected"}),false);

@@ -67,6 +67,7 @@ impl SentSnapshot {
         state:self.state,
         attempts:self.attempts,
         next_attempt_at:self.next_attempt_at,schedule_at:self.schedule_at,
+        retry_blocked:false,
         last_error:self.last_error,
         echo_message_id:self.echo_message_id,
         result_message_ids:self.result_message_ids,

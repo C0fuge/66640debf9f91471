@@ -29,7 +29,7 @@ fn now() -> u64 {
         .as_secs()
 }
 fn valid_idle(seconds: u64) -> bool {
-    matches!(seconds, 60 | 300 | 900 | 3600 | 18000)
+    matches!(seconds, 0 | 60 | 300 | 900 | 3600 | 18000)
 }
 fn valid_passcode(value: &str) -> bool {
     (4..=256).contains(&value.len())
@@ -141,8 +141,9 @@ impl Service {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         !self.is_locked()
             && state.stored.as_ref().is_some_and(|s| {
-                state.last_activity.elapsed() >= Duration::from_secs(s.idle_seconds)
-                    || now().saturating_sub(state.last_activity_wall) >= s.idle_seconds
+                s.idle_seconds != 0
+                    && (state.last_activity.elapsed() >= Duration::from_secs(s.idle_seconds)
+                        || now().saturating_sub(state.last_activity_wall) >= s.idle_seconds)
             })
     }
     pub(crate) fn is_locked(&self) -> bool {
@@ -208,7 +209,7 @@ impl Service {
         json!(View {
             configured: stored.is_some(),
             locked: self.is_locked(),
-            idle_seconds: stored.map_or(300, |s| s.idle_seconds),
+            idle_seconds: stored.map_or(0, |s| s.idle_seconds),
             retry_after_ms: stored.map_or(0, |s| s
                 .retry_until
                 .saturating_sub(now())

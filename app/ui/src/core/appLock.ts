@@ -1,5 +1,5 @@
 import type { AppLockState,CoreClient,CoreOperations } from "./index";
-export const idleDelays=[60,300,900,3600,18000] as const;
+export const idleDelays=[0,60,300,900,3600,18000] as const;
 export const lockMethods=new Set<keyof CoreOperations>(["getAppLock","lockApp","unlockApp","configureAppLock","appLockActivity"]);
 const object=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==="object"&&!Array.isArray(value);
 const passcode=(value:unknown)=>typeof value==="string"&&new TextEncoder().encode(value).length>=4&&new TextEncoder().encode(value).length<=256;

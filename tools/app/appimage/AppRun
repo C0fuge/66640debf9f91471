@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+unset CDPATH
+root=$(cd -P -- "${0%/*}" && pwd -P)
+exec "$root/python/bin/python3.13" -IBS "$root/launch.py" "$@"

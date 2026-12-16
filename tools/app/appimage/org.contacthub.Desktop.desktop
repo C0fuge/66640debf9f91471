@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Contact Hub Desktop
+Exec=contact-hub
+Icon=contact-hub
+Terminal=false
+Categories=Network;InstantMessaging;

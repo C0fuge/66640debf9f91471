@@ -58,7 +58,7 @@ impl StagePublisher {
             let journal=match writer.with_transaction(|scope|journal::Journal::intent(scope.transaction(),&original,revision,nonce)) {
                 Ok(Ok(journal))=>{temporary=false;journal},
                 Ok(Err(error))=>return Err(error), // actual known rollback; still before physical mutation
-                Err(error)=>{temporary=false;self.proofs.failure_signal().cancel();return Err(proof_error(error));},
+                Err(error)=>{temporary=false;self.proofs.report_storage_failure();return Err(proof_error(error));},
             };
             // This one-way negative marker only prevents later deferral. The
             // actual FULL result above, original native observation and real
@@ -94,7 +94,7 @@ impl StagePublisher {
                 // silently active: the real control watcher stops ingress/Host.
                 self.protection.retain_unknown(&owner,&original.identity().manifest().stage_id);
                 let retained=journal.retain(&writer);
-                self.proofs.failure_signal().cancel();
+                self.proofs.report_storage_failure();
                 retained?;return Err(Error::Unknown);
             }
             settlement
@@ -107,7 +107,7 @@ impl StagePublisher {
         if !temporary {original.intent_started();}
         match result {
             Ok(closed)=>{
-                if original.settle(&closed).is_err() {self.proofs.failure_signal().cancel();return Err(Error::Unknown);}
+                if original.settle(&closed).is_err() {self.proofs.report_storage_failure();return Err(Error::Unknown);}
                 drop(closed);Ok(())
             },
             Err(error)=>{

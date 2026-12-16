@@ -50,9 +50,11 @@ tags belong to the person linked to those chats.
 | Silent attachment sends | Choose to send an individual prepared file or an album without sound during attachment review. An album can use the current selected reply after explicit review. Ordinary sends retain their default delivery settings. |
 | Telegram media captions | Add, edit or remove the caption of an outgoing photo, video, GIF, audio or document. Keep the original file, album membership and locally downloaded bytes. |
 | Desktop notification policy | Apply global quiet hours and the optional exception for verified incoming mentions or replies. A separate silent category still suppresses sound when the mention bypasses another category's suppression. Toggle direct, group and channel notifications independently. An explicit per-chat opt-in still respects quiet hours. |
+| Desktop notification actions | Mark the original chat or topic read without opening the window. An inline-capable desktop can send one plain reply in the original conversation and mark the original watermark read after confirmation. Other desktops open the original composer for Reply. |
 | Desktop notification exceptions | Choose the general setting, always notify, or never notify in the original chat's options. Review and edit the same modes under Settings → Notifications → Exceptions. Choose a local sound for a chat or restore the default. Keep the platform mute and custom sound on mode changes. Reject a saved form for a replaced chat. In a desktop notification, Reply focuses the composer in the original chat and topic. |
 | Per-chat wallpaper | Choose a light/dark preset or a static PNG, JPEG or WebP up to 2 MiB. Apply it to one chat and its topics, or return that chat to the global setting. Offline import carries forward the ten legacy presets. To use a picture again after import, choose its file explicitly. |
 | Settings search | Find available settings by English or Russian labels and keywords. Jump to the original section or field with the mouse or keyboard while retaining pending edits. |
+| Application passcode | Find the passcode under Settings → Privacy. Keep startup and explicit locking, with optional idle locking from one minute to five hours. New passcodes default to manual-only idle behavior. |
 | Desktop window shortcuts | With the Linux window focused, minimize with Ctrl+M and quit with Ctrl+Q, including when close-to-tray is enabled. Closing the window still hides it when the tray is available. |
 | Linux tray settings | Save close-to-tray, startup hidden, Escape-to-tray and unread badge preferences. Restore the window from the tray menu, and automatically reveal it if the tray disappears. Count unread messages from the saved chat list with an option to include muted chats. Existing launch flags still apply. |
 | Desktop bundle | Install a verified Linux bundle into the user menu, update without replacing the active release before setup succeeds, opt into autostart, and uninstall while preserving application data. |
@@ -63,8 +65,8 @@ tags belong to the person linked to those chats.
 |---|---|
 | Composer and message actions | Scheduling new albums, recordings and expiring attachments, explicit reply routing for newly scheduled attachments, and management of special or grouped Telegram queue entries. |
 | Media | Automatic MAX downloads for photo, video, audio and album items without trusted size metadata. |
-| Desktop and privacy | Inline notification reply and mark-read actions. Direct-click tray icon toggling. Review passcode, activity history and cache controls against the old workflows. |
-| Installation | A standalone AppImage. |
+| Desktop and privacy | Direct-click tray icon toggling. Local activity history and cache controls. |
+| Installation | Verify the standalone AppImage produced from a passing Linux artifact in Actions. |
 | Transition | Verify backups and an offline import from the owner's actual data. Confirm the remote identities before rebinding archived conversations. Test sign-in, sync, send and notifications on both actual accounts. |
 
 Keep the old app and its sessions available during the transition. A passing

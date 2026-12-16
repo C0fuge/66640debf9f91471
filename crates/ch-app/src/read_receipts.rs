@@ -26,6 +26,20 @@ pub(super) struct Job {
 
 impl App {
     #[cfg(target_os = "linux")]
+    pub(super) async fn mark_original_read(
+        &self,
+        thread: Thread,
+        observed: ReadObservation,
+    ) -> Result<Value> {
+        let action = self.action_lock(&thread).await?;
+        self.pinned.admit_with(|| Ok(ServiceJob::MarkRead(Box::new(Job {
+            thread,
+            observed,
+            _action: action,
+        })))).await
+    }
+
+    #[cfg(target_os = "linux")]
     pub(crate) async fn project_original_read_history(
         &self,
         page: Page,

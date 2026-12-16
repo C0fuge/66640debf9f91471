@@ -117,9 +117,36 @@ impl Outbox {
     pub fn enqueue_text_checked(
         &self,
         target: &TextAdmissionTarget,
+        params: MessagesSendParams,
+        lifetime: &TextAdmissionLifetime,
+        sender: Option<EchoSender>,
+    ) -> std::result::Result<OutboxItem, TextAdmissionError> {
+        self.enqueue_original_text(target, params, lifetime, sender, #[cfg(target_os = "linux")] None)
+    }
+
+    /// Admit a single notification reply. The durable marker forbids generic dispatch
+    /// or restart recovery when the original native publication scope is gone.
+    #[cfg(target_os = "linux")]
+    pub fn enqueue_notification_text(
+        &self,
+        target: &TextAdmissionTarget,
+        params: MessagesSendParams,
+        lifetime: &TextAdmissionLifetime,
+        original: &NotificationText,
+    ) -> std::result::Result<OutboxItem, TextAdmissionError> {
+        if !original.matches(target, &params) {
+            return Err(OutboxError::AdmissionConflict.into());
+        }
+        self.enqueue_original_text(target, params, lifetime, None, Some(original))
+    }
+
+    fn enqueue_original_text(
+        &self,
+        target: &TextAdmissionTarget,
         mut params: MessagesSendParams,
         lifetime: &TextAdmissionLifetime,
         sender: Option<EchoSender>,
+        #[cfg(target_os = "linux")] notification: Option<&NotificationText>,
     ) -> std::result::Result<OutboxItem, TextAdmissionError> {
         let plugin_id = &target.owner.plugin_id;
         let silent = params.silent == Some(true);
@@ -146,8 +173,23 @@ impl Outbox {
             #[cfg(test)] self.at_text("before-commit");
             lifetime.check(self, plugin_id, silent)?;
             #[cfg(target_os = "linux")]
-            let scheduled = lifetime.schedule.as_ref().map(|original| -> Result<_> {
-                let frame = ScheduledTextFrame::new(&self.inner, original, target, &params, &inserted.1)?;
+            let original = match notification {
+                Some(original) => {
+                    let frame = ScheduledTextFrame::for_notification(&self.inner, original, target, &params, &inserted.1)?;
+                    if !frame.target_current(&tx) {
+                        return Err(OutboxError::AdmissionConflict.into());
+                    }
+                    tx.execute("UPDATE outbox SET params_json=?2 WHERE id=?1",
+                        rusqlite::params![inserted.1.id, serde_json::to_string(frame.stored()).map_err(OutboxError::from)?])
+                        .map_err(ch_db::Error::from)?;
+                    Some(frame)
+                }
+                None => lifetime.schedule.as_ref()
+                    .map(|original| ScheduledTextFrame::new(&self.inner, original, target, &params, &inserted.1))
+                    .transpose()?,
+            };
+            #[cfg(target_os = "linux")]
+            let original = original.map(|frame| -> Result<_> {
                 let mut pending = scheduled_text::lock(&self.inner.scheduled_text);
                 pending.retain(|_, frame| frame.live());
                 if !frame.live() || pending.len() >= scheduled_text::CAPACITY {
@@ -155,10 +197,20 @@ impl Outbox {
                 }
                 Ok((frame, pending))
             }).transpose()?;
+            #[cfg(target_os = "linux")]
+            let inserted = (inserted.0, OutboxItem { retry_blocked: notification.is_some(), ..inserted.1 });
+            #[cfg(target_os = "linux")]
+            let _notification_admission = notification.map(|notification| {
+                notification.enter().ok_or(OutboxError::AdmissionConflict)
+            }).transpose()?;
+            #[cfg(target_os = "linux")]
+            if notification.is_some_and(|notification| !notification.matches(target, &params)) {
+                return Err(OutboxError::AdmissionConflict.into());
+            }
             #[cfg(test)] self.at_text("linearized");
             tx.commit().map_err(|_| TextAdmissionError::CommitUnknown)?;
             #[cfg(target_os = "linux")]
-            if let Some((frame, mut pending)) = scheduled {
+            if let Some((frame, mut pending)) = original {
                 pending.insert(client_id, frame);
             }
             inserted

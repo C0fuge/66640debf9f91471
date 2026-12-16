@@ -218,25 +218,32 @@ fn pass(
         };
         let recovery = row.state == outbox_state::SENDING;
         let scheduling = super::is_scheduled_text_row(&row);
+        let notification = super::is_notification_text_row(&row);
         if scheduling && recovery {
             fail(inner, &g, &row, &Inner::unknown_outcome_error("the original scheduling request was interrupted"))?;
             wake = Some(inner.now());
             continue;
         }
+        if notification && recovery {
+            fail(inner, &g, &row, &Inner::unknown_outcome_error("the original notification reply was interrupted"))?;
+            wake = Some(inner.now());
+            continue;
+        }
         #[cfg(not(target_os = "linux"))]
-        if scheduling {
+        if scheduling || notification {
             fail(inner, &g, &row, &ErrorObject::not_supported("send.schedule"))?;
             wake = Some(inner.now());
             continue;
         }
         #[cfg(target_os = "linux")]
-        let scheduled = if scheduling {
+        let scheduled = if scheduling || notification {
             let frame = super::scheduled_text::lock(&inner.scheduled_text).get(&row.client_id).cloned();
             if let Some(frame) = frame.filter(|frame| frame.eligible(conn, &row)) {
                 Some(frame)
             } else {
                 super::scheduled_text::lock(&inner.scheduled_text).remove(&row.client_id);
-                fail(inner, &g, &row, &super::scheduled_text::not_performed())?;
+                let error = if notification { notification_not_performed() } else { super::scheduled_text::not_performed() };
+                fail(inner, &g, &row, &error)?;
                 wake = Some(inner.now());
                 continue;
             }
@@ -307,9 +314,13 @@ fn pass(
                 };
                 let exposed = frame.seal();
                 if let Err(error) = metadata_work(inner.clone(), move |inner| {
-                    finish_scheduled(inner, &plugin, &row, &frame, exposed, scheduled_result)
+                    if notification {
+                        finish_notification(inner, &plugin, &row, &frame, exposed, scheduled_result)
+                    } else {
+                        finish_scheduled(inner, &plugin, &row, &frame, exposed, scheduled_result)
+                    }
                 }).await {
-                    warn!(error=%error, "scheduled text receipt could not be persisted");
+                    warn!(error=%error, "original text result could not be persisted");
                 }
                 return;
             }
@@ -443,6 +454,39 @@ fn finish_scheduled(
         };
         fail(inner, &g, &current, &error)
     }
+}
+
+#[cfg(target_os = "linux")]
+fn notification_not_performed() -> ErrorObject {
+    ErrorObject::new(ErrorCode::Unavailable, "The original notification reply was not sent.")
+}
+
+#[cfg(target_os = "linux")]
+fn finish_notification(
+    inner: &Inner,
+    plugin: &str,
+    row: &OutboxRow,
+    frame: &super::ScheduledTextFrame,
+    exposed: bool,
+    result: std::result::Result<serde_json::Value, HostError>,
+) -> Result<()> {
+    let g = inner.ingest();
+    let Some(current) = owned_attempt(&g, row, plugin)? else { return Ok(()); };
+    if exposed && frame.accepts_owner(g.db().conn(), &current)
+        && let Some(reply) = result.ok().and_then(|value| serde_json::from_value::<MessageResult>(value).ok())
+            .filter(|reply| frame.accepts(&reply.message))
+    {
+        match apply_success(inner, &g, plugin, &current, OutboxKind::SendText, &[reply.message]) {
+            Err(super::OutboxError::AdmissionConflict) => {}
+            result => return result,
+        }
+    }
+    let error = if exposed {
+        Inner::unknown_outcome_error("The original notification reply could not be verified.")
+    } else {
+        notification_not_performed()
+    };
+    fail(inner, &g, &current, &error)
 }
 
 fn finish(
@@ -645,6 +689,12 @@ fn apply_success(
     let tx = g.db().transaction()?;
     if owned_attempt(g, row, plugin)?.is_none() {
         return Ok(());
+    }
+    if super::is_notification_text_row(row) {
+        let [message] = messages else { return Err(super::OutboxError::AdmissionConflict); };
+        if !crate::ingest::send_destination_matches(&tx, row, message)? {
+            return Err(super::OutboxError::AdmissionConflict);
+        }
     }
     let mut applied = Applied {
         account_id: row.account_id.clone(),

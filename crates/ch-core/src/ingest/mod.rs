@@ -883,6 +883,7 @@ impl Ingest {
                     if item.account_id == account_id
                         && item.method == "messages.send"
                         && !crate::outbox::is_scheduled_text_row(&item)
+                        && !crate::outbox::is_notification_text_row(&item)
                         && item.params["client_id"] == cid
                         && matches!(item.state.as_str(), "queued" | "sending" | "failed")
                         && !matches!(m.delivery, Some(Delivery::Sending | Delivery::Failed))
@@ -1885,24 +1886,26 @@ pub(crate) fn send_destination_matches(
         if m.chat_id != item.chat_id {
             return Ok(false);
         }
-        // Check the incoming observation before merging it with a local echo,
-        // whose ReplyRef is only the requested relation. Plain/quoted sends and
-        // other methods retain their existing behavior in this narrow amendment.
-        if !basic_text_reply(item) {
+        let exact_reply = basic_text_reply(item);
+        let notification = crate::outbox::is_notification_text_row(item);
+        if !exact_reply && !notification {
             return Ok(true);
         }
+        // Check the incoming observation before merging it with a local echo.
         if m.id.starts_with("local:")
-            || !text_reply_matches(item, m.topic_id.as_deref(), m.reply_to.as_ref())
+            || (exact_reply && !text_reply_matches(item, m.topic_id.as_deref(), m.reply_to.as_ref()))
+            || (notification && m.topic_id != item.topic_id)
         {
             return Ok(false);
         }
         // None is not a whole-chat topic wildcard. In particular, do not invent
         // platform-specific General None/1 normalization in this shared layer.
-        if m.topic_id.is_none()
+        if (notification || m.topic_id.is_none())
             && let Some(conv) = ch_db::conversation_rowid(conn, &item.account_id, &m.chat_id)?
-            && ch_db::get_message(conn, conv, &m.id)?.is_some_and(|stored| stored.topic_id.is_some())
+            && ch_db::get_message(conn, conv, &m.id)?.is_some_and(|stored| stored.topic_id != m.topic_id)
         {
-            // Sparse None cannot clear a contradictory canonical topic during merge.
+            // Notification acknowledgements may not move an existing canonical row.
+            // Ordinary replies also cannot clear a contradictory topic with sparse None.
             return Ok(false);
         }
         return Ok(true);
@@ -1917,6 +1920,44 @@ pub(crate) fn send_destination_matches(
         r.chat_id.as_deref() == Some(item.chat_id.as_str()) && r.message_id == post
     }))
 }
+
+#[cfg(test)]
+#[test]
+fn notification_ack_does_not_adopt_an_equal_id_in_a_different_concrete_topic() {
+    let db = Db::open_in_memory().unwrap();
+    let conn = db.conn();
+    conn.execute_batch(
+        "INSERT INTO plugin(plugin_id,name,first_seen_at,last_seen_at) VALUES('fixture','Fixture',0,0);
+         INSERT INTO account(account_id,plugin_id,created_at,updated_at) VALUES('owner','fixture',0,0);",
+    ).unwrap();
+    let conversation_id = ch_db::insert_conversation(conn, &ConversationRow {
+        account_id: "owner".into(), chat_id: "chat".into(), kind: "group".into(),
+        ..Default::default()
+    }).unwrap();
+    for topic_id in ["before", "target"] {
+        ch_db::insert_topic(conn, &TopicRow {
+            conversation_id, topic_id: topic_id.into(), title: topic_id.into(),
+            ..Default::default()
+        }).unwrap();
+    }
+    ch_db::insert_message(conn, &MessageRow {
+        conversation_id, message_id: "14".into(), topic_id: Some("before".into()), direction: "out".into(),
+        ..Default::default()
+    }).unwrap();
+    let mut item = OutboxRow {
+        account_id: "owner".into(), chat_id: "chat".into(), topic_id: Some("target".into()),
+        method: "messages.send".into(), params: serde_json::json!({"_ch_notification_reply": true}),
+        ..Default::default()
+    };
+    let mut ack: Message = serde_json::from_value(serde_json::json!({
+        "id":"14","chat_id":"chat","topic_id":"target","direction":"out","sent_at":"2026-01-01T00:00:00Z"
+    })).unwrap();
+    assert!(!send_destination_matches(conn, &item, &ack).unwrap());
+    ack.topic_id = Some("before".into());
+    item.topic_id = ack.topic_id.clone();
+    assert!(send_destination_matches(conn, &item, &ack).unwrap());
+}
+
 
 /// `ext.<plugin_id>.client_id`, the optional echo of `messages.send.client_id` (spec §11.3).
 fn client_id_of(m: &Message, plugin_id: &str) -> Option<String> {

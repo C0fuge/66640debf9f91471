@@ -175,6 +175,49 @@ async fn startup_explicit_idle_and_every_private_renderer_entry_are_guarded() {
 }
 
 #[tokio::test]
+async fn manual_only_passcode_stays_unlocked_during_idle_and_locks_at_startup() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = open(temp.path()).await;
+    assert_eq!(
+        call(&app, "getAppLock", json!({})).await["value"]["idleSeconds"],
+        0
+    );
+    let saved = call(
+        &app,
+        "configureAppLock",
+        json!({"existingPasscode":null,"passcode":"synthetic-only-passcode","idleSeconds":0}),
+    )
+    .await;
+    assert_eq!(saved["ok"], true);
+    assert_eq!(saved["value"]["idleSeconds"], 0);
+    {
+        let mut state = app.app_lock.state.lock().unwrap();
+        state.last_activity_wall = 0;
+    }
+    assert!(!app.app_lock.expired());
+    assert_eq!(
+        call(&app, "appLockActivity", json!({})).await["value"]["locked"],
+        false
+    );
+    assert_eq!(
+        call(&app, "lockApp", json!({})).await["value"]["locked"],
+        true
+    );
+    assert_eq!(
+        call(&app, "unlockApp", json!({"passcode":"synthetic-only-passcode"}))
+            .await["value"]["locked"],
+        false
+    );
+    app.shutdown().await;
+    drop(app);
+    let reopened = open(temp.path()).await;
+    let state = call(&reopened, "getAppLock", json!({})).await;
+    assert_eq!(state["value"]["idleSeconds"], 0);
+    assert_eq!(state["value"]["locked"], true);
+    reopened.shutdown().await;
+}
+
+#[tokio::test]
 async fn verified_changes_removal_persistent_retry_and_fail_closed_wire() {
     let temp = tempfile::tempdir().unwrap();
     let app = open(temp.path()).await;

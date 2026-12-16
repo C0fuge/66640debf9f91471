@@ -580,7 +580,20 @@ fn capability_keys_match_schema() {
         .map(|(key, _)| key.as_str())
         .collect();
     boolean_only.sort_unstable();
-    assert_eq!(boolean_only, ["chat.reorder_pinned.preview", "folders.rules.preview", "group.create.preview", "group.join_by_link.preview", "join_requests.preview", "members.admin.preview", "members.ban.preview", "members.invite.preview", "sign_out.preview"]);
+    let expected_boolean_only = [
+        "chat.reorder_pinned.preview",
+        "folders.rules.preview",
+        "group.create.preview",
+        "group.join_by_link.preview",
+        "join_requests.preview",
+        "media.download_bounded",
+        "members.admin.preview",
+        "members.ban.preview",
+        "members.invite.preview",
+        "send.schedule_file",
+        "sign_out.preview",
+    ];
+    assert_eq!(boolean_only, expected_boolean_only);
     let parameterised: Vec<&str> = properties
         .iter()
         .filter(|(_, definition)| definition["type"] != "boolean")
@@ -591,7 +604,7 @@ fn capability_keys_match_schema() {
         .map(|(k, _)| *k)
         .collect();
     assert_eq!(parameterised, ours);
-    for key in ["chat.reorder_pinned.preview", "folders.rules.preview", "group.create.preview", "group.join_by_link.preview", "join_requests.preview", "members.admin.preview", "members.ban.preview", "members.invite.preview", "sign_out.preview"] {
+    for key in expected_boolean_only {
         assert!(!ours.contains(&key));
     }
     // Existing flags accept true; API1.8 upload requires its exact closed object.

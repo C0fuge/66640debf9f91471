@@ -5,10 +5,13 @@ use crate::{
     chat_notifications::valid_sound_file,
     preferences::{NotificationPreferences, notification_preferences},
     relationship::{Rule, in_quiet_span, notification_rule},
-    wire::Result,
+    projection::blocking,
+    wire::{Result, Thread},
 };
-use ch_core::ingest::Change;
-use ch_core::runtime::{Core, CoreChange, DesktopIncoming};
+use ch_core::{ingest::Change, outbox::{OutboxChange, OutboxItem, OutboxKind, OutboxState}};
+use ch_core::runtime::{
+    Core, CoreChange, DesktopIncoming, IncomingReadTarget, NotificationActionEpoch, ReadObservation,
+};
 use ch_db::{
     Db,
     rusqlite::{Connection, OptionalExtension},
@@ -20,7 +23,7 @@ use std::{
     fmt,
     path::Path,
     sync::{Arc, Mutex},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use tokio::sync::broadcast::{self, error::RecvError};
 
@@ -57,8 +60,10 @@ pub struct NotificationSuppression(Arc<Mutex<Suppression>>);
 struct Suppression {
     locked: bool,
     ghost: bool,
+    closed: bool,
     epoch: u64,
     changed_at: Option<Instant>,
+    actions: NotificationActionEpoch,
 }
 impl NotificationSuppression {
     pub fn set_suppressed(&self, value: bool) {
@@ -67,21 +72,33 @@ impl NotificationSuppression {
     pub(crate) fn set_ghost(&self, value: bool) {
         self.change(|state| std::mem::replace(&mut state.ghost, value) != value);
     }
+    pub(crate) fn close(&self) {
+        self.change(|state| !std::mem::replace(&mut state.closed, true));
+    }
     fn change(&self, update: impl FnOnce(&mut Suppression) -> bool) {
         let Ok(mut state) = self.0.lock() else {
             return;
         };
         if update(&mut state) {
+            state.actions.revoke();
+            state.actions = NotificationActionEpoch::default();
             state.epoch = state.epoch.wrapping_add(1);
             state.changed_at = Some(Instant::now());
         }
     }
     fn active_epoch(&self, observed_at: Instant) -> Option<u64> {
         let state = self.0.lock().ok()?;
-        (!state.locked
+        (!state.closed
+            && !state.locked
             && !state.ghost
             && state.changed_at.is_none_or(|changed| observed_at > changed))
         .then_some(state.epoch)
+    }
+    fn action_epoch(&self, epoch: u64, accepted_at: Instant) -> Option<NotificationActionEpoch> {
+        let state = self.0.lock().ok()?;
+        (state.epoch == epoch && !state.closed && !state.locked && !state.ghost
+            && state.changed_at.is_none_or(|changed| accepted_at > changed))
+            .then(|| state.actions.clone())
     }
 }
 
@@ -93,6 +110,46 @@ pub struct DesktopNotification {
     source: DesktopIncoming,
     message_id: String,
     epoch: u64,
+}
+
+/// One native Mark as read action bound to the committed popup frontier.
+pub struct NotificationRead {
+    candidate: DesktopNotification,
+    observed: ReadObservation,
+}
+
+/// One reply context bound to the committed popup message and its originating run.
+pub struct NotificationReply {
+    candidate: DesktopNotification,
+    target: IncomingReadTarget,
+    epoch: NotificationActionEpoch,
+}
+impl NotificationReply {
+    pub fn valid_text(text: &str) -> bool {
+        text.len() <= 16 * 1024 && !text.trim().is_empty()
+    }
+}
+
+impl DesktopNotification {
+    fn incoming_target(&self) -> Option<&IncomingReadTarget> {
+        if self.reaction {
+            return None;
+        }
+        let key = self.thread.app_thread().chat_key();
+        self.source.read_targets().iter().find(|target| {
+            target.thread() == &key && target.message_id() == self.message_id
+        })
+    }
+}
+
+impl NotificationThread {
+    fn app_thread(&self) -> Thread {
+        Thread {
+            account_id: self.account_id.clone(),
+            chat_id: self.chat_id.clone(),
+            topic_id: self.topic_id.clone(),
+        }
+    }
 }
 
 /// The popup and audio decision from the same current policy snapshot.
@@ -160,6 +217,10 @@ impl Gate {
             && !self.core.storage_failed()
             && n.source.is_current()
             && self.suppression.active_epoch(n.source.observed_at()) == Some(n.epoch)
+    }
+    fn action_epoch(&self, n: &DesktopNotification, target: &IncomingReadTarget) -> Option<NotificationActionEpoch> {
+        self.current(n).then_some(())?;
+        self.suppression.action_epoch(n.epoch, target.accepted_at())
     }
     async fn delivery(&self, n: DesktopNotification, include_sound_file: bool) -> NotificationDelivery {
         let gate = self.clone();
@@ -555,6 +616,98 @@ impl App {
     pub async fn notification_delivery(&self, n: &DesktopNotification) -> NotificationDelivery {
         self.notification_gate().delivery(n.clone(), true).await
     }
+    pub async fn observe_notification_read(&self, n: &DesktopNotification) -> Option<NotificationRead> {
+        let gate = self.notification_gate();
+        if !gate.current(n) {
+            return None;
+        }
+        let target = n.incoming_target()?;
+        let epoch = gate.action_epoch(n, target)?;
+        let observed = self.core.observe_notification_read(
+            target.clone(),
+            epoch,
+        ).await.ok()?;
+        Some(NotificationRead { candidate: n.clone(), observed })
+    }
+    pub async fn mark_notification_read(&self, read: NotificationRead) {
+        if self.notification_allowed(&read.candidate).await {
+            let _ = self.mark_original_read(read.candidate.thread.app_thread(), read.observed).await;
+        }
+    }
+    pub async fn observe_notification_reply(&self, n: &DesktopNotification) -> Option<NotificationReply> {
+        let target = n.incoming_target()?.clone();
+        let original = target.clone();
+        let postable = self.read(move |db| {
+            let conn = db.conn();
+            if !original.current_in(conn) {
+                return Ok(false);
+            }
+            let thread = original.thread();
+            let Some(chat) = ch_db::get_conversation(conn, &thread.account_id, &thread.chat_id)? else {
+                return Ok(false);
+            };
+            if chat.can_post == Some(false) {
+                return Ok(false);
+            }
+            match &thread.topic_id {
+                None => Ok(true),
+                Some(id) => Ok(ch_db::get_topic(conn, chat.id, id)?
+                    .is_some_and(|topic| !topic.is_gone && !topic.hidden && !topic.closed)),
+            }
+        }).await.ok()?;
+        if !postable { return None; }
+        let epoch = self.notification_gate().action_epoch(n, &target)?;
+        Some(NotificationReply { candidate: n.clone(), target, epoch })
+    }
+    pub async fn reply_to_notification(&self, reply: NotificationReply, text: String) {
+        if !NotificationReply::valid_text(&text)
+            || !self.notification_allowed(&reply.candidate).await
+        {
+            return;
+        }
+        let candidate = reply.candidate;
+        let thread = candidate.thread.app_thread();
+        let mut changes = self.outbox.subscribe();
+        let Ok(item) = self.enqueue_notification_text(thread.clone(), text, reply.target, reply.epoch).await else { return; };
+        let Some(client_id) = item["id"].as_str() else { return; };
+        let confirmed = self.wait_notification_confirmation(&mut changes, client_id, &thread).await;
+        // A confirmed send may update the chat's display timestamp. Capture the
+        // same committed inbox anchor again; a newer inbound frontier vetoes it.
+        if confirmed && let Some(read) = self.observe_notification_read(&candidate).await {
+            self.mark_notification_read(read).await;
+        }
+    }
+
+    pub(super) async fn wait_notification_confirmation(
+        &self,
+        changes: &mut broadcast::Receiver<OutboxChange>,
+        client_id: &str,
+        thread: &Thread,
+    ) -> bool {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                let change = tokio::select! {
+                    _ = self.stop.cancelled() => return false,
+                    change = changes.recv() => change,
+                };
+                let item = match change {
+                    Ok(OutboxChange::Item(item)) => item,
+                    Ok(_) => continue,
+                    Err(RecvError::Lagged(_)) => {
+                        let outbox = self.outbox.clone();
+                        let id = client_id.to_owned();
+                        let Ok(Some(item)) = blocking(move || Ok(outbox.get_by_client_id(&id)?)).await
+                        else { return false; };
+                        item
+                    }
+                    Err(RecvError::Closed) => return false,
+                };
+                if let Some(confirmed) = notification_confirmation(&item, client_id, thread) {
+                    return confirmed;
+                }
+            }
+        }).await.unwrap_or(false)
+    }
     pub async fn queue_notification_open(&self, n: &DesktopNotification, compose: bool) -> bool {
         if (compose && n.reaction) || !self.notification_allowed(n).await {
             return false;
@@ -586,6 +739,21 @@ impl App {
         } else {
             NotificationOpen::Thread(thread)
         })
+    }
+}
+
+fn notification_confirmation(item: &OutboxItem, client_id: &str, thread: &Thread) -> Option<bool> {
+    if item.client_id != client_id || item.kind != OutboxKind::SendText || !item.retry_blocked
+        || item.schedule_at.is_some() || item.account_id != thread.account_id
+        || item.chat_id != thread.chat_id || item.topic_id != thread.topic_id
+    {
+        return None;
+    }
+    match item.state {
+        OutboxState::Sent => Some(matches!(item.result_message_ids.as_deref(), Some([id])
+            if is_valid_id(id) && !id.starts_with("local:"))),
+        OutboxState::Failed | OutboxState::Cancelled => Some(false),
+        OutboxState::Queued | OutboxState::Sending => None,
     }
 }
 
@@ -622,6 +790,20 @@ mod tests {
             gate.active_epoch(Instant::now() + std::time::Duration::from_secs(1)),
             Some(4)
         );
+    }
+
+    #[test]
+    fn shutdown_suppression_cannot_be_reopened() {
+        let gate = NotificationSuppression::default();
+        let original = Instant::now();
+        assert!(gate.action_epoch(0, original).is_some());
+        gate.close();
+        gate.set_suppressed(true);
+        gate.set_suppressed(false);
+        gate.set_ghost(true);
+        gate.set_ghost(false);
+        assert!(gate.active_epoch(Instant::now()).is_none());
+        assert!(gate.action_epoch(0, original).is_none());
     }
     #[tokio::test]
     async fn stored_app_modes_drive_current_delivery_while_silent_and_quiet_still_apply() {

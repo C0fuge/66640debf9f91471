@@ -1,5 +1,6 @@
 import { createContext,useCallback,useContext,useEffect,useLayoutEffect,useRef,useState,type ReactNode } from "react";
 import type { AppLockState,CoreClient } from "../core";
+import { useLocale } from "../i18n";
 import { idleDelays,lockSupport,validLockState } from "../core/appLock";
 import "./appLock.css";
 
@@ -90,14 +91,17 @@ function Unlock({client,state,update}:{client:CoreClient;state:AppLockState;upda
     <button disabled={busy||remaining>0} type="submit">Unlock</button>
   </form></main>;
 }
-export function AppLockButton() {
+export function AppLockButton({ inPreferences = false }: { inPreferences?: boolean } = {}) {
   const context=useContext(Context);const [open,setOpen]=useState(false);
+  const { t } = useLocale();
   if(!context)return null;
-  return <><button type="button" className="app-settings-button" onClick={()=>setOpen(true)}>Passcode</button>
+  return <><button type="button" className={inPreferences ? "preferences-palette-accent" : "app-settings-button"}
+    data-setting={inPreferences ? "app-passcode" : undefined} aria-haspopup="dialog" onClick={()=>setOpen(true)}>{t("Passcode")}</button>
     {open&&<LockSettings context={context} close={()=>setOpen(false)}/>}</>;
 }
 function LockSettings({context,close}:{context:LockContext;close:()=>void}) {
   const {client,state,lock,update}=context;
+  const { t } = useLocale();
   const existing=useRef<HTMLInputElement>(null),next=useRef<HTMLInputElement>(null),confirm=useRef<HTMLInputElement>(null);
   const [idle,setIdle]=useState(state.idleSeconds),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
   const [changePasscode,setChangePasscode]=useState(!state.configured);
@@ -115,7 +119,7 @@ function LockSettings({context,close}:{context:LockContext;close:()=>void}) {
       .finally(()=>{params.passcode=null;params.existingPasscode=null;if(mounted.current)setBusy(false);});
   };
   return <div className="app-lock-backdrop"><form className="app-lock-card" role="dialog" aria-modal="true" aria-labelledby="passcode-heading" onKeyDown={event=>{
-    if(event.key==="Escape"&&!busy){event.stopPropagation();clear();close();}
+    if(event.key==="Escape"){event.preventDefault();event.stopPropagation();if(!busy){clear();close();}}
     if(event.key==="Tab") {
       const items=Array.from(event.currentTarget.querySelectorAll<HTMLElement>("input:not(:disabled),select:not(:disabled),button:not(:disabled)"));
       const first=items[0],last=items.at(-1);
@@ -128,7 +132,7 @@ function LockSettings({context,close}:{context:LockContext;close:()=>void}) {
     {state.configured&&<label className="app-lock-change"><input type="checkbox" checked={changePasscode} disabled={busy} onChange={event=>{setChangePasscode(event.target.checked);if(next.current)next.current.value="";if(confirm.current)confirm.current.value="";}}/>Change passcode</label>}
     {changePasscode&&<><label>{state.configured?"New passcode":"Passcode"}<input ref={next} type="password" autoComplete="off" required minLength={4} maxLength={256} disabled={busy}/></label>
     <label>Confirm passcode<input ref={confirm} type="password" autoComplete="off" required minLength={4} maxLength={256} disabled={busy}/></label></>}
-    <label>Lock after inactivity<select value={idle} onChange={event=>setIdle(Number(event.target.value))} disabled={busy}>{idleDelays.map((seconds,index)=><option key={seconds} value={seconds}>{["1 minute","5 minutes","15 minutes","1 hour","5 hours"][index]}</option>)}</select></label>
+    <label>Lock after inactivity<select value={idle} onChange={event=>setIdle(Number(event.target.value))} disabled={busy}>{idleDelays.map((seconds,index)=><option key={seconds} value={seconds}>{seconds===0 ? t("Only when I lock it") : ["1 minute","5 minutes","15 minutes","1 hour","5 hours"][index-1]}</option>)}</select></label>
     <p role="status">{notice}</p><div className="app-lock-actions"><button type="button" disabled={busy} onClick={()=>{clear();close();}}>Cancel</button>
       {state.configured&&<><button type="button" disabled={busy} onClick={()=>save(true)}>Remove passcode</button><button type="button" disabled={busy} onClick={lock}>Lock now</button></>}
       <button type="submit" disabled={busy}>Save</button></div>

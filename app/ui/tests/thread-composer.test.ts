@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CoreClient, HistoryItem, Message, OutboxItem, ThreadKey } from "../src/core";
-import { changeOutbox, draftFor, checkAcceptance, editDraftEntities, sendDraft, replySelection } from "../src/components/composer/drafts";
+import { changeOutbox, draftFor, checkAcceptance, editDraftEntities, sendDraft, replySelection, supportsOutboxRetry } from "../src/components/composer/drafts";
 import type { ComposerDraftView } from "../src/core/composerDraft";
 import { distinctItems, messageDate, prependPage, unreadStart } from "../src/components/thread/history";
 import { watchLocalHistory } from "../src/components/thread/historySignal";
@@ -265,6 +265,20 @@ test("retry targets the item's exact topic and an ambiguous reply blocks another
   assert.equal(draftFor(core, thread).snapshot().outboxPhase, "reconcile");
   await changeOutbox(draft, core, failed, "retry", true);
   assert.equal(targets.length, 1);
+});
+
+test("notification outbox rows expose neither a normal nor a confirmed retry", async () => {
+  const core = client({ retryOutbox: async () => assert.fail("one-shot reply reached retry transport") });
+  const draft = draftFor(core, thread);
+  const failed: OutboxItem = { ...item(thread), state: "failed", outcomeUnknown: true };
+  const notification: OutboxItem = { ...failed, retryAllowed: false };
+  assert.equal(supportsOutboxRetry(failed), true);
+  assert.equal(supportsOutboxRetry(notification), false);
+  for (const confirmed of [false, true]) {
+    await assert.rejects(() => changeOutbox(draft, core, notification, "retry", confirmed),
+      { code: "unsupported" });
+  }
+  assert.equal(draft.snapshot().outboxPhase, null);
 });
 
 test("malformed or foreign text acceptance retains the draft and never automatically enqueues again", async () => {

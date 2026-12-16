@@ -1,6 +1,6 @@
 //! Linux freedesktop notifications. No message text or contact names leave the app.
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashSet, VecDeque},
     future::Future,
     sync::{
         Arc,
@@ -9,45 +9,66 @@ use std::{
     time::Duration,
 };
 
-use ch_app::{App, DesktopNotification, NotificationDelivery, NotificationEvents, NotificationThread};
+use ch_app::{
+    App, DesktopNotification, NotificationDelivery, NotificationEvents, NotificationRead,
+    NotificationReply, NotificationThread,
+};
 use futures_util::{StreamExt, future::join_all};
 use tauri::{AppHandle, Emitter};
-use zbus::{Proxy, proxy::CacheProperties, zvariant::Value};
+use zbus::{Message, Proxy, proxy::CacheProperties, zvariant::Value};
 
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 const BUS_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_DISPLAYED: usize = 128;
-static NEXT_REPLY_ACTION: AtomicU64 = AtomicU64::new(1);
+const MAX_INLINE_IDS: usize = 4096;
+const INLINE_REPLY: &str = "inline-reply";
+static NEXT_ACTION: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, PartialEq, Eq)]
+enum Action {
+    Open,
+    Compose,
+    MarkRead,
+}
 
 struct NotificationActions {
     reply: Option<String>,
+    mark_read: Option<String>,
+    inline: bool,
 }
 
 impl NotificationActions {
-    fn new(reaction: bool) -> Self {
+    fn new(reaction: bool, can_mark_read: bool, inline: bool) -> Self {
         // A same-thread replacement reuses the numeric ID. Use a new action
-        // key so a delayed Reply for the earlier notification cannot match it.
-        let reply = (!reaction).then(|| {
-            let sequence = NEXT_REPLY_ACTION.fetch_add(1, Ordering::Relaxed);
-            format!("reply-{sequence}")
-        });
-        Self { reply }
+        // key for each non-default action on the earlier popup.
+        let sequence = NEXT_ACTION.fetch_add(1, Ordering::Relaxed);
+        let inline = !reaction && inline;
+        let reply = (!reaction && !inline).then(|| format!("reply-{sequence}"));
+        let mark_read = (!reaction && can_mark_read).then(|| format!("mark-read-{sequence}"));
+        Self { reply, mark_read, inline }
     }
 
     fn advertised(&self) -> Vec<&str> {
         let mut actions = vec!["default", "Open"];
-        if let Some(reply) = self.reply.as_deref() {
+        if self.inline {
+            actions.extend([INLINE_REPLY, "Reply"]);
+        } else if let Some(reply) = self.reply.as_deref() {
             actions.extend([reply, "Reply"]);
+        }
+        if let Some(mark_read) = self.mark_read.as_deref() {
+            actions.extend([mark_read, "Mark as read"]);
         }
         actions
     }
 
-    fn compose(&self, action: &str) -> Option<bool> {
+    fn invoked(&self, action: &str) -> Option<Action> {
         if action == "default" {
-            Some(false)
+            Some(Action::Open)
+        } else if self.reply.as_deref() == Some(action) {
+            Some(Action::Compose)
         } else {
-            (self.reply.as_deref() == Some(action)).then_some(true)
+            (self.mark_read.as_deref() == Some(action)).then_some(Action::MarkRead)
         }
     }
 }
@@ -56,6 +77,8 @@ struct Displayed {
     id: u32,
     candidate: DesktopNotification,
     actions: NotificationActions,
+    read: Option<NotificationRead>,
+    reply: Option<NotificationReply>,
 }
 
 type DisplayedThreads = BTreeMap<NotificationThread, Displayed>;
@@ -64,6 +87,7 @@ struct Session {
     proxy: Proxy<'static>,
     bus: Proxy<'static>,
     owner: String,
+    recipient: Option<String>,
     signals: zbus::proxy::SignalStream<'static>,
 }
 
@@ -112,7 +136,7 @@ async fn bounded<T>(future: impl Future<Output = zbus::Result<T>>) -> Result<T, 
 
 async fn connect() -> Result<Session, ()> {
     // Bound the entire handshake, including match rule registration.
-    bounded(async {
+    let mut session = bounded(async {
         let connection = zbus::Connection::session().await?;
         let bus = zbus::proxy::Builder::<Proxy<'_>>::new(&connection)
             .destination("org.freedesktop.DBus")?
@@ -136,10 +160,16 @@ async fn connect() -> Result<Session, ()> {
             proxy,
             bus,
             owner,
+            recipient: None,
             signals,
         })
     })
-    .await
+    .await?;
+    let capabilities: Result<Vec<String>, ()> = bounded(session.proxy.call("GetCapabilities", &())).await;
+    if capabilities.is_ok_and(|caps| caps.iter().any(|cap| cap == INLINE_REPLY)) {
+        session.recipient = session.proxy.connection().unique_name().map(ToString::to_string);
+    }
+    Ok(session)
 }
 
 impl Session {
@@ -151,12 +181,13 @@ impl Session {
 
 async fn serve(
     handle: &AppHandle,
-    app: &App,
+    app: &Arc<App>,
     events: &mut NotificationEvents,
     mut session: Session,
 ) {
     let stop = app.shutdown_signal();
     let mut displayed = DisplayedThreads::new();
+    let mut inline_ids = HashSet::new();
     let mut pending = VecDeque::new();
     let mut ticks = tokio::time::interval(Duration::from_millis(250));
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -191,19 +222,35 @@ async fn serve(
                     // Eviction is deterministic and closes only our own ID.
                     close_all(&session.proxy, [entry.id]).await;
                 }
+                let inline_session = session.recipient.is_some();
+                if inline_session {
+                    if inline_ids.len() == MAX_INLINE_IDS { break 'session; }
+                    // NotificationReplied has no action key. Give each popup a fresh
+                    // ID and retain all previously assigned IDs on this connection.
+                    if let Some(entry) = displayed.remove(&candidate.thread) {
+                        close_all(&session.proxy, [entry.id]).await;
+                    }
+                }
                 let replaces = displayed.get(&candidate.thread).map_or(0, |entry| entry.id);
-                // Recheck popup and sound together after any asynchronous eviction/owner lookup.
+                let reply = if inline_session { app.observe_notification_reply(&candidate).await } else { None };
+                let read = app.observe_notification_read(&candidate).await;
+                // Recheck popup and sound together after the original read observation.
                 let delivery = app.notification_delivery(&candidate).await;
                 if delivery == NotificationDelivery::Suppress { continue; }
-                let actions = NotificationActions::new(candidate.reaction);
+                let actions = NotificationActions::new(candidate.reaction, read.is_some(), reply.is_some());
                 let Ok(id) = notify(&session.proxy, replaces, &candidate, &delivery, &actions).await else { break 'session; };
+                if inline_session && !inline_ids.insert(id) {
+                    forget(&mut displayed, id);
+                    if id != 0 { close_all(&session.proxy, [id]).await; }
+                    continue;
+                }
                 if id != 0 && !app.notification_allowed(&candidate).await {
                     forget(&mut displayed, id);
                     close_all(&session.proxy, [id]).await;
                     continue;
                 }
                 if id != 0 {
-                    remember(&mut displayed, id, candidate, actions);
+                    remember(&mut displayed, id, candidate, actions, read, reply);
                 }
             }
             signal = session.signals.next() => {
@@ -217,22 +264,53 @@ async fn serve(
                             forget(&mut displayed, id);
                         }
                     }
-                    Some("ActionInvoked") => {
-                        let Ok((id, action)) = signal.body().deserialize::<(u32, String)>() else { continue; };
-                        let Some((thread, entry)) = displayed.iter().find(|(_, entry)| entry.id == id) else { continue; };
-                        let Some(compose) = entry.actions.compose(&action) else { continue; };
+                    Some("NotificationReplied") => {
+                        // KDE directs this signal to the connection that called Notify.
+                        // After reconnect, delayed signals for the old connection
+                        // cannot authorize replies even if the daemon repeats an ID.
+                        let Some((id, text)) = inline_submission(&signal, &session.owner, session.recipient.as_deref())
+                        else { continue; };
+                        let Some((thread, _)) = displayed.iter().find(|(_, entry)| {
+                            entry.id == id && entry.actions.inline && entry.reply.is_some()
+                        }) else { continue; };
                         if !session.owns_name().await { break; }
                         let thread = thread.clone();
                         let Some(entry) = displayed.remove(&thread) else { continue; };
-                        // Core revalidates and stores a pending target.
-                        // The renderer also consumes it at startup: an event alone
-                        // would be lost while its listener was not mounted.
-                        if app.queue_notification_open(&entry.candidate, compose).await {
-                            let _ = handle.emit("desktop-notification-open", ());
-                            let window_handle = handle.clone();
-                            let _ = handle.run_on_main_thread(move || {
-                                crate::tray::show_window(&window_handle, true);
+                        if let Some(reply) = entry.reply {
+                            let app = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                app.reply_to_notification(reply, text).await;
                             });
+                        }
+                        close_all(&session.proxy, [id]).await;
+                    }
+                    Some("ActionInvoked") => {
+                        let Ok((id, action)) = signal.body().deserialize::<(u32, String)>() else { continue; };
+                        let Some((thread, entry)) = displayed.iter().find(|(_, entry)| entry.id == id) else { continue; };
+                        let Some(action) = entry.actions.invoked(&action) else { continue; };
+                        if !session.owns_name().await { break; }
+                        let thread = thread.clone();
+                        let Some(entry) = displayed.remove(&thread) else { continue; };
+                        match action {
+                            Action::MarkRead => {
+                                if let Some(read) = entry.read {
+                                    let app = app.clone();
+                                    tauri::async_runtime::spawn(async move {
+                                        app.mark_notification_read(read).await;
+                                    });
+                                }
+                            }
+                            Action::Open | Action::Compose => {
+                                // The renderer consumes this target even at startup,
+                                // when its event listener may not be mounted yet.
+                                if app.queue_notification_open(&entry.candidate, action == Action::Compose).await {
+                                    let _ = handle.emit("desktop-notification-open", ());
+                                    let window_handle = handle.clone();
+                                    let _ = handle.run_on_main_thread(move || {
+                                        crate::tray::show_window(&window_handle, true);
+                                    });
+                                }
+                            }
                         }
                         close_all(&session.proxy, [id]).await;
                     }
@@ -246,11 +324,27 @@ async fn serve(
     close_all(&session.proxy, displayed.values().map(|entry| entry.id)).await;
 }
 
+fn inline_submission(signal: &Message, owner: &str, recipient: Option<&str>) -> Option<(u32, String)> {
+    let header = signal.header();
+    if recipient.is_none()
+        || header.destination().map(|name| name.as_str()) != recipient
+        || header.sender().map(|name| name.as_str()) != Some(owner)
+        || header.member().map(|name| name.as_str()) != Some("NotificationReplied")
+    {
+        return None;
+    }
+    let body = signal.body();
+    let (id, text) = body.deserialize::<(u32, &str)>().ok()?;
+    (id != 0 && NotificationReply::valid_text(text)).then(|| (id, text.to_owned()))
+}
+
 fn remember(
     displayed: &mut DisplayedThreads,
     id: u32,
     candidate: DesktopNotification,
     actions: NotificationActions,
+    read: Option<NotificationRead>,
+    reply: Option<NotificationReply>,
 ) {
     // Keep at most one entry per numeric ID, even if a daemon returns a
     // duplicate. Reply also requires the action key specific to that entry.
@@ -261,6 +355,8 @@ fn remember(
             id,
             candidate,
             actions,
+            read,
+            reply,
         },
     );
 }
@@ -299,7 +395,11 @@ async fn notify(
     delivery: &NotificationDelivery,
     actions: &NotificationActions,
 ) -> Result<u32, ()> {
-    let hints = sound_hints(delivery);
+    let mut hints = sound_hints(delivery);
+    if actions.inline {
+        hints.insert("x-kde-reply-placeholder-text", Value::from("Type a reply…"));
+        hints.insert("x-kde-reply-submit-button-text", Value::from("Send"));
+    }
     let body = if candidate.reaction {
         "New reaction"
     } else {
@@ -326,24 +426,59 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reply_key_matches_only_the_display_that_advertised_it() {
-        let previous = NotificationActions::new(false);
-        let replacement = NotificationActions::new(false);
+    fn quick_actions_match_only_the_display_that_advertised_them() {
+        let previous = NotificationActions::new(false, true, false);
+        let replacement = NotificationActions::new(false, true, false);
         let previous_actions = previous.advertised();
         let replacement_actions = replacement.advertised();
         assert_eq!(&previous_actions[..2], ["default", "Open"]);
         assert_eq!(previous_actions[3], "Reply");
         assert_eq!(replacement_actions[3], "Reply");
-        assert_eq!(previous.compose(previous_actions[2]), Some(true));
-        assert_eq!(replacement.compose(previous_actions[2]), None);
-        assert_eq!(replacement.compose(replacement_actions[2]), Some(true));
-        assert_eq!(replacement.compose("default"), Some(false));
-        assert_eq!(replacement.compose("mark-read"), None);
+        assert_eq!(previous_actions[5], "Mark as read");
+        assert_eq!(previous.invoked(previous_actions[2]), Some(Action::Compose));
+        assert_eq!(replacement.invoked(previous_actions[2]), None);
+        assert_eq!(replacement.invoked(replacement_actions[2]), Some(Action::Compose));
+        assert_eq!(replacement.invoked("default"), Some(Action::Open));
+        assert_eq!(replacement.invoked("mark-read"), None);
+        assert_eq!(previous.invoked(previous_actions[4]), Some(Action::MarkRead));
+        assert_eq!(replacement.invoked(previous_actions[4]), None);
+        assert_eq!(replacement.invoked(replacement_actions[4]), Some(Action::MarkRead));
 
-        let reaction = NotificationActions::new(true);
+        let unavailable = NotificationActions::new(false, false, false);
+        assert_eq!(unavailable.advertised().len(), 4);
+        assert_eq!(unavailable.invoked(replacement_actions[4]), None);
+        let reaction = NotificationActions::new(true, true, true);
         assert_eq!(reaction.advertised(), ["default", "Open"]);
-        assert_eq!(reaction.compose(previous_actions[2]), None);
-        assert_eq!(reaction.compose("default"), Some(false));
+        assert_eq!(reaction.invoked(previous_actions[2]), None);
+        assert_eq!(reaction.invoked(previous_actions[4]), None);
+        assert_eq!(reaction.invoked("default"), Some(Action::Open));
+    }
+
+    #[test]
+    fn inline_button_requires_a_reply_signal_directed_to_the_current_connection() {
+        let actions = NotificationActions::new(false, false, true);
+        assert_eq!(actions.advertised(), ["default", "Open", "inline-reply", "Reply"]);
+        assert_eq!(actions.invoked(INLINE_REPLY), None);
+        let signal = |member, sender, destination, text| {
+            let builder = Message::signal(PATH, SERVICE, member).unwrap().sender(sender).unwrap();
+            let builder = if let Some(destination) = destination {
+                builder.destination(destination).unwrap()
+            } else {
+                builder
+            };
+            builder.build(&(31_u32, text)).unwrap()
+        };
+        let submitted = signal("NotificationReplied", ":1.5", Some(":1.9"), "  literal 😀 ");
+        assert_eq!(inline_submission(&submitted, ":1.5", Some(":1.9")), Some((31, "  literal 😀 ".into())));
+        assert_eq!(inline_submission(&submitted, ":1.6", Some(":1.9")), None);
+        assert_eq!(inline_submission(&submitted, ":1.5", Some(":1.10")), None);
+        assert_eq!(inline_submission(&submitted, ":1.5", None), None);
+        let broadcast = signal("NotificationReplied", ":1.5", None, "  literal 😀 ");
+        assert_eq!(inline_submission(&broadcast, ":1.5", Some(":1.9")), None);
+        let empty = signal("NotificationReplied", ":1.5", Some(":1.9"), "  \t");
+        assert_eq!(inline_submission(&empty, ":1.5", Some(":1.9")), None);
+        let clicked = signal("ActionInvoked", ":1.5", Some(":1.9"), "inline-reply");
+        assert_eq!(inline_submission(&clicked, ":1.5", Some(":1.9")), None);
     }
 
     #[test]

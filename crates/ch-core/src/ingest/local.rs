@@ -125,13 +125,18 @@ impl Ingest {
         Ok(self
             .local_tx(account_id, "local.sent", |conn, out, now| {
                 self.check_account(conn, plugin_id, account_id)?;
-                if let Some(cid) = client_id
-                    && let Some(item) = ch_db::get_outbox_by_client_id(conn, cid)?
+                let item = client_id.map(|cid| ch_db::get_outbox_by_client_id(conn, cid))
+                    .transpose()?.flatten();
+                let client_id = client_id.filter(|_| {
+                    !item.as_ref().is_some_and(crate::outbox::is_notification_text_row)
+                });
+                if client_id.is_some()
+                    && let Some(item) = &item
                     && item.method == "messages.send"
                     && item.params.get("reply_to").is_some_and(|value| !value.is_null())
                     && (item.account_id != account_id || messages.len() != 1
                         || messages[0].direction != Direction::Out
-                        || !super::send_destination_matches(conn, &item, &messages[0])?)
+                        || !super::send_destination_matches(conn, item, &messages[0])?)
                 {
                     // Validate the actual observation before a requested local
                     // echo can be rekeyed/merged, or a foreign stub can be made.
@@ -157,7 +162,7 @@ impl Ingest {
                         re.updated_at = now;
                         ch_db::update_message(conn, &re)?;
                     }
-                    if let Some(o) = ch_db::get_outbox_by_client_id(conn, cid)? {
+                    if let Some(o) = item {
                         let ids: Vec<String> = messages.iter().map(|m| m.id.clone()).collect();
                         ch_db::set_outbox_sent(conn, o.id, &ids)?;
                     }
@@ -285,18 +290,20 @@ impl Ingest {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn apply_original_read(
+    pub(crate) fn apply_original_read<T>(
         &self,
         account_id: &str,
         chat_id: &str,
         topic_id: Option<&str>,
         max_message_id: &str,
-        check: impl FnOnce(&Connection) -> bool,
+        check: impl FnOnce(&Connection) -> Option<T>,
     ) -> Result<Option<Applied>> {
+        let mut authority = None;
         let (applied, changed) = self.local_tx(account_id, "local.read", |conn, out, now| {
-            if !check(conn) {
+            let Some(guard) = check(conn) else {
                 return Ok(false);
-            }
+            };
+            authority = Some(guard);
             self.on_read_inbox(conn, account_id, chat_id, topic_id, max_message_id, Some(0), now, out)?;
             if topic_id.is_none()
                 && let Some(mut chat) = ch_db::get_conversation(conn, account_id, chat_id)?
@@ -307,6 +314,7 @@ impl Ingest {
             }
             Ok(true)
         })?;
+        drop(authority);
         Ok(changed.then_some(applied))
     }
 

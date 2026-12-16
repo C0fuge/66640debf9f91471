@@ -17,6 +17,14 @@ try {
   assert.equal(await page.getByLabel("Passcode",{exact:true}).getAttribute("type"),"password");
   await unlock();await page.getByLabel("Draft",{exact:true}).fill("Synthetic unsent draft");
   await page.getByRole("button",{name:"Passcode",exact:true}).click();
+  const settings = page.getByRole("dialog", { name: "Application passcode" });
+  await settings.getByLabel("Existing passcode", { exact: true }).fill("2468");
+  await settings.getByLabel("Lock after inactivity").selectOption({ label: "Only when I lock it" });
+  await settings.getByRole("button", { name: "Save", exact: true }).click();
+  await settings.waitFor({ state: "detached" });
+  await page.getByLabel("Draft", { exact: true }).fill("Synthetic unsent draft");
+  await page.getByRole("button", { name: "Passcode", exact: true }).click();
+  assert.equal(await settings.getByLabel("Lock after inactivity").inputValue(), "0");
   const existing=await page.getByLabel("Existing passcode",{exact:true}).elementHandle();
   await existing.fill("2468");
   await page.keyboard.press("Control+l");

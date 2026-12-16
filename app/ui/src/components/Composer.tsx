@@ -5,7 +5,7 @@ import type { AccountSummary,ChatSummary, ComposerProps, CoreChange, CoreClient,
 import { maxVideoNoteBytes, maxVoiceBytes } from "../core/fileImport";
 import { isScheduledFileOutboxItem, scheduledOutboxStatus, scheduledTime } from "../core/textSchedule";
 import { captureScheduledDraft, changeOutbox, checkAcceptance, currentScheduledDraft, draftFor, editDraftEntities, sendDraft, sendScheduledDraft,
-  supportedDraftFormatting, toggleDraftFormatting, type DraftFormatting, type ScheduledDraft } from "./composer/drafts";
+  supportedDraftFormatting, supportsOutboxRetry, toggleDraftFormatting, type DraftFormatting, type ScheduledDraft } from "./composer/drafts";
 import { PlannedSendTime, ScheduleTextDialog } from "./composer/ScheduleTextDialog";
 import { ScheduledMessagesPanel } from "./thread/ScheduledMessagesPanel";
 import { RichText } from "./thread/RichText";
@@ -261,7 +261,7 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
   }
 
   function updateOutbox(item: OutboxItem, action: "cancel" | "retry", confirmed = false) {
-    if (action === "retry" && (restricted || item.kind === "sendFile" || item.scheduleAt !== undefined)) return;
+    if (action === "retry" && (restricted || !supportsOutboxRetry(item))) return;
     if (action === "retry" && item.outcomeUnknown && !confirmed) {
       setConfirmItem(item.id);
       return;
@@ -293,19 +293,21 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
             <div className="composer-outbox-row">
               <span className="composer-item-label">{item.kind === "sendFile" ? t("File · ") : ""}
                 {schedule === "unconfirmed" ? t("Admission unconfirmed")
-                  : schedule === "confirmed" ? t("Scheduled for delivery") : renderNotice(stateLabel[item.state])} <small title={item.id}>{item.id}</small>
+                  : schedule === "confirmed" ? t("Scheduled for delivery")
+                  : item.retryAllowed === false && item.outcomeUnknown ? t("Outcome unknown")
+                  : renderNotice(stateLabel[item.state])} <small title={item.id}>{item.id}</small>
                 {thread.topicId === null && item.thread.topicId !== null && <small>{t("Topic {id}", { id: item.thread.topicId })}</small>}
               </span>
               {(item.state === "queued" || item.state === "sending") && !isScheduledFileOutboxItem(item) &&
                 <button type="button" disabled={outboxLocked} onClick={() => updateOutbox(item, "cancel")}>{t("Cancel")}</button>}
-              {item.kind === "sendText" && item.scheduleAt === undefined && item.state === "failed" && confirmItem !== item.id &&
+              {supportsOutboxRetry(item) && item.state === "failed" && confirmItem !== item.id &&
                 <button type="button" disabled={outboxLocked || restricted} onClick={() => updateOutbox(item, "retry")}>{t("Retry")}</button>}
             </div>
             {scheduledTime(item.scheduleAt) && <div className="composer-file-meta">{t("Scheduled for")} <PlannedSendTime scheduleAt={item.scheduleAt} /></div>}
             {schedule === "unconfirmed" && <div className="composer-warning">{t("Scheduling could not be confirmed for this outbox item.")}</div>}
             {uploadNotice(item, locale) && <div className="composer-file-meta">{uploadNotice(item, locale)}</div>}
             {item.kind === "sendFile" && item.outcomeUnknown && <div className="composer-warning">{t("Delivery could not be confirmed. Sending this file again could duplicate it.")}</div>}
-            {item.kind === "sendText" && item.scheduleAt === undefined && item.state === "failed" && confirmItem === item.id && <div className="composer-warning">{t("This message may already have been delivered. Retrying could send a duplicate.")}<div><button type="button" disabled={outboxLocked || restricted} onClick={() => updateOutbox(item, "retry", true)}>{t("Retry anyway")}</button>
+            {supportsOutboxRetry(item) && item.state === "failed" && confirmItem === item.id && <div className="composer-warning">{t("This message may already have been delivered. Retrying could send a duplicate.")}<div><button type="button" disabled={outboxLocked || restricted} onClick={() => updateOutbox(item, "retry", true)}>{t("Retry anyway")}</button>
                 <button type="button" onClick={() => setConfirmItem(null)}>{t("Keep failed")}</button></div>
             </div>}
           </li>;

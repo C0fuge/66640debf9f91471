@@ -617,6 +617,7 @@ impl App {
             let _guard = guard;
             let item = fetch()?;
             if item.kind != kind { return Err(Failure::Missing); }
+            if retry && item.retry_blocked { return Err(Failure::Unsupported); }
             Ok(projection::outbox(if retry {
                 outbox.retry(item.id)?
             } else {

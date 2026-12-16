@@ -55,6 +55,7 @@ const settings = {
   "auto-download": { label: "Automatic media download", keywords: {
     en: "auto download auto-download autodownload downloads limit size", ru: "автозагрузка загрузка скачивание хранение автоматически лимит размер",
   }, aliases: ["Data and storage", "Private chats", "Groups", "Channels", "Photos", "Videos", "Files", "Voice messages and music"] },
+  "app-passcode": { label: "Passcode", keywords: { en: "privacy lock manual idle", ru: "приватность пароль блокировка бездействие" }, aliases: ["Only when I lock it"] },
   "mark-read-on-open": { label: "Mark chats read when opened", keywords: {
     en: "privacy automatic read receipts opening conversations unread", ru: "приватность автоматически при открытии чата уведомления о прочтении",
   } },

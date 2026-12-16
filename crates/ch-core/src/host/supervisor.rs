@@ -3552,14 +3552,15 @@ async fn handle_incoming(
                             let mut storage = None;
                             let connected = registry.connected_account_token(pid, account_id, |record| {
                                 if !same_owner(record) { return false; }
-                                if can_download {
+                                if can_read || can_download {
                                     storage = record.start.as_ref().and_then(|start| start.owner.as_ref())
                                         .map(|owner| Arc::new(owner.observed.clone()));
                                 }
                                 true
                             })?;
-                            let read = can_read.then(|| crate::runtime::IncomingReadSource::capture(connected.clone()));
-                            let media = storage.map(|storage| crate::runtime::auto_download::MediaDownloadSource {
+                            let read = storage.as_ref().filter(|_| can_read).map(|storage|
+                                crate::runtime::IncomingReadSource::capture(connected.clone(), storage.clone()));
+                            let media = storage.filter(|_| can_download).map(|storage| crate::runtime::auto_download::MediaDownloadSource {
                                 storage, connected, accepted_at: Instant::now(),
                                 ghost: registry.auto_download_epoch.lock().unwrap_or_else(std::sync::PoisonError::into_inner).child_token(),
                             });

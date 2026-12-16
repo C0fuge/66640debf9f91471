@@ -120,7 +120,7 @@ struct Inner {
     #[cfg(target_os="linux")]
     issuer:Arc<()>,
     #[cfg(target_os="linux")]
-    failed:tokio_util::sync::CancellationToken,
+    failed:super::NotificationActionEpoch,
     state: Mutex<State>,
 }
 
@@ -174,14 +174,18 @@ impl ExclusiveProof<'_> {
             return Err(ManagedProofError::TaskFailed);
         }
         let result=self.inner.run_reserved(work);
-        if !matches!(&result,Ok(Ok(_))) && self.inner.possibly_pending_ready() {self.inner.failed.cancel();}
+        if !matches!(&result,Ok(Ok(_))) && self.inner.possibly_pending_ready() {self.inner.failed.revoke();}
         result
     }
 }
 
 impl ManagedProofWriter {
     #[cfg(target_os="linux")]
-    pub(crate) fn failure_signal(&self)->tokio_util::sync::CancellationToken {self.inner.failed.clone()}
+    pub(crate) fn failure_signal(&self)->tokio_util::sync::CancellationToken {self.inner.failed.signal()}
+    #[cfg(target_os="linux")]
+    pub(crate) fn notification_failure_epoch(&self) -> &super::NotificationActionEpoch { &self.inner.failed }
+    #[cfg(target_os="linux")]
+    pub(crate) fn report_storage_failure(&self) { self.inner.failed.revoke(); }
     // The caller must already be this service's actual counted blocking job.
     // Reserve BEFORE waiting on metadata exclusion, and reuse that slot for each
     // inline FULL page: queued ordinary writers may occupy every remaining slot.
@@ -217,7 +221,7 @@ impl ManagedProofWriter {
                 #[cfg(target_os="linux")]
                 issuer:Arc::new(()),
                 #[cfg(target_os="linux")]
-                failed:tokio_util::sync::CancellationToken::new(),
+                failed:super::NotificationActionEpoch::default(),
                 state: Mutex::new(State { closed: false,#[cfg(target_os="linux")] native_closed:false, jobs: Vec::new() }),
             }),
         }

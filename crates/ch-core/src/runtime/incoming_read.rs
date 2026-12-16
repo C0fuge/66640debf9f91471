@@ -1,5 +1,5 @@
 //! Ephemeral identity of one genuinely live, committed incoming message.
-use std::time::{Duration, Instant};
+use std::{sync::Arc, time::{Duration, Instant}};
 
 use ch_db::{AccountRow, ConversationRow, HistoryGeneration, MessageRow};
 use ch_protocol::common::is_valid_id;
@@ -7,7 +7,7 @@ use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
-use super::{LogicalOwnerObservation, incoming_receipt_anchor};
+use super::{AccountStorageObservation, LogicalOwnerObservation, incoming_receipt_anchor};
 use crate::{
     history::ChatKey,
     ingest::{Applied, Change},
@@ -22,13 +22,15 @@ const MESSAGE_FUTURE_MS: i64 = 30_000;
 pub(crate) struct IncomingReadSource {
     accepted_at: Instant,
     connected: CancellationToken,
+    storage: Arc<AccountStorageObservation>,
 }
 
 impl IncomingReadSource {
-    pub(crate) fn capture(connected: CancellationToken) -> Self {
+    pub(crate) fn capture(connected: CancellationToken, storage: Arc<AccountStorageObservation>) -> Self {
         Self {
             accepted_at: Instant::now(),
             connected,
+            storage,
         }
     }
 
@@ -46,6 +48,7 @@ pub struct IncomingReadTarget {
     row_key: i64,
     generation: HistoryGeneration,
     scope_revision: String,
+    me_user_id: Option<String>,
     owner: LogicalOwnerObservation,
     source: IncomingReadSource,
 }
@@ -79,6 +82,25 @@ impl IncomingReadTarget {
     /// Check the fresh canonical row before publishing the refresh signal.
     pub fn current_in(&self, conn: &Connection) -> bool {
         self.is_current() && self.check_in(conn).unwrap_or(false) && self.is_current()
+    }
+
+    pub(crate) fn notification_scope(
+        &self,
+    ) -> (&AccountStorageObservation, &HistoryGeneration, &CancellationToken, Option<&str>) {
+        (&self.source.storage, &self.generation, &self.source.connected, self.me_user_id.as_deref())
+    }
+
+    /// The original notification's account storage identity. An enqueue still
+    /// needs to reacquire the matching storage binding and validate the target.
+    pub fn notification_owner(&self) -> &AccountStorageObservation {
+        &self.source.storage
+    }
+
+    pub(crate) fn notification_current(&self, conn: &Connection) -> bool {
+        !self.source.connected.is_cancelled()
+            && !self.owner.is_revoked()
+            && !self.source.storage.is_revoked()
+            && self.check_in(conn).unwrap_or(false)
     }
 
     fn check_in(&self, conn: &Connection) -> ch_db::Result<bool> {
@@ -262,6 +284,7 @@ pub(super) fn committed_targets(
             row_key: row.id,
             generation,
             scope_revision,
+            me_user_id: current.me_user_id.clone(),
             owner: owner.clone(),
             source: source.clone(),
         });

@@ -204,6 +204,212 @@ fn selection(page: &Value, message: &str) -> Value {
     json!({"messageId": message, "rowKey": row["message"]["rowKey"], "ownerContext": page["readSelection"]["ownerContext"]})
 }
 
+#[tokio::test]
+async fn notification_mark_uses_its_committed_watermark_and_never_opens_the_thread() {
+    let f = Fixture::new("notification").await;
+    let mut notifications = f.app.notification_events();
+    f.control("12").await;
+    let candidate = notification_candidate(&mut notifications).await;
+    let read = f.app.observe_notification_read(&candidate).await.unwrap();
+    assert_eq!(candidate.thread.chat_id, "chat");
+    f.app.mark_notification_read(read).await;
+    assert_eq!(f.trace(), [json!({"account_id":"owner","chat_id":"chat","max_message_id":"12"})]);
+    let chat = f.conversation().await;
+    assert_eq!(chat.read_inbox_max_id.as_deref(), Some("12"));
+    assert_eq!(chat.unread_count, 0);
+    assert!(f.app.take_notification_open().await.is_none());
+    f.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn notification_mark_refuses_a_later_frontier_and_lock_unlock() {
+    let f = Fixture::new("notification").await;
+    let mut notifications = f.app.notification_events();
+    f.control("12").await;
+    let original = notification_candidate(&mut notifications).await;
+    let stale = f.app.observe_notification_read(&original).await.unwrap();
+    // MAX orders the inbox by sender timestamp.
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    f.control("13").await;
+    let newer = notification_candidate(&mut notifications).await;
+    let locked = f.app.observe_notification_read(&newer).await.unwrap();
+    f.app.mark_notification_read(stale).await;
+    let suppression = f.app.notification_suppression();
+    suppression.set_suppressed(true);
+    suppression.set_suppressed(false);
+    f.app.mark_notification_read(locked).await;
+    assert!(f.trace().is_empty());
+    assert!(f.conversation().await.read_inbox_max_id.is_none());
+    assert!(f.app.take_notification_open().await.is_none());
+    f.app.shutdown().await;
+}
+
+async fn notification_candidate(events: &mut crate::NotificationEvents) -> crate::DesktopNotification {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let candidates = events.recv().await.unwrap();
+            if let Some(candidate) = candidates.into_iter().next() {
+                return candidate;
+            }
+        }
+    }).await.expect("isolated committed notification")
+}
+
+#[tokio::test]
+async fn notification_reply_sends_literal_thread_text_and_reads_only_after_original_confirmation() {
+    for (mode, expected_state) in [("notification", "sent"), ("notification-unknown", "failed")] {
+        let f = Fixture::new(mode).await;
+        let mut notifications = f.app.notification_events();
+        f.control("12").await;
+        let candidate = notification_candidate(&mut notifications).await;
+        let reply = f.app.observe_notification_reply(&candidate).await.unwrap();
+        f.app.reply_to_notification(reply, " original text 😀 ".into()).await;
+        let row = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let row = f.app.read(move |db| Ok(
+                    ch_db::list_outbox(db.conn(), "owner", None)?.into_iter()
+                        .find(|row| row.state == expected_state)
+                )).await.unwrap();
+                if let Some(row) = row { break row; }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.expect("isolated notification reply settlement");
+        assert_eq!(row.params["_ch_notification_reply"], true);
+        assert_eq!(row.attempts, 1);
+        assert!(row.params.get("reply_to").is_none());
+        assert_eq!(row.params["text"], " original text 😀 ");
+        let trace = std::fs::read_to_string(f.app.core.data_dir().join("read.jsonl.send")).unwrap();
+        let sent: Value = serde_json::from_str(trace.trim()).unwrap();
+        assert_eq!(sent["account_id"], "owner");
+        assert_eq!(sent["chat_id"], "chat");
+        assert!(sent.get("reply_to").is_none());
+        assert_eq!(sent["text"], " original text 😀 ");
+        assert!(sent.get("_ch_notification_reply").is_none());
+        assert!(f.app.take_notification_open().await.is_none());
+        let items = f.app.request(json!({"method":"listOutbox","params":{"thread":f.thread}})).await;
+        assert_eq!(items["value"][0]["retryAllowed"], false);
+        let (noise, mut lagged) = tokio::sync::broadcast::channel(1);
+        for id in ["unrelated-first", "unrelated-second"] {
+            noise.send(ch_core::outbox::OutboxChange::Removed {
+                id: 1, account_id: "owner".into(), client_id: id.into(),
+            }).unwrap();
+        }
+        assert_eq!(
+            f.app.wait_notification_confirmation(&mut lagged, &row.client_id, &f.thread).await,
+            expected_state == "sent",
+            "lag recovers only the exact durable confirmation",
+        );
+        if expected_state == "failed" {
+            assert!(f.trace().is_empty());
+            assert!(f.app.outbox.retry(row.id).is_err());
+            let retry = f.app.request(json!({"method":"retryOutbox","params":{
+                "thread":f.thread,"id":row.client_id
+            }})).await;
+            assert_eq!(retry["error"]["code"], "unsupported");
+            tokio::time::timeout(Duration::from_secs(8), async {
+                loop {
+                    if f.app.read(|db| {
+                        let conn = db.conn();
+                        let chat = ch_db::get_conversation(conn, "owner", "chat")?.unwrap();
+                        let outbound = ch_db::get_message(conn, chat.id, "14")?;
+                        let independent = ch_db::get_message(conn, chat.id, "15")?;
+                        Ok(outbound.is_some_and(|m| m.text.as_deref() == Some("different text with the same client ID"))
+                            && independent.is_some_and(|m| m.text.as_deref() == Some("independent incoming")))
+                    }).await.unwrap() { break; }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            }).await.expect("unrelated canonical messages are still ingested");
+            let exact = ch_protocol::events::Event::from_params("messages.upsert", json!({
+                "account_id":"owner",
+                "messages":[{"id":"16","chat_id":"chat","direction":"out",
+                    "sent_at":ch_protocol::Timestamp::now(),"text":" original text 😀 ",
+                    "ext":{"max":{"client_id":row.client_id}}}]
+            })).unwrap().unwrap();
+            f.app.core.ingest().with_ingest(move |ingest| ingest.apply("max", exact))
+                .await.unwrap().unwrap();
+            let failed = f.app.outbox.get(row.id).unwrap();
+            assert_eq!(failed.state, ch_core::outbox::OutboxState::Failed);
+            assert_eq!(failed.echo_message_id, row.echo_message_id);
+        } else {
+            assert_eq!(f.trace(), [json!({"account_id":"owner","chat_id":"chat","max_message_id":"12"})]);
+        }
+        f.app.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn notification_ack_cannot_override_a_cached_different_topic_with_sparse_none() {
+    let f = Fixture::new("notification").await;
+    let mut notifications = f.app.notification_events();
+    f.control("12").await;
+    let candidate = notification_candidate(&mut notifications).await;
+    let reply = f.app.observe_notification_reply(&candidate).await.unwrap();
+    f.app.read(|db| {
+        let conn = db.conn();
+        let chat = ch_db::get_conversation(conn, "owner", "chat")?.unwrap();
+        ch_db::insert_topic(conn, &ch_db::TopicRow {
+            conversation_id: chat.id, topic_id: "foreign-topic".into(),
+            title: "Existing topic".into(), ..Default::default()
+        })?;
+        ch_db::insert_message(conn, &MessageRow {
+            conversation_id: chat.id, message_id: "14".into(),
+            direction: "out".into(), topic_id: Some("foreign-topic".into()),
+            text: Some("Existing text".into()), ..Default::default()
+        })?;
+        Ok(())
+    }).await.unwrap();
+    f.app.reply_to_notification(reply, " original text 😀 ".into()).await;
+    f.app.read(|db| {
+        let conn = db.conn();
+        let chat = ch_db::get_conversation(conn, "owner", "chat")?.unwrap();
+        let canonical = ch_db::get_message(conn, chat.id, "14")?.unwrap();
+        assert_eq!(canonical.topic_id.as_deref(), Some("foreign-topic"));
+        assert_eq!(canonical.text.as_deref(), Some("Existing text"));
+        let rows = ch_db::list_outbox(conn, "owner", None)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].state, "failed");
+        assert_eq!(rows[0].last_error.as_ref().unwrap()["data"]["reason"], "outcome_unknown");
+        assert!(rows[0].result_message_ids.is_none());
+        Ok(())
+    }).await.unwrap();
+    assert!(f.trace().is_empty());
+    f.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn notification_reply_after_ghost_ends_has_no_admission() {
+    let f = Fixture::new("notification").await;
+    let mut notifications = f.app.notification_events();
+    f.control("12").await;
+    let candidate = notification_candidate(&mut notifications).await;
+    let reply = f.app.observe_notification_reply(&candidate).await.unwrap();
+    f.app.set_ghost_mode(true).await.unwrap();
+    f.app.set_ghost_mode(false).await.unwrap();
+    f.app.reply_to_notification(reply, "stale text".into()).await;
+    assert!(f.app.read(|db| Ok(
+        ch_db::list_outbox(db.conn(), "owner", None)?.is_empty()
+    )).await.unwrap());
+    assert!(!f.app.core.data_dir().join("read.jsonl.send").exists());
+    f.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_read_only_popup_can_open_without_offering_inline_send() {
+    let f = Fixture::new("notification").await;
+    let mut notifications = f.app.notification_events();
+    f.control("12").await;
+    let candidate = notification_candidate(&mut notifications).await;
+    f.app.read(|db| {
+        db.conn().execute("UPDATE conversation SET can_post=0 WHERE chat_id='chat'", [])
+            .map_err(ch_db::Error::from)?;
+        Ok(())
+    }).await.unwrap();
+    assert!(f.app.observe_notification_reply(&candidate).await.is_none());
+    assert!(f.app.queue_notification_open(&candidate, true).await);
+    assert!(matches!(f.app.take_notification_open().await, Some(crate::NotificationOpen::Compose { .. })));
+    f.app.shutdown().await;
+}
+
 async fn mark(app: &App, thread: &Thread, selected: Value) -> Value {
     app.request(
         json!({"method":"markConversationRead","params":{"thread":thread,"selection":selected}}),

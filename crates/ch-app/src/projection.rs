@@ -262,6 +262,9 @@ pub(crate) fn outbox(i: OutboxItem) -> Value {
     let mut result = json!({"kind":if file {"sendFile"} else {"sendText"},"doneBytes":done.map(|n|n.to_string()),"totalBytes":total.map(|n|n.to_string()),"id":i.client_id,"thread":Thread{account_id:i.account_id,chat_id:i.chat_id,topic_id:i.topic_id},
         "echoRowKey":i.echo_message_id.map(|id|id.to_string()),"state":i.state.as_str(),
         "nextAttemptAt":i.next_attempt_at.map(|t|t.to_string()),"outcomeUnknown":unknown});
+    if i.retry_blocked {
+        result["retryAllowed"] = Value::Bool(false);
+    }
     if let Some(date) = i.schedule_at {
         result["scheduleAt"] = json!(date.to_string());
         if let Some([id]) = i.result_message_ids.as_deref()

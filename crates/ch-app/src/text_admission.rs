@@ -19,6 +19,14 @@ struct Intent {
     reply: Option<crate::replies::Selection>,
     silent: bool,
     schedule_at: Option<Timestamp>,
+    #[cfg(target_os = "linux")]
+    notification: Option<NotificationIntent>,
+}
+
+#[cfg(target_os = "linux")]
+struct NotificationIntent {
+    target: ch_core::runtime::IncomingReadTarget,
+    epoch: ch_core::runtime::NotificationActionEpoch,
 }
 #[derive(Default)]
 struct State { closed: bool, jobs: Vec<JoinHandle<()>> }
@@ -67,6 +75,9 @@ impl Service {
             || thread.topic_id.as_deref().is_some_and(|id|!is_valid_id(id)) || text.trim().is_empty()
         { return Err(Failure::Invalid); }
         let original=reply.as_ref().map(|selection|self.replies.resolve(&thread.account_id,selection)).transpose()?;
+        #[cfg(target_os = "linux")]
+        let original = original.or_else(|| intent.notification.as_ref()
+            .map(|notification| notification.target.notification_owner().clone()));
         let (tx,rx)=oneshot::channel();
         {
             let mut state=lock(&self.state);
@@ -87,7 +98,8 @@ impl Service {
     }
     async fn work(self:&Arc<Self>, intent: Intent,
         original:Option<ch_core::runtime::AccountStorageObservation>,life:Arc<Lifetime>)->Result<Value> {
-        let Intent { thread, text, spans, reply, silent, schedule_at } = intent;
+        let Intent { thread, text, spans, reply, silent, schedule_at,
+            #[cfg(target_os = "linux")] notification } = intent;
         #[cfg(not(target_os = "linux"))]
         if schedule_at.is_some() { return Err(Failure::Unsupported); }
         if self.stop.is_cancelled() { return Err(Failure::Unavailable); }
@@ -106,7 +118,8 @@ impl Service {
         } else {
             None
         };
-        let selected=reply.clone();
+        let selected = reply.map(|selection| (selection.message_id, selection.row_key));
+        let reply_message_id = selected.as_ref().map(|(message_id, _)| message_id.clone());
         let lease=guard.clone(); let captured=owner.clone(); let scope=thread.clone();
         let target=self.read(life.clone(),move|db| {
             let _lease=lease;
@@ -116,9 +129,9 @@ impl Service {
                 .transpose()?.flatten();
             if scope.topic_id.is_some() && topic.as_ref().is_none_or(|row|row.is_gone) { return Err(Failure::Missing); }
             if conversation.can_post==Some(false) || topic.as_ref().is_some_and(|row|row.closed) { return Err(Failure::Conflict); }
-            let reply=selected.map(|selection|->Result<_> {
-                ch_db::get_message(db.conn(),conversation.id,&selection.message_id)?
-                    .filter(|message|message.id.to_string()==selection.row_key && message.topic_id==scope.topic_id
+            let reply=selected.map(|(message_id,row_key)|->Result<_> {
+                ch_db::get_message(db.conn(),conversation.id,&message_id)?
+                    .filter(|message|message.id.to_string()==row_key && message.topic_id==scope.topic_id
                         && message.deleted_at.is_none() && !message.is_scheduled && message.action.is_none()
                         && !matches!(message.delivery.as_deref(),Some("sending"|"failed")))
                     .ok_or(Failure::Conflict)
@@ -137,8 +150,14 @@ impl Service {
                 .await.map_err(|error| Failure::from(&error))?),
             None => None,
         };
+        #[cfg(target_os = "linux")]
+        let notification = match notification {
+            Some(original) => Some(self.outbox.capture_notification_text(original.target, original.epoch)
+                .await.map_err(|error| Failure::from(&error))?),
+            None => None,
+        };
         let params=MessagesSendParams { account_id:thread.account_id, chat_id:thread.chat_id, topic_id:thread.topic_id,
-            text, entities, schedule_at, silent: silent.then_some(true), reply_to:reply.map(|selection|ch_protocol::methods::ReplyTarget {message_id:selection.message_id,..Default::default()}), ..Default::default() };
+            text, entities, schedule_at, silent: silent.then_some(true), reply_to:reply_message_id.map(|message_id|ch_protocol::methods::ReplyTarget {message_id,..Default::default()}), ..Default::default() };
         let lifetime=TextAdmissionLifetime { owner_revoked, app_closed:self.stop.clone(), silent_capabilities,
             #[cfg(target_os = "linux")] schedule };
         let service=self.clone();
@@ -146,7 +165,15 @@ impl Service {
         let writer=tokio::spawn(async move {sink.with_metadata(move|| std::panic::catch_unwind(AssertUnwindSafe(move|| {
             let (_life,_lease)=(life,guard);
             #[cfg(test)] service.at("before-writer");
-            let receipt=service.outbox.enqueue_text_checked(&target,params,&lifetime,None).map_err(|error|match error {
+            #[cfg(target_os = "linux")]
+            let result = if let Some(notification) = notification {
+                service.outbox.enqueue_notification_text(&target,params,&lifetime,&notification)
+            } else {
+                service.outbox.enqueue_text_checked(&target,params,&lifetime,None)
+            };
+            #[cfg(not(target_os = "linux"))]
+            let result = service.outbox.enqueue_text_checked(&target,params,&lifetime,None);
+            let receipt=result.map_err(|error|match error {
                 TextAdmissionError::Rejected(error)=>Failure::from(error), TextAdmissionError::CommitUnknown=>Failure::OutcomeUnknown,
             })?;
             #[cfg(test)] service.at("committed");
@@ -161,7 +188,22 @@ impl Service {
 
 impl App {
     pub(crate) async fn enqueue_text(&self, thread:Thread, text:String, entities:Vec<Span>,reply:Option<crate::replies::Selection>, silent:bool, schedule_at:Option<Timestamp>)->Result<Value> {
-        self.text_admissions.enqueue(Intent { thread, text, spans:entities, reply, silent, schedule_at }).await
+        self.text_admissions.enqueue(Intent { thread, text, spans:entities, reply, silent, schedule_at,
+            #[cfg(target_os = "linux")] notification: None }).await
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn enqueue_notification_text(
+        &self,
+        thread: Thread,
+        text: String,
+        target: ch_core::runtime::IncomingReadTarget,
+        epoch: ch_core::runtime::NotificationActionEpoch,
+    ) -> Result<Value> {
+        self.text_admissions.enqueue(Intent {
+            thread, text, spans: vec![], reply: None, silent: false, schedule_at: None,
+            notification: Some(NotificationIntent { target, epoch }),
+        }).await
     }
 }
 

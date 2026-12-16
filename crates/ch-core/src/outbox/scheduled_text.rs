@@ -1,9 +1,9 @@
-//! One durable scheduled-text admission, dispatched only in the captured native interval.
-use super::{Inner, Outbox, OutboxItem, OutboxRow, Result, TextAdmissionTarget, outbox_state};
+//! Durable native text admissions dispatched only in the captured interval.
+use super::{Inner, NOTIFICATION_TEXT_MARKER, Outbox, OutboxItem, OutboxRow, Result, TextAdmissionTarget, outbox_state};
 use crate::{
     host::{HostError, NativeProducer},
     ingest::Ingest,
-    runtime::AccountStorageObservation,
+    runtime::{AccountStorageObservation, IncomingReadTarget, NotificationActionEpoch, NotificationActionGuard},
 };
 use ch_protocol::{
     ErrorCode, ErrorObject, Flag,
@@ -100,15 +100,68 @@ impl Outbox {
         }
         Ok(original)
     }
+
+    /// Capture the producer while the live notification still holds its own connected interval.
+    pub async fn capture_notification_text(
+        &self,
+        target: IncomingReadTarget,
+        epoch: NotificationActionEpoch,
+    ) -> std::result::Result<NotificationText, HostError> {
+        let context = self.inner.managed.as_ref().ok_or(HostError::ShuttingDown)?;
+        let epoch = epoch.bind_storage(context.sources.proofs().notification_failure_epoch());
+        let (owner, _, run, _) = target.notification_scope();
+        if !epoch.current() || run.is_cancelled() || !context.accounts.owns_storage_observation(owner) {
+            return Err(HostError::ShuttingDown);
+        }
+        let account = owner.owner();
+        let producer = context.host.source_producer(&account.plugin_id, &account.account_id).await?;
+        let reply = NotificationText { target, producer, epoch };
+        reply.live().then_some(reply).ok_or(HostError::ShuttingDown)
+    }
+}
+
+/// Exact native context for one submitted notification reply.
+#[derive(Clone)]
+pub struct NotificationText {
+    target: IncomingReadTarget,
+    producer: NativeProducer,
+    epoch: NotificationActionEpoch,
+}
+
+impl NotificationText {
+    fn live(&self) -> bool {
+        let (owner, _, run, _) = self.target.notification_scope();
+        !owner.is_revoked() && !run.is_cancelled() && self.producer.live() && self.epoch.current()
+    }
+
+    pub(super) fn enter(&self) -> Option<NotificationActionGuard<'_>> {
+        self.epoch.enter()
+    }
+
+    pub(super) fn matches(&self, target: &TextAdmissionTarget, params: &MessagesSendParams) -> bool {
+        let key = self.target.thread();
+        self.live() && self.target.notification_owner().owner() == &target.owner
+            && key.account_id == params.account_id && key.chat_id == params.chat_id
+            && key.topic_id == params.topic_id
+            && target.reply.is_none() && params.reply_to.is_none()
+            && params.schedule_at.is_none() && params.silent.is_none() && params.entities.is_none()
+    }
+}
+
+#[derive(Clone)]
+enum Original {
+    Schedule(TextSchedule),
+    Notification(NotificationText),
 }
 
 /// A queued row's one-use actual first-write scope, also retained by the Host.
 pub(crate) struct ScheduledTextFrame {
     ingest: Arc<Mutex<Ingest>>,
-    original: TextSchedule,
+    original: Original,
     target: TextAdmissionTarget,
     params: MessagesSendParams,
     wire: Value,
+    stored: Value,
     id: i64,
     sealed: Mutex<bool>,
     published: AtomicBool,
@@ -126,27 +179,44 @@ impl ScheduledTextFrame {
         params.client_id = Some(item.client_id.clone());
         Self::for_wire(
             inner.ingest.clone(),
-            original.clone(),
+            Original::Schedule(original.clone()),
             target.clone(),
             params,
             item.id,
         )
     }
 
+    pub(super) fn for_notification(
+        inner: &Inner,
+        original: &NotificationText,
+        target: &TextAdmissionTarget,
+        params: &MessagesSendParams,
+        item: &OutboxItem,
+    ) -> Result<Arc<Self>> {
+        let mut params = params.clone();
+        params.client_id = Some(item.client_id.clone());
+        Self::for_wire(inner.ingest.clone(), Original::Notification(original.clone()), target.clone(), params, item.id)
+    }
+
     fn for_wire(
         ingest: Arc<Mutex<Ingest>>,
-        original: TextSchedule,
+        original: Original,
         target: TextAdmissionTarget,
         params: MessagesSendParams,
         id: i64,
     ) -> Result<Arc<Self>> {
         let wire = serde_json::to_value(&params)?;
+        let mut stored = wire.clone();
+        if matches!(original, Original::Notification(_)) {
+            stored[NOTIFICATION_TEXT_MARKER] = Value::Bool(true);
+        }
         Ok(Arc::new(Self {
             ingest,
             original,
             target,
             params,
             wire,
+            stored,
             id,
             sealed: Mutex::new(false),
             published: AtomicBool::new(false),
@@ -175,20 +245,35 @@ impl ScheduledTextFrame {
             owner,
             date: params.schedule_at.unwrap(),
         };
-        Self::for_wire(ingest, original, target, params, row.id).unwrap()
+        Self::for_wire(ingest, Original::Schedule(original), target, params, row.id).unwrap()
     }
 
     pub(crate) fn plugin(&self) -> &str {
-        self.original.producer.plugin()
+        self.producer().plugin()
     }
     pub(crate) fn producer(&self) -> &NativeProducer {
-        &self.original.producer
+        match &self.original {
+            Original::Schedule(original) => &original.producer,
+            Original::Notification(original) => &original.producer,
+        }
     }
     pub(crate) fn wire(&self) -> &Value {
         &self.wire
     }
     pub(crate) fn live(&self) -> bool {
-        self.original.live()
+        match &self.original {
+            Original::Schedule(original) => original.live(),
+            Original::Notification(original) => original.live(),
+        }
+    }
+    pub(super) fn stored(&self) -> &Value {
+        &self.stored
+    }
+    pub(super) fn target_current(&self, conn: &rusqlite::Connection) -> bool {
+        match &self.original {
+            Original::Schedule(original) => original.owner.check(conn).is_ok(),
+            Original::Notification(original) => original.target.notification_current(conn),
+        }
     }
     pub(crate) fn published(&self) -> bool {
         self.published.load(Ordering::Acquire)
@@ -202,17 +287,17 @@ impl ScheduledTextFrame {
             && row.account_id == self.params.account_id
             && row.chat_id == self.params.chat_id
             && row.topic_id == self.params.topic_id
-            && row.echo_message_id.is_none()
+            && (matches!(self.original, Original::Notification(_)) || row.echo_message_id.is_none())
             && self.params.client_id.as_deref() == Some(row.client_id.as_str())
             && row.method == "messages.send"
             && row.kind == "send_text"
-            && row.params == self.wire
+            && row.params == self.stored
     }
 
     pub(super) fn eligible(&self, conn: &rusqlite::Connection, row: &OutboxRow) -> bool {
         self.live()
             && self.exact_row(row)
-            && self.original.owner.check(conn).is_ok()
+            && self.target_current(conn)
             && self.target.validate(conn, &self.params).is_ok()
     }
 
@@ -224,16 +309,25 @@ impl ScheduledTextFrame {
         let ingest = self.ingest.try_lock().ok()?;
         let tx = ingest.db().conn().unchecked_transaction().ok()?;
         let row = ch_db::get_outbox(&tx, self.id).ok().flatten()?;
-        (row.state == outbox_state::SENDING && self.eligible(&tx, &row) && self.live())
-            .then(publish)
+        if row.state != outbox_state::SENDING || !self.eligible(&tx, &row) {
+            return None;
+        }
+        let _publication = match &self.original {
+            Original::Schedule(_) => None,
+            Original::Notification(original) => Some(original.enter()?),
+        };
+        self.live().then(publish)
     }
 
     pub(crate) fn accepts(&self, message: &Message) -> bool {
+        let valid_time = match &self.original {
+            Original::Schedule(original) => message.is_scheduled == Some(true) && message.sent_at == original.date,
+            Original::Notification(_) => message.is_scheduled != Some(true),
+        };
         message.direction == Direction::Out
-            && message.is_scheduled == Some(true)
+            && valid_time
             && message.chat_id == self.params.chat_id
             && message.topic_id == self.params.topic_id
-            && message.sent_at == self.original.date
             && is_valid_id(&message.id)
             && !message.id.starts_with("local:")
             && message.text.as_deref() == Some(self.params.text.as_str())
@@ -274,7 +368,10 @@ impl ScheduledTextFrame {
 
     pub(super) fn accepts_owner(&self, conn: &rusqlite::Connection, row: &OutboxRow) -> bool {
         self.published()
-            && self.original.owner.check(conn).is_ok()
+            && match &self.original {
+                Original::Schedule(original) => original.owner.check(conn).is_ok(),
+                Original::Notification(original) => original.target.notification_owner().check(conn).is_ok(),
+            }
             && self.exact_row(row)
             && row.state == outbox_state::SENDING
     }

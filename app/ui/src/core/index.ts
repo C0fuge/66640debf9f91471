@@ -432,6 +432,7 @@ export interface OutboxItem {
   state: "queued" | "sending" | "sent" | "failed" | "cancelled";
   nextAttemptAt: Millis | null;
   outcomeUnknown: boolean;
+  retryAllowed?: false;
   scheduleAt?: string;
   scheduledMessageId?: string;
 }
