@@ -22,7 +22,7 @@ import { SavedGifsPanel, savedGifsAvailable } from "./accounts/SavedGifsPanel";
 import { StickerComposer } from "./composer/StickerComposer";
 import { PollComposer } from "./composer/PollComposer";
 import { useComposerSuggestions } from "./composer/ComposerSuggestions";
-import { supportsMentionSuggestions } from "./composer/suggestions";
+import { supportsLinkedMentions, supportsMentionSuggestions } from "./composer/suggestions";
 import "./composer.css";
 
 const stateLabel: Record<OutboxItem["state"], string> = {
@@ -207,6 +207,7 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
   const suggestions = useComposerSuggestions({
     client, thread, draft, latestDraft: entry.snapshot, textarea, editable: canEdit,
     allowMentions: outbox.subscribed && supportsMentionSuggestions(client, chat, account, plugin),
+    allowLinkedMentions: supportsLinkedMentions(plugin),
     edit: value => entry.update({ ...value, error: null }),
   });
   const canSendSilently = supportsSilent && account.enabled && account.phase === "running" && account.state === "connected"

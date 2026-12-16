@@ -29,7 +29,7 @@ tags belong to the person linked to those chats.
 | Shared local folders | Create, rename, reorder and remove local folders. Save a batch of edits or cancel it. Add a saved Telegram or MAX chat from its own chat menu, then open it in its original account from the shared tab. Archived members appear alongside the other saved members. |
 | Inbound composing indicators | Show received composing actions in the correct account and chat for at most six seconds from receipt. A Telegram group row names its latest composing member when the same account has that name saved. The open thread shows only its exact topic. Telegram can cancel an individual person's indicator. MAX uses its original chat-level typing event. Streamer mode uses generic labels. The view sends no status updates. |
 | Composer send keys | Keep Enter as the default send key. Save the Ctrl+Enter-only mode and verify plain Enter inserts a line break until the setting is changed again. |
-| Composer suggestions | Complete Unicode emoji from legacy shortcodes. Complete public usernames from the exact selected group when its connector supports mentions. Apply the result to the draft at the current caret and preserve its formatting. |
+| Composer suggestions | Complete Unicode emoji from legacy shortcodes. Complete public usernames from the exact selected group when its connector supports mentions. Telegram can also link a member without a public username by their original user ID. Preserve draft formatting and only suggest public handles in streamer mode. |
 | Composer file input | Paste an image or file into the editor, or drop files over the editor or message history. Prepare files in order in the original conversation and wait for an explicit send. Stop pending files on conversation change and allow review of any files already prepared. |
 | Voice recording | Record with the microphone, stop and listen, then explicitly send a native voice message in the original Telegram or MAX chat. Preserve the selected reply, stop recording when the chat or connection changes, and keep an unconfirmed send visible in the original chat after remount. |
 | Round-video recording | Record square camera footage with microphone audio in the desktop recording view, watch the round preview, and explicitly send a native video note in the original Telegram or MAX chat. Cap the video at one minute. Require the local AVC/AAC recorder and free all tracks after stop, cancel or a scope change. |
@@ -53,10 +53,10 @@ tags belong to the person linked to those chats.
 
 | Area | Work to verify or complete from the old UI |
 |---|---|
-| Composer and message actions | File-manager clipboard formats, scheduled attachments and management of formatted or link-preview entries in the Telegram queue, linked mentions for members without a public username, and forwarding a selection of messages. |
+| Composer and message actions | File-manager clipboard formats, scheduled attachments and management of formatted or link-preview entries in the Telegram queue, opening a profile from a linked mention, and forwarding a selection of messages. |
 | Media | Uncached media loading, a persistent player outside the current viewer, and per-chat-kind download policies. |
 | Desktop and privacy | Per-chat notification sounds and notification reply and mark-read actions. Review passcode, tray, activity history and cache controls against the old workflows. |
-| Appearance and installation | Per-chat wallpaper, configurable shortcuts and a standalone AppImage. |
+| Appearance and installation | Per-chat wallpaper, desktop shortcuts Ctrl+M (minimize) and Ctrl+Q (quit), and a standalone AppImage. |
 | Transition | Verify backups and an offline import from the owner's actual data. Confirm the remote identities before rebinding archived conversations. Test sign-in, sync, send and notifications on both actual accounts. |
 
 Keep the old app and its sessions available during the transition. A passing

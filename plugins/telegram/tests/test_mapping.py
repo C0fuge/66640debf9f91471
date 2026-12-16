@@ -8,6 +8,7 @@ from contact_hub_sdk import errors as rpc
 from contact_hub_sdk import types as dto
 from contact_hub_sdk.wire import to_wire
 from telethon import events, types as tl
+from telethon._updates.session import Entity, EntityType
 from telethon.sessions import SQLiteSession
 
 from stub import NOW, row
@@ -63,14 +64,49 @@ def test_threads_entities_and_sparse_updates():
                        tl.MessageEntityPre(2, 4, "bash"), tl.MessageEntityBlockquote(0, 6, collapsed=True)]
     mapped = message(sample)
     assert (mapped.chat_id, mapped.topic_id, mapped.reply_to.message_id) == ("-1000000000008", "42", "71")
-    assert [entity.to_dict() for entity in entities_to_tl(mapped.text, mapped.entities)] == [entity.to_dict() for entity in sample.entities]
+    outgoing = asyncio.run(entities_to_tl(None, mapped.text, mapped.entities))
+    assert [entity.to_dict() for entity in outgoing] == [entity.to_dict() for entity in sample.entities]
     assert "media" not in to_wire(mapped) and "reactions" not in to_wire(mapped)
     assert message(row(1, tl.PeerChat(8))).chat_id == "-8"
     assert message(row(2, reply_to=tl.MessageReplyHeader(forum_topic=True))).topic_id == "1"
     assert message(row(2, reply_to=tl.MessageReplyHeader(reply_to_msg_id=1))).topic_id is None
     assert entities_from_tl([tl.MessageEntityMentionName(0, 2, 17)])[0].user_id == "17"
     with pytest.raises(rpc.InvalidParams):
-        entities_to_tl("🌷", [dto.Entity(type="bold", offset=0, length=1)])
+        asyncio.run(entities_to_tl(None, "🌷", [dto.Entity(type="bold", offset=0, length=1)]))
+
+
+def test_linked_mentions_use_exact_cached_64_bit_user(tmp_path):
+    async def exercise():
+        client = make_client(session_path(tmp_path / "mention-state"), 1, "0" * 32, None)
+        client.get_input_entity = AsyncMock(side_effect=AssertionError("Unexpected peer lookup"))
+        user_id, access_hash = 2**53 + 1, -(2**63)
+        mention = dto.Entity(type="mention_name", offset=2, length=3, user_id=str(user_id))
+        expected = [tl.InputMessageEntityMentionName(2, 3, tl.InputUser(user_id, access_hash))]
+        try:
+            client._mb_entity_cache.put(Entity(EntityType.USER, user_id, access_hash))
+            assert await entities_to_tl(client, "😀Ada", [mention]) == expected
+
+            # A different peer kind sharing the raw memory cache key cannot
+            # supply the hash. Resolve the exact user from the session instead.
+            client._mb_entity_cache.put(Entity(EntityType.CHANNEL, user_id, 77))
+            with pytest.raises(rpc.InvalidParams, match="selected mention user"):
+                await entities_to_tl(client, "😀Ada", [mention])
+            client.session.process_entities([tl.User(user_id, access_hash=access_hash)])
+            assert await entities_to_tl(client, "😀Ada", [mention]) == expected
+
+            client._mb_entity_cache.put(Entity(EntityType.USER, 18, 0))
+            for invalid in (None, "-18", "018", "18", str(2**63)):
+                span = dto.Entity(type="mention_name", offset=2, length=3, user_id=invalid)
+                with pytest.raises(rpc.InvalidParams):
+                    await entities_to_tl(client, "😀Ada", [span])
+            with pytest.raises(rpc.InvalidParams, match="UTF-16"):
+                await entities_to_tl(client, "😀Ada", [dto.Entity(
+                    type="mention_name", offset=1, length=3, user_id=str(user_id))])
+            client.get_input_entity.assert_not_awaited()
+        finally:
+            await disconnect(client)
+
+    asyncio.run(exercise())
 
 
 def test_undated_dialog_absence_is_not_an_explicit_live_draft_clear():
@@ -166,18 +202,23 @@ def test_bound_message_updates_ingest_only_while_account_active(event_type, reti
 
 def test_send_selects_only_correlated_update():
     params = dto.MessagesSendParams(account_id="a", chat_id="-1000000000008", text="fixture", client_id="key",
-                                    topic_id="4", reply_to=dto.ReplyTarget(message_id="7"))
+                                    topic_id="4", reply_to=dto.ReplyTarget(message_id="7"),
+                                    entities=[dto.Entity(type="mention_name", offset=0, length=7, user_id="18")])
     async def rpc_call(request):
         assert request.reply_to.reply_to_msg_id == 7 and request.reply_to.top_msg_id == 4
         assert request.random_id == random_id(params)
+        assert request.entities == [tl.InputMessageEntityMentionName(0, 7, tl.InputUser(18, 77))]
         return tl.Updates([tl.UpdateMessageID(52, request.random_id), tl.UpdateNewMessage(row(51), 1, 1),
                            tl.UpdateNewMessage(row(52, tl.PeerChannel(4)), 1, 1),
                            tl.UpdateNewChannelMessage(row(52, tl.PeerChannel(8), out=True,
+                               entities=[tl.MessageEntityMentionName(0, 7, 18)],
                                reply_to=tl.MessageReplyHeader(reply_to_msg_id=7, reply_to_top_id=4, forum_topic=True)), 1, 1)], [], [], datetime.now(UTC), 1)
     client = AsyncMock(side_effect=rpc_call)
     client.get_input_entity.return_value = tl.InputPeerChannel(8, 0)
+    client._mb_entity_cache.get = Mock(return_value=Entity(EntityType.USER, 18, 77))
     result = asyncio.run(send(client, params))
     assert (result.message.id, result.message.chat_id, result.message.ext) == ("52", "-1000000000008", {"telegram": {"client_id": "key"}})
+    assert result.message.entities == params.entities
 
 def test_qr_refresh_subscribes_before_display():
     async def exercise():

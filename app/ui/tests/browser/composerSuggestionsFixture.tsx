@@ -24,7 +24,7 @@ const history = (thread: ThreadKey): HistoryPage => ({
 const inventory: Inventory = {
   plugins: [
     { pluginId: "telegram", name: "Telegram", brandColor: null, phase: "running",
-      capabilities: { members: true, "send.entities": { types: ["bold", "mention"] }, "send.silent": true }, authMethods: [], settingsSchema: null },
+      capabilities: { members: true, "send.entities": { types: ["bold", "mention", "mention_name"] }, "send.silent": true }, authMethods: [], settingsSchema: null },
     { pluginId: "max", name: "MAX", brandColor: null, phase: "running",
       capabilities: { members: true, "send.entities": { types: [] } }, authMethods: [], settingsSchema: null },
   ],

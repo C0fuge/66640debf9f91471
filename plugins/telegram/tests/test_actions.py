@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 from contact_hub_sdk import errors as rpc, types as dto
 from telethon import errors as tg, functions, types as tl
+from telethon._updates.session import Entity, EntityType
 
 from stub import NOW, photo, row
 from telegram_plugin import actions, activity
@@ -58,6 +59,12 @@ def test_activity_requests_preserve_scope_and_clear_drafts():
                                                                  draft=dto.Draft(text="Hello", reply_to="18")))
         req = value.await_args.args[0]
         assert req.message == "Hello" and (req.reply_to.reply_to_msg_id, req.reply_to.top_msg_id) == (18, 4)
+        value.return_value = True
+        value._mb_entity_cache = {18: Entity(EntityType.USER, 18, 77)}
+        await activity.save_draft(value, dto.DraftsSaveParams(account_id="a", chat_id=p.chat_id, topic_id="4",
+            draft=dto.Draft(text="Hello", entities=[dto.Entity(type="mention_name", offset=0, length=5, user_id="18")])))
+        req = value.await_args.args[0]
+        assert req.entities == [tl.InputMessageEntityMentionName(0, 5, tl.InputUser(18, 77))]
     asyncio.run(exercise())
 
 
@@ -97,12 +104,15 @@ def test_forward_preserves_flags_and_correlates_order():
 def test_edit_without_text_preserves_original_entities():
     async def exercise():
         value = client()
-        original = row(4, entities=[tl.MessageEntityMentionName(0, 3, 18)])
+        value._mb_entity_cache = {18: Entity(EntityType.USER, 18, 77)}
+        original = row(4, entities=[tl.MessageEntityMentionName(0, 3, 18), tl.MessageEntityBold(0, 3)])
         value.get_messages.return_value = original
         value.return_value = tl.Updates([], [], [], NOW, 1)
         await actions.edit(value, dto.MessagesEditParams(account_id="a", chat_id="17", message_id="4", no_webpage=False))
         req = value.await_args.args[0]
-        assert req.message == "Row 4" and req.entities == original.entities and req.no_webpage is False
+        assert req.message == "Row 4" and req.no_webpage is False
+        assert req.entities == [tl.InputMessageEntityMentionName(0, 3, tl.InputUser(18, 77)), tl.MessageEntityBold(0, 3)]
+        assert original.entities[0] == tl.MessageEntityMentionName(0, 3, 18)
     asyncio.run(exercise())
 
 

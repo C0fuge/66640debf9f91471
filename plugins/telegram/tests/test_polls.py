@@ -117,7 +117,7 @@ def test_create_invalid_options_quiz_and_solution_fail_before_rpc():
                             ({"close_after_seconds": 0}, "close_after_seconds"),
                             ({"quiz": True, "correct_option": 0, "solution": "😀", "solution_entities": [dto.Entity(type="bold", offset=1, length=1)]}, "solution_entities")]:
         with pytest.raises(rpc.InvalidParams) as error:
-            polls.create_media(dto.PollsCreateParams(**{**base, **changed}))
+            asyncio.run(polls.create_media(None, dto.PollsCreateParams(**{**base, **changed})))
         assert error.value.data["field"] == field
 
 

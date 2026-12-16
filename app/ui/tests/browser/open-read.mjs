@@ -67,6 +67,7 @@ try {
     assert.equal((await requests()).length, count);
     await change("release");
     await ready();
+    return proof;
   }
 
   await page.goto(base);
@@ -148,11 +149,16 @@ try {
   await held();
   await button("Chats").click();
   await change("release");
-  await page.waitForFunction(() => document.querySelector(".hub")?.dataset.threadOpen === "false");
+  // Let the old read settle while the mounted mobile viewport has no rows.
+  await page.waitForFunction(() => document.querySelector(".hub")?.dataset.threadOpen === "false"
+    && document.querySelector(".thread-scroll")?.getAttribute("aria-busy") === "false"
+    && !document.querySelector(".thread-scroll .thread-row"));
   assert.deepEqual(await requests(), []);
+  const closedProof = await change("proof", scope("first"));
   await change("hold", { method: "markConversationRead", chatId: "first" });
   await open("first");
-  await exactClaim(scope("first"));
+  const reopenedProof = await exactClaim(scope("first"));
+  assert.notDeepEqual(reopenedProof.ownerContext, closedProof.ownerContext);
 
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(new URL("?enabled", base).href);

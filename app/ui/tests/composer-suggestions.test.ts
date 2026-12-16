@@ -4,7 +4,7 @@ import type { AccountSummary, ChatSummary, CoreClient, MemberPage, MemberPreview
 import { createClient } from "../src/core/adapters/client";
 import { editDraftEntities } from "../src/components/composer/drafts";
 import {
-  applyComposerChoice, composerToken, emojiChoices, mentionChoices, readMentionMembers, supportsMentionSuggestions,
+  applyComposerChoice, composerToken, emojiChoices, mentionChoices, readMentionMembers, supportsLinkedMentions, supportsMentionSuggestions,
 } from "../src/components/composer/suggestions";
 
 const group: ThreadKey = { accountId: "owner", chatId: "group", topicId: null };
@@ -33,7 +33,7 @@ test("shortcodes are local and boundaries require an exact collapsed UTF-16 care
   assert.equal(emojiChoices("heart").length <= 6, true);
 });
 
-test("only publicly addressable exact, active members can be suggested; streamer matches handles alone", () => {
+test("only exact active members can be suggested; streamer matches handles alone", () => {
   const members = [
     user("1", "samwise", "Sam Gamgee"),
     user("2", "person", "Clipped Sam"),
@@ -44,13 +44,20 @@ test("only publicly addressable exact, active members can be suggested; streamer
     user("7", "samdouble", "Sam Duplicate"),
     user("8", "SamDouble", "Double"),
     user("9", "samproxy", "Name\u202ed"),
+    user("9223372036854775808", null, "Sam Overflow"),
+    user("0010", null, "Sam Bad ID"),
+    user("11", null, "Sam Hidden\u202e"),
+    user("12", null, "Sam Left", "left"),
   ];
   assert.deepEqual(mentionChoices(members, "sam", true), [
     { kind: "mention", username: "samwise", name: "Sam Gamgee" },
     { kind: "mention", username: "samproxy", name: null },
     { kind: "mention", username: "person", name: "Clipped Sam" },
   ]);
-  assert.deepEqual(mentionChoices(members, "sam", false), [
+  assert.deepEqual(mentionChoices(members, "sam", true, true).slice(3), [
+    { kind: "linkedMention", name: "Sam Without Handle", userId: "3" },
+  ]);
+  assert.deepEqual(mentionChoices(members, "sam", false, true), [
     { kind: "mention", username: "samwise", name: null },
     { kind: "mention", username: "samproxy", name: null },
   ]);
@@ -67,6 +74,10 @@ test("mention availability needs matching connected account, group, and positive
     capabilities: { members: true, "send.entities": { types: ["bold", "mention"] } }, authMethods: [], settingsSchema: null,
   };
   assert.equal(supportsMentionSuggestions(api, chat, account, plugin), true);
+  assert.equal(supportsLinkedMentions(plugin), false);
+  const linked = { ...plugin, capabilities: { members: true, "send.entities": { types: ["mention", "mention_name"] } } };
+  assert.equal(supportsLinkedMentions(linked), true);
+  assert.equal(supportsLinkedMentions({ ...linked, pluginId: "max" }), false);
   assert.equal(supportsMentionSuggestions(api, { ...chat, kind: "dm" }, account, plugin), false);
   assert.equal(supportsMentionSuggestions(api, chat, { ...account, accountId: "elsewhere" }, plugin), false);
   assert.equal(supportsMentionSuggestions(api, chat, { ...account, reconnecting: true }, plugin), false);
@@ -110,6 +121,19 @@ test("completion preserves exact suffix and projects cosmetic spans across emoji
   assert.equal(applyComposerChoice("@all", [], composerToken("@al", 3, 3)!, {
     kind: "mention", username: "alice", name: null,
   }), null);
+});
+
+test("a linked mention preserves the precise UTF-16 name span and loses its target when edited", () => {
+  const text = "😀 @al!";
+  const name = "Alice 🌿";
+  const userId = "9223372036854775807";
+  const token = composerToken(text, 6, 6)!;
+  const completed = applyComposerChoice(text, [], token, { kind: "linkedMention", name, userId })!;
+  const entity = { type: "mention_name", offset: 3, length: 8, userId };
+  assert.deepEqual(completed, { text: "😀 Alice 🌿!", position: 11, entities: [entity] });
+  assert.deepEqual(editDraftEntities(completed.text, "Hi " + completed.text, completed.entities), [{ ...entity, offset: 6 }]);
+  assert.deepEqual(editDraftEntities(completed.text, "😀 Alixe 🌿!", completed.entities), []);
+  assert.equal(applyComposerChoice(text, [], token, { kind: "linkedMention", name, userId: "0" }), null);
 });
 
 test("original group member pages are bounded and strictly scoped; an invalid later envelope exposes no choices", async () => {

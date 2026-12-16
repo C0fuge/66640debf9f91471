@@ -354,8 +354,8 @@ export function replaceDraftEntities(entities: readonly TextEntity[], start: num
     if (finish <= start) return [span];
     if (span.offset >= end) return [{ ...span, offset: span.offset + delta }];
     const formatted = editableFormatting.has(span.type);
-    // A public mention entity must continue to refer to its original text.
-    if (span.type === "mention" || inherit && !formatted) return [];
+    // A mention must continue to refer to the originally selected text.
+    if (span.type === "mention" || span.type === "mention_name" || inherit && !formatted) return [];
     if (span.offset < start && finish > end || inherit && span.offset <= start && finish >= end) {
       return [{ ...span, length: span.length + delta }];
     }

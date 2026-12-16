@@ -55,14 +55,14 @@ _ENTITY_CLASSES = {
     "spoiler": tl.MessageEntitySpoiler, "code": tl.MessageEntityCode,
     "pre": tl.MessageEntityPre, "blockquote": tl.MessageEntityBlockquote,
     "url": tl.MessageEntityUrl, "text_url": tl.MessageEntityTextUrl,
-    "mention": tl.MessageEntityMention, "hashtag": tl.MessageEntityHashtag,
+    "mention": tl.MessageEntityMention, "mention_name": tl.MessageEntityMentionName,
+    "hashtag": tl.MessageEntityHashtag,
     "cashtag": tl.MessageEntityCashtag, "bot_command": tl.MessageEntityBotCommand,
     "email": tl.MessageEntityEmail, "phone": tl.MessageEntityPhone,
     "bank_card": tl.MessageEntityBankCard, "custom_emoji": tl.MessageEntityCustomEmoji,
 }
 SEND_ENTITY_TYPES = list(_ENTITY_CLASSES)
 _ENTITY_NAMES = {cls: key for key, cls in _ENTITY_CLASSES.items()}
-_ENTITY_NAMES[tl.MessageEntityMentionName] = "mention_name"
 
 
 def entities_from_tl(entities):
@@ -78,7 +78,41 @@ def entities_from_tl(entities):
     return result
 
 
-def entities_to_tl(text, entities):
+def exact_mention_peer(peer, user_id):
+    return (type(peer) is tl.InputPeerUser and type(peer.user_id) is int and peer.user_id == user_id
+            and type(peer.access_hash) is int and -(2**63) <= peer.access_hash < 2**63 and peer.access_hash != 0)
+
+
+async def mention_user(client, user_id):
+    # Telethon's public get_input_entity can make a hash-zero network lookup
+    # on a miss. Use the account's existing caches and a typed session lookup.
+    cached = client._mb_entity_cache.get(user_id)
+    peer = cached._as_input_peer() if cached is not None else None
+    if not exact_mention_peer(peer, user_id):
+        try:
+            peer = await utils.maybe_async(client.session.get_input_entity(tl.PeerUser(user_id)))
+        except ValueError:
+            peer = None
+    if not exact_mention_peer(peer, user_id):
+        raise rpc.InvalidParams("Telegram does not have the selected mention user.", field="entities")
+    return tl.InputUser(peer.user_id, peer.access_hash)
+
+
+async def mentions_to_input(client, entities):
+    if not entities:
+        return entities
+    result = []
+    for entity in entities:
+        if type(entity) is tl.MessageEntityMentionName:
+            if type(entity.user_id) is not int or not 0 < entity.user_id < 2**63:
+                raise rpc.InvalidParams(field="entities")
+            user = await mention_user(client, entity.user_id)
+            entity = tl.InputMessageEntityMentionName(entity.offset, entity.length, user)
+        result.append(entity)
+    return result
+
+
+async def entities_to_tl(client, text, entities):
     if not entities:
         return []
     boundary = {0}
@@ -103,8 +137,10 @@ def entities_to_tl(text, entities):
             args["collapsed"] = entity.collapsed
         elif entity.type == "custom_emoji":
             args["document_id"] = identifier(entity.custom_emoji_id, "entities", peer=True)
+        elif entity.type == "mention_name":
+            args["user_id"] = identifier(entity.user_id, "entities", peer=True)
         result.append(_ENTITY_CLASSES[entity.type](entity.offset, entity.length, **args))
-    return result
+    return await mentions_to_input(client, result)
 
 
 def contact(user):

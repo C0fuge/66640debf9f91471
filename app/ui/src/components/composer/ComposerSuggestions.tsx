@@ -11,8 +11,8 @@ interface Draft { text: string; entities: readonly TextEntity[] }
 interface Selection { value: string; token: ComposerToken }
 type Directory = { state: "loaded"; members: readonly MemberPreview[] } | { state: "loading" | "failed" };
 
-export function useComposerSuggestions({ client, thread, editable, allowMentions, draft, latestDraft, textarea, edit }: {
-  client: CoreClient; thread: ThreadKey; editable: boolean; allowMentions: boolean;
+export function useComposerSuggestions({ client, thread, editable, allowMentions, allowLinkedMentions, draft, latestDraft, textarea, edit }: {
+  client: CoreClient; thread: ThreadKey; editable: boolean; allowMentions: boolean; allowLinkedMentions: boolean;
   draft: Draft; latestDraft: () => Draft; textarea: RefObject<HTMLTextAreaElement | null>;
   edit: (value: { text: string; entities: TextEntity[] }) => void;
 }) {
@@ -99,13 +99,13 @@ export function useComposerSuggestions({ client, thread, editable, allowMentions
   }, [client, thread.accountId, thread.chatId, thread.topicId, mention]);
 
   const choices = !token ? [] : token.symbol === ":" ? emojiChoices(token.query)
-    : mention && directory?.state === "loaded" ? mentionChoices(directory.members, token.query, !streamer) : [];
+    : mention && directory?.state === "loaded" ? mentionChoices(directory.members, token.query, !streamer, allowLinkedMentions) : [];
   const visibleChoices = token ? choices.filter(choice => applyComposerChoice(draft.text, draft.entities, token, choice) !== null) : [];
   const key = token ? JSON.stringify([token.symbol, token.start, token.query]) : "";
   const activeIndex = key === highlight.key ? Math.min(highlight.index, visibleChoices.length - 1) : 0;
   const hint = visibleChoices.length || !token ? "" : token.symbol === ":" ? t("No matching emoji.")
-    : !mention ? "" : directory?.state === "failed" ? t("Could not load group usernames.")
-      : directory?.state === "loaded" ? t("No matching usernames in the loaded members.") : t("Loading group usernames…");
+    : !mention ? "" : directory?.state === "failed" ? t("Could not load group members.")
+      : directory?.state === "loaded" ? t("No matching members.") : t("Loading group members…");
   const optionId = (index: number) => `${listId}-${index}`;
   useLayoutEffect(() => {
     if (!visibleChoices.length) return;
@@ -116,7 +116,8 @@ export function useComposerSuggestions({ client, thread, editable, allowMentions
     const input = textarea.current;
     const observed = selectedNow.current;
     if (!input || !observed || observed !== selection || !editable || composing.current !== null || document.activeElement !== input
-      || choice.kind === "mention" && (!allowMentions || loaded.current?.state !== "loaded")) return false;
+      || choice.kind !== "emoji" && (!allowMentions || loaded.current?.state !== "loaded")
+      || choice.kind === "linkedMention" && (!allowLinkedMentions || streamer)) return false;
     const { text, entities } = latestDraft();
     if (text !== observed.value || text !== input.value || input.selectionStart !== observed.token.end
       || input.selectionEnd !== observed.token.end) return false;
@@ -175,12 +176,13 @@ export function useComposerSuggestions({ client, thread, editable, allowMentions
       "aria-controls": listId, "aria-autocomplete": "list" as const, "aria-activedescendant": optionId(activeIndex),
     } : undefined,
     popup: visibleChoices.length ? <ul className="composer-suggestions" id={listId} ref={options} role="listbox"
-      aria-label={token?.symbol === "@" ? t("Username suggestions") : t("Emoji suggestions")}>
-      {visibleChoices.map((choice, index) => <li key={choice.kind === "emoji" ? choice.code : choice.username}
+      aria-label={token?.symbol === "@" ? t("Member suggestions") : t("Emoji suggestions")}>
+      {visibleChoices.map((choice, index) => <li key={choice.kind === "linkedMention" ? `user:${choice.userId}` : choice.kind === "emoji" ? choice.code : choice.username}
         id={optionId(index)} role="option" aria-selected={index === activeIndex} onMouseDown={event => event.preventDefault()}
         onClick={() => choose(choice)}>
         {choice.kind === "emoji" ? <><span>{choice.emoji}</span><bdi>:{choice.code}:</bdi></>
-          : <><bdi>@{choice.username}</bdi>{choice.name && <small dir="auto">{choice.name}</small>}</>}
+          : choice.kind === "mention" ? <><bdi>@{choice.username}</bdi>{choice.name && <small dir="auto">{choice.name}</small>}</>
+          : <bdi>{choice.name}</bdi>}
       </li>)}
     </ul> : hint ? <p className="composer-suggestion-hint" role="status">{hint}</p> : null,
   };

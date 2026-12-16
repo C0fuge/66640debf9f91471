@@ -14,7 +14,8 @@ type Trigger = "@" | ":";
 export interface ComposerToken {symbol: Trigger; start: number; end: number; query: string}
 export type ComposerChoice =
   | { kind: "emoji"; code: string; emoji: string }
-  | { kind: "mention"; username: string; name: string | null };
+  | { kind: "mention"; username: string; name: string | null }
+  | { kind: "linkedMention"; name: string; userId: string };
 
 export function composerToken(text: string, start: number, end: number): ComposerToken | null {
   if (start !== end || !draftBoundary(text, end) || tokenContinuation.test(text.slice(end))) return null;
@@ -52,27 +53,48 @@ export function supportsMentionSuggestions(client: CoreClient, chat: ChatSummary
     && (entities === true || !!entities && typeof entities === "object" && Array.isArray(entities.types) && entities.types.includes("mention"));
 }
 
-function usableMemberName(member: MemberPreview) {
-  const value = memberName(member, "").trim();
-  return value && value.length <= 256 && !/[\p{Cc}\p{Cf}\ud800-\udfff]/u.test(value) ? value : null;
+export function supportsLinkedMentions(plugin: PluginSummary | null | undefined): boolean {
+  const entities = plugin?.capabilities?.["send.entities"];
+  return plugin?.pluginId === "telegram" && !!entities && typeof entities === "object"
+    && Array.isArray(entities.types) && entities.types.includes("mention_name");
 }
 
-export function mentionChoices(members: readonly MemberPreview[], query: string, showNames: boolean): ComposerChoice[] {
+function validName(value: string) {
+  return value.length > 0 && value.length <= 256 && !/[\p{Cc}\p{Cf}\ud800-\udfff]/u.test(value);
+}
+
+function validUserId(value: string) {
+  return /^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n;
+}
+
+function usableMemberName(member: MemberPreview) {
+  const value = memberName(member, "").trim();
+  return validName(value) ? value : null;
+}
+
+export function mentionChoices(members: readonly MemberPreview[], query: string, showNames: boolean, linked = false): ComposerChoice[] {
   const names = new Map<string, Extract<ComposerChoice, { kind: "mention" }> | null>();
+  const linkedNames: Extract<ComposerChoice, { kind: "linkedMention" }>[] = [];
   for (const member of members) {
     const { username } = member;
-    if (member.role === "banned" || member.role === "left" || !username || !creationUsername(username)) continue;
-    const key = username.toLowerCase();
-    names.set(key, names.has(key) ? null : { kind: "mention", username, name: showNames ? usableMemberName(member) : null });
+    if (member.role === "banned" || member.role === "left") continue;
+    const name = showNames ? usableMemberName(member) : null;
+    if (username && creationUsername(username)) {
+      const key = username.toLowerCase();
+      names.set(key, names.has(key) ? null : { kind: "mention", username, name });
+    } else if (username === null && linked && name && validUserId(member.userId)) {
+      linkedNames.push({ kind: "linkedMention", name, userId: member.userId });
+    }
   }
   const term = query.toLowerCase();
+  const matchesName = (name: string) => name.toLowerCase().split(/\s+/u).some(word => word.startsWith(term));
   const handles: ComposerChoice[] = [], memberNames: ComposerChoice[] = [];
   for (const [key, choice] of names) {
     if (!choice) continue;
     if (key.startsWith(term)) handles.push(choice);
-    else if (choice.name?.toLowerCase().split(/\s+/u).some(word => word.startsWith(term))) memberNames.push(choice);
+    else if (choice.name && matchesName(choice.name)) memberNames.push(choice);
   }
-  return [...handles, ...memberNames].slice(0, suggestionLimit);
+  return [...handles, ...memberNames, ...linkedNames.filter(choice => matchesName(choice.name))].slice(0, suggestionLimit);
 }
 
 async function collectMembers(client: CoreClient, root: ThreadKey, current: () => boolean) {
@@ -114,14 +136,19 @@ export async function readMentionMembers(client: CoreClient, thread: ThreadKey, 
 export function applyComposerChoice(text: string, entities: readonly TextEntity[], token: ComposerToken, choice: ComposerChoice) {
   const current = composerToken(text, token.end, token.end);
   if (!current || current.start !== token.start || current.symbol !== token.symbol || current.query !== token.query
-    || (choice.kind === "emoji" ? current.symbol !== ":" : current.symbol !== "@" || !creationUsername(choice.username))) return null;
-  const value = choice.kind === "emoji" ? choice.emoji : "@" + choice.username;
-  const separator = choice.kind === "mention" && token.end === text.length ? " " : "";
+    || (choice.kind === "emoji" ? current.symbol !== ":" : current.symbol !== "@")) return null;
+  if (choice.kind === "mention" && !creationUsername(choice.username)
+    || choice.kind === "linkedMention" && (!validName(choice.name) || !validUserId(choice.userId))) return null;
+  const value = choice.kind === "emoji" ? choice.emoji : choice.kind === "mention" ? "@" + choice.username : choice.name;
+  const separator = choice.kind !== "emoji" && token.end === text.length ? " " : "";
   const inserted = value + separator;
   const next = text.slice(0, token.start) + inserted + text.slice(token.end);
   if (Array.from(next).length > 4096) return null;
   const spans = replaceDraftEntities(entities, token.start, token.end, inserted.length, true);
   if (choice.kind === "mention") spans.push({ type: "mention", offset: token.start, length: value.length });
+  if (choice.kind === "linkedMention") {
+    spans.push({ type: "mention_name", offset: token.start, length: value.length, userId: choice.userId });
+  }
   if (spans.length > 256) return null;
   return { text: next, entities: spans, position: token.start + inserted.length };
 }

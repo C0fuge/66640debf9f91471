@@ -119,7 +119,8 @@ async def save_draft(client, p):
     # A topic draft, including a clear, is routed through an original reply
     # header. The topic's opening message is the header target without a reply.
     header = tl.InputReplyToMessage(reply_to_msg_id=reply or topic, top_msg_id=topic) if reply or topic else None
+    entities = await entities_to_tl(client, draft.text, draft.entities)
     result = await client(functions.messages.SaveDraftRequest(peer=peer, message=draft.text,
-                         entities=entities_to_tl(draft.text, draft.entities), reply_to=header))
+                         entities=entities, reply_to=header))
     if result is not True:
         raise rpc.Unavailable("Telegram did not confirm the draft update.")

@@ -9,6 +9,7 @@ import pytest
 from contact_hub_sdk import errors as rpc, types as dto
 from contact_hub_sdk.wire import to_wire
 from telethon import functions as fn, types as tl
+from telethon._updates.session import Entity, EntityType
 from telethon.tl.core.rpcresult import RpcResult
 
 from telegram_plugin import scheduled
@@ -69,6 +70,8 @@ def acknowledge(request, damage=None):
         raw.reply_to.reply_to_msg_id = 8
     if damage == "wrong-entity":
         raw.entities = [tl.MessageEntityItalic(2, 7)]
+    if damage in ("linked-mention", "wrong-mention-user"):
+        raw.entities = [tl.MessageEntityMentionName(2, 7, 18 if damage == "linked-mention" else 19)]
     if damage == "wrong-silent":
         raw.silent = False
     if damage == "already-sent":
@@ -81,20 +84,25 @@ def acknowledge(request, damage=None):
 @pytest.mark.parametrize("damage", [None, "short", "no-reply", "ordinary", "short-immediate",
     "mixed", "duplicate", "full-no-map", "combined-no-map", "duplicate-map", "wrong-random", "wrong-map-id",
     "wrong-date", "foreign", "wrong-topic", "wrong-reply", "wrong-entity", "wrong-silent", "already-sent",
-    "trailing", "lost"])
+    "trailing", "lost", "linked-mention", "wrong-mention-user"])
 def test_one_exact_scheduled_text_frame_and_only_scheduled_confirmation(tmp_path, damage):
     async def scenario():
         current = harness(tmp_path)
         sender = current.sender
         wire = current.connect()
         p = intent(reply_to=None) if damage == "no-reply" else intent()
+        has_mention = damage in ("linked-mention", "wrong-mention-user")
+        if has_mention:
+            p = replace(p, entities=[dto.Entity(type="mention_name", offset=2, length=7, user_id="18")])
+            current.client._mb_entity_cache = {18: Entity(EntityType.USER, 18, 77)}
         task = asyncio.create_task(current.plugin.send(current.account, p))
         try:
             mid, original = current.read_packet(await wire.packet(0))
             assert type(original) is fn.messages.SendMessageRequest
             assert original.peer == tl.InputPeerChannel(8, 765)
             assert original.schedule_date == WHEN and original.message == p.text
-            assert original.entities == [tl.MessageEntityBold(2, 7)]
+            expected = tl.InputMessageEntityMentionName(2, 7, tl.InputUser(18, 77)) if has_mention else tl.MessageEntityBold(2, 7)
+            assert original.entities == [expected]
             assert original.silent and original.no_webpage
             assert original.reply_to.top_msg_id == 42
             assert original.reply_to.reply_to_msg_id == (42 if damage == "no-reply" else 7)
@@ -110,12 +118,12 @@ def test_one_exact_scheduled_text_frame_and_only_scheduled_confirmation(tmp_path
                     # Original sender processes these Updates for state only.
                     # Ordinary-looking replies are never emitted as live echo.
                     assert sender._updates_queue.get_nowait()._self_outgoing is True
-            if damage in (None, "short", "no-reply", "full-no-map", "combined-no-map"):
+            if damage in (None, "short", "no-reply", "full-no-map", "combined-no-map", "linked-mention"):
                 item = to_wire(await asyncio.wait_for(task, 1))["message"]
                 assert item["id"] == "71" and item["chat_id"] == CHAT and item["topic_id"] == "42"
                 assert item["is_scheduled"] is True and item["sent_at"] == WHEN.strftime("%Y-%m-%dT%H:%M:%S.000Z")
                 assert item["direction"] == "out" and item["text"] == p.text
-                assert item["entities"] == [{"type": "bold", "offset": 2, "length": 7}]
+                assert item["entities"] == to_wire(p.entities)
                 if damage == "no-reply":
                     assert "reply_to" not in item
                 else:

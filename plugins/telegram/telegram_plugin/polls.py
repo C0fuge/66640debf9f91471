@@ -108,7 +108,7 @@ async def after_write(client, peer, raw, response):
         raise rpc.Internal("Telegram accepted the poll operation without an available matching snapshot.") from None
 
 
-def create_media(p):
+async def create_media(client, p):
     if not p.question:
         raise rpc.InvalidParams(field="question")
     if not 2 <= len(p.options) <= MAX_OPTIONS or any(not option for option in p.options) or len(set(p.options)) != len(p.options):
@@ -128,7 +128,7 @@ def create_media(p):
         if len(explanation) > 200 or explanation.count("\n") > 2:
             raise rpc.InvalidParams("Quiz explanations allow at most 200 characters and two line breaks.", field="solution")
         try:
-            solution_entities = entities_to_tl(explanation, p.solution_entities)
+            solution_entities = await entities_to_tl(client, explanation, p.solution_entities)
         except rpc.InvalidParams as error:
             raise rpc.InvalidParams(error.message, field="solution_entities") from None
     poll = tl.Poll(id=0, hash=0, question=tl.TextWithEntities(p.question, []),
@@ -141,7 +141,7 @@ def create_media(p):
 
 
 async def create(account, client, p):
-    media, reply = create_media(p), reply_header(p)
+    media, reply = await create_media(client, p), reply_header(p)
     async with lock(account):
         peer = await resolve_chat(client, p.chat_id)
         request = functions.messages.SendMediaRequest(peer=peer, media=media, message="", reply_to=reply, silent=p.silent)

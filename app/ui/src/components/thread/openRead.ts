@@ -86,7 +86,7 @@ export function visibleReadTarget(viewport: HTMLElement | null, selection: Reply
   return !!hit && row.contains(hit);
 }
 
-export async function paintedReadTarget(current: () => boolean, target: () => boolean) {
+export async function paintedReadTarget(current: () => boolean, rendered: () => boolean, target: () => boolean) {
   return new Promise<boolean>(resolve => {
     let frame = 0;
     const finish = (visible: boolean) => {
@@ -95,8 +95,15 @@ export async function paintedReadTarget(current: () => boolean, target: () => bo
       resolve(visible);
     };
     const timeout = setTimeout(() => finish(false), 350);
+    function check() {
+      if (!current()) { finish(false); return; }
+      if (rendered()) { finish(target()); return; }
+      // Reopening a hidden viewport can require a ResizeObserver update and a
+      // React commit before the virtualizer renders its first window of rows.
+      frame = requestAnimationFrame(check);
+    }
     frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => finish(current() && target()));
+      frame = requestAnimationFrame(check);
     });
   });
 }

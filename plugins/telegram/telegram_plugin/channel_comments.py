@@ -130,7 +130,7 @@ async def send(client, params, current):
         raise rpc.NotSupported("Only a direct, immediate channel comment is supported.", capability=CAPABILITY)
     if not isinstance(params.text, str) or not 1 <= len(params.text) <= 4096:
         raise rpc.InvalidParams("Telegram text must contain 1 to 4096 characters.", field="text")
-    entities = entities_to_tl(params.text, params.entities)
+    entities = await entities_to_tl(client, params.text, params.entities)
     writer = Writer(client, current)
     reader = Read(client, writer)
     scope = dto.RepliesListParams(account_id=params.account_id, chat_id=params.chat_id,

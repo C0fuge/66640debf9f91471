@@ -31,6 +31,7 @@ function asEntity(text: string, entity: TextEntity): Entity | undefined {
     case "bold": case "italic": case "underline": case "code": case "spoiler":
     case "pre": case "mention": case "hashtag": case "cashtag": case "bot_command": case "email":
       return { ...span, type };
+    case "mention_name": return { ...span, type: "mention" };
     case "strike": return { ...span, type: "strikethrough" };
     case "blockquote": return { ...span, type: entity.collapsed ? "expandable_blockquote" : "blockquote" };
     case "phone": return { ...span, type: "phone_number" };

@@ -712,8 +712,9 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
       && readEpoch === readResultEpoch.current && latestReadPage.current === originalPage && galleryHistory.current(originalPage)
       && (opening.trigger === "incoming" || currentUnread.current.unreadCount > 0 || currentUnread.current.markedUnread)
       && visibleConversation(scroller.current);
+    const rendered = () => regularLatest.current === originalPage && !!scroller.current?.querySelector(".thread-row");
     const target = () => visibleReadTarget(scroller.current, input.selection);
-    if (!current() || !await paintedReadTarget(current, target)) return;
+    if (!current() || !await paintedReadTarget(current, rendered, target)) return;
     try {
       // Auto-opening stays entirely local in ghost mode; the existing manual
       // command still obeys its own Host policy.

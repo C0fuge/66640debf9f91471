@@ -162,12 +162,12 @@ def specification(stream, size, basename, p, *, allow_round=False):
                   ttl, original, round_video)
 
 
-def caption(text, entities):
+async def caption(client, text, entities):
     text = text or ""
     if len(text) > 1024:
         raise rpc.InvalidParams("Captions must contain at most 1024 characters.", field="caption")
     # Explicit TL entities bypass all Markdown/HTML parsing (parse_mode=None).
-    return text, entities_to_tl(text, entities)
+    return text, await entities_to_tl(client, text, entities)
 
 
 def reply_header(p):
@@ -403,7 +403,7 @@ async def send_file(account, client, p, *, current=None, send_final=None):
         if current is None:
             raise rpc.Unavailable("The original video note sender is unavailable.")
         return await send_round_file(account, client, p, current, send_final)
-    text, entities = caption(p.caption, p.entities)
+    text, entities = await caption(client, p.caption, p.entities)
     reply = reply_header(p)
     with local_file(p.path) as (stream, size, filename):
         spec = specification(stream, size, filename, p)
@@ -438,7 +438,7 @@ async def send_album(account, client, p):
                     if entities is not None:
                         raise rpc.InvalidParams("Use one entity list for the first album item.", field="entities")
                     entities = p.entities
-            text, entities = caption(text, entities)
+            text, entities = await caption(client, text, entities)
             stream, size, filename = stack.enter_context(local_file(item.path))
             if item.kind in ("voice", "video_note"):
                 raise rpc.NotSupported("Voice and video notes cannot be sent in albums.", capability="send.album")

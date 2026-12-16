@@ -108,7 +108,7 @@ try {
 
   await hold();
   await field.fill("@a");
-  await composer.getByText("Loading group usernames…", { exact: true }).waitFor();
+  await composer.getByText("Loading group members…", { exact: true }).waitFor();
   await page.waitForFunction(() => window.composerSuggestionsFixture.held());
   await field.press("l");
   assert.deepEqual(await requests("listChatMembers"), [rootRequest(null)]);
@@ -122,7 +122,7 @@ try {
   await page.evaluate(() => window.composerSuggestionsFixture.release());
   await suggestion("@alice").waitFor();
   assert.equal(await suggestion("Stale member").count(), 0);
-  assert.equal(await suggestion("Without Username").count(), 0);
+  await suggestion("Alice Without Username").waitFor();
   assert.deepEqual((await requests("listChatMembers")).slice(-2), [rootRequest(null), rootRequest("native-cursor")]);
   assert.equal((await requests("listChatMembers")).some(request => request.cursor === "stale-cursor"), false);
   await snapshot("en");
@@ -156,15 +156,15 @@ try {
   await field.fill("@sta");
   await page.waitForFunction(() => window.composerSuggestionsFixture.held());
   await page.evaluate(thread => window.composerSuggestionsFixture.invalidate({ ...thread, chatId: "other" }), group);
-  await composer.getByText("Loading group usernames…", { exact: true }).waitFor();
+  await composer.getByText("Loading group members…", { exact: true }).waitFor();
   await page.evaluate(thread => window.composerSuggestionsFixture.invalidate(thread), group);
-  await composer.getByText("Loading group usernames…", { exact: true }).waitFor({ state: "hidden" });
+  await composer.getByText("Loading group members…", { exact: true }).waitFor({ state: "hidden" });
   await page.evaluate(() => {
     window.composerSuggestionsFixture.release();
     window.composerSuggestionsFixture.next("foreign");
   });
   await field.fill("@out");
-  await composer.getByText("Could not load group usernames.", { exact: true }).waitFor();
+  await composer.getByText("Could not load group members.", { exact: true }).waitFor();
   assert.equal(await options.count(), 0);
   assert.deepEqual(await sent(), []);
   await page.getByRole("button", { name: "Beta, MAX, connected", exact: true }).click();
@@ -180,10 +180,27 @@ try {
   assert.equal((await requests("listChatMembers")).length, requestCount);
   assert.equal((await requests("listChatMembers")).some(request => request.cursor === "stale-cursor"), false);
 
+  await page.goto(base);
+  await open();
+  await field.fill("@with");
+  const linkedOption = suggestion("Alice Without Username");
+  await linkedOption.waitFor();
+  await snapshot("linked");
+  await atDesktop();
+  await linkedOption.click();
+  const linkedText = "Alice Without Username ";
+  const linkedEntity = { type: "mention_name", offset: 0, length: linkedText.length - 1, userId: "2" };
+  await body(linkedText);
+  await page.waitForFunction(entity => window.composerSuggestionsFixture.draft().entities.some(span =>
+    span.type === entity.type && span.offset === entity.offset && span.length === entity.length && span.userId === entity.userId), linkedEntity);
+  await field.press("Enter");
+  await body("");
+  assert.deepEqual(await sent(), [{ thread: group, text: linkedText, entities: [linkedEntity] }]);
+
   await page.goto(new URL("?ru&ctrl", base).href);
   await open();
   await field.fill("@al");
-  await composer.getByRole("listbox", { name: "Подсказки имён пользователей" }).waitFor();
+  await composer.getByRole("listbox", { name: "Подсказки участников" }).waitFor();
   await snapshot("ru");
   await atDesktop();
   await field.press("Control+Enter");
@@ -206,6 +223,9 @@ try {
   await suggestion("@alice").waitFor();
   assert.deepEqual(await choices.allTextContents(), ["@alice"]);
   assert.equal(await composer.getByText("Alice Sample", { exact: true }).count(), 0);
+  await field.fill("@with");
+  await composer.getByText("No matching members.", { exact: true }).waitFor();
+  assert.equal(await suggestion("Alice Without Username").count(), 0);
   await field.fill("@printed");
   await suggestion("@printedname").waitFor();
   assert.deepEqual(await choices.allTextContents(), ["@printedname"]);

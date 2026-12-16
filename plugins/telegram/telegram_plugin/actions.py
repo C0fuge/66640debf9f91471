@@ -2,7 +2,7 @@
 from contact_hub_sdk import errors as rpc, types as dto
 from telethon import errors as tg, functions, types as tl, utils
 
-from .mapping import entities_to_tl, identifier, message, resolve_chat
+from .mapping import entities_to_tl, identifier, mentions_to_input, message, resolve_chat
 
 
 async def fetch(client, peer, chat_id, message_id):
@@ -40,8 +40,10 @@ async def edit(client, p):
     text = p.text if p.text is not None else current.text
     if text is None or len(text) > 4096:
         raise rpc.InvalidParams(field="text")
-    entities = (entities_to_tl(text, p.entities) if p.entities is not None or p.text is not None
-                else getattr(raw, "entities", None))
+    if p.entities is not None or p.text is not None:
+        entities = await entities_to_tl(client, text, p.entities)
+    else:
+        entities = await mentions_to_input(client, getattr(raw, "entities", None))
     try:
         response = await client(functions.messages.EditMessageRequest(peer=peer, id=mid, message=text,
                                 entities=entities, no_webpage=p.no_webpage))

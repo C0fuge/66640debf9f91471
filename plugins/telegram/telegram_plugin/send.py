@@ -99,7 +99,8 @@ async def send(client, p):
     topic = identifier(p.topic_id, "topic_id") if p.topic_id is not None else None
     reply = identifier(p.reply_to.message_id, "reply_to.message_id") if p.reply_to else topic
     header = tl.InputReplyToMessage(reply_to_msg_id=reply, top_msg_id=topic) if reply else None
-    request = functions.messages.SendMessageRequest(peer=peer, message=p.text, entities=entities_to_tl(p.text, p.entities),
+    entities = await entities_to_tl(client, p.text, p.entities)
+    request = functions.messages.SendMessageRequest(peer=peer, message=p.text, entities=entities,
                                                   reply_to=header, random_id=random_id(p), silent=p.silent,
                                                   no_webpage=p.no_webpage)
     if bare_reply(p):

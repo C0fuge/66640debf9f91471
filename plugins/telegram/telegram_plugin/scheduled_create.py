@@ -26,7 +26,13 @@ def require_immediate(params):
 
 def observed_entities(value, request):
     rows = scheduled.vector(value, 1024) if value is not None else []
-    remaining = Counter(scheduled.wire(entity) for entity in request.entities)
+    # Telegram replaces the input mention with the received constructor.
+    # Check that the receipt preserves the exact span and selected user.
+    remaining = Counter(
+        scheduled.wire(tl.MessageEntityMentionName(entity.offset, entity.length, entity.user_id.user_id))
+        if type(entity) is tl.InputMessageEntityMentionName else scheduled.wire(entity)
+        for entity in request.entities
+    )
     detected = set()
     boundary = {0}
     end = 0
@@ -116,7 +122,7 @@ async def create(account, client, params, current):
     topic = identifier(params.topic_id, "topic_id") if params.topic_id is not None else None
     reply = identifier(params.reply_to.message_id, "reply_to.message_id") if params.reply_to else topic
     header = tl.InputReplyToMessage(reply_to_msg_id=reply, top_msg_id=topic) if reply is not None else None
-    entities = entities_to_tl(params.text, params.entities)
+    entities = await entities_to_tl(client, params.text, params.entities)
     writer = Writer(client, current)
     peer = await resolve_chat(client, params.chat_id)
     writer.check()
