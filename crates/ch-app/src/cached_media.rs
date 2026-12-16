@@ -10,6 +10,7 @@ use tokio::{sync::{Notify,OwnedSemaphorePermit,Semaphore,oneshot},task::JoinHand
 use tokio_util::sync::CancellationToken;
 
 mod format;
+pub(crate) use format::matches_audio_extension;
 mod static_image;
 mod sticker_webm;
 mod emoji_animation;

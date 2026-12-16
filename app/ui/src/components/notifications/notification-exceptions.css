@@ -1,3 +1,4 @@
+.chat-notification-sound-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .chat-notification-mode {
   min-width: 0;
   display: grid;

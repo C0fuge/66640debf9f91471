@@ -333,6 +333,9 @@ impl Service {
     pub(crate) fn available(&self) -> bool {
         !self.stop.is_cancelled() && lock(&self.provider).is_some()
     }
+    pub(crate) fn open_file_dialog(&self) -> Option<Arc<dyn OpenFileDialog>> {
+        lock(&self.provider).clone()
+    }
     pub(crate) fn close(&self) {
         let mut l = lock(&self.ledger);
         l.closed = true;

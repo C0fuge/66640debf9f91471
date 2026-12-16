@@ -164,6 +164,14 @@ impl App {
             Request::GetChatNotificationMode { thread } => self.chat_notification_mode(thread).await,
             Request::SetChatNotificationMode { thread, mode, expected_mode, expected_revision } => self.set_chat_notification_mode(thread, mode, expected_mode, expected_revision).await,
             Request::ListChatNotificationExceptions { cursor } => self.chat_notification_exceptions(cursor).await,
+            Request::GetChatNotificationSound { thread } => self.chat_notification_sound(thread).await,
+            Request::ResetChatNotificationSound { thread, expected_revision } => {
+                self.reset_chat_notification_sound(
+                    thread, expected_revision, caller, admission.import_origin.clone(),
+                ).await
+            }
+            // The request entry point releases its privacy lease before the dialog.
+            Request::ChooseChatNotificationSound { .. } => Err(Failure::Invalid),
             Request::SetChatFlag { thread, session_id, context_token, flag, value, mute_until } => self.chat_flags(thread, Some(crate::chat_flags::Set { session:session_id, token:context_token, change:crate::chat_flags::Change::Flag {flag,value,end:mute_until} })).await,
             Request::SetChatAutoDelete {thread,session_id,context_token,seconds}=>self.chat_flags(thread,Some(crate::chat_flags::Set {session:session_id,token:context_token,change:crate::chat_flags::Change::AutoDelete {seconds}})).await,
             Request::GetPaidReactionBalance {thread,message_id}=>self.reaction_operation(thread,message_id,crate::reactions::Operation::Balance).await,

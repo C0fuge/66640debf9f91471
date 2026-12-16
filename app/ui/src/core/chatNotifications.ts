@@ -4,13 +4,16 @@ import { pinnedAccount } from "./pinnedOrder";
 export const chatNotificationModes = ["default", "always", "never"] as const;
 export type ChatNotificationMode = typeof chatNotificationModes[number];
 export type NotificationThread = { accountId: string; chatId: string; topicId: null };
+export type NotificationSoundView = { thread: NotificationThread; customSound: boolean; revision: string };
+export type SetChatNotificationSound = { thread: NotificationThread; expectedRevision: string };
 export type NotificationModeView = { thread: NotificationThread; mode: ChatNotificationMode; revision: string };
 export type SetChatNotificationMode = Omit<NotificationModeView, "revision"> & { expectedMode: ChatNotificationMode; expectedRevision: string };
 export type NotificationException = Omit<NotificationModeView, "revision"> & { title: string; muted: boolean; customSound: boolean };
 export type NotificationExceptionsParams = { cursor?: string | null };
 export type NotificationExceptionsPage = { items: NotificationException[]; nextCursor?: string };
 
-export const chatNotificationMethods = ["getChatNotificationMode", "setChatNotificationMode", "listChatNotificationExceptions"] as const;
+export const chatNotificationMethods = ["getChatNotificationMode", "setChatNotificationMode", "listChatNotificationExceptions",
+  "getChatNotificationSound", "chooseChatNotificationSound", "resetChatNotificationSound"] as const;
 export type ChatNotificationMethod = typeof chatNotificationMethods[number];
 
 export const isChatNotificationMode = (value: unknown): value is ChatNotificationMode =>
@@ -40,6 +43,9 @@ export function validChatNotificationParams(method: ChatNotificationMethod, valu
     return closed(value, ["thread", "mode", "expectedMode", "expectedRevision"]) && validThread(value.thread)
       && isChatNotificationMode(value.mode) && isChatNotificationMode(value.expectedMode) && validRevision(value.expectedRevision);
   }
+  if (method === "chooseChatNotificationSound" || method === "resetChatNotificationSound") {
+    return closed(value, ["thread", "expectedRevision"]) && validThread(value.thread) && validRevision(value.expectedRevision);
+  }
   return closed(value, ["thread"]) && validThread(value.thread);
 }
 
@@ -49,6 +55,11 @@ export function validChatNotificationView(value: unknown, thread: NotificationTh
   return closed(value, ["thread", "mode", "revision"]) && validThread(value.thread) && validRevision(value.revision)
     && notificationThreadKey(value.thread) === notificationThreadKey(thread)
     && isChatNotificationMode(value.mode) && (!requested || value.mode === requested.mode && value.revision === requested.expectedRevision);
+}
+
+export function validChatNotificationSound(value: unknown, thread: NotificationThread): value is NotificationSoundView {
+  return closed(value, ["thread", "customSound", "revision"]) && validThread(value.thread) && validRevision(value.revision)
+    && notificationThreadKey(value.thread) === notificationThreadKey(thread) && typeof value.customSound === "boolean";
 }
 
 export function validNotificationExceptions(value: unknown): value is NotificationExceptionsPage {

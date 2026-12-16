@@ -427,7 +427,7 @@ impl App {
             return self.clear_history_request_with_liveness(raw,caller).await;
         }
         if app_lock::is_control(&value) {return self.app_lock_request(value).await;}
-        let _privacy=match self.app_lock.access().await {Ok(lease)=>lease,Err(error)=>return error.reply()};
+        let privacy=match self.app_lock.access().await {Ok(lease)=>lease,Err(error)=>return error.reply()};
         if wire::account_sign_out_method(&value)||wire::folder_rules_method(&value)||wire::pinned_order_method(&value)||wire::clear_method(&value)||wire::own_profile_method(&value)||wire::leave_method(&value) {
             if value["method"]=="signOutAccount" {
                 self.chat_flags.invalidate_account_sign_out_account(&self.core,value["params"]["accountId"].as_str(),None,&admission);
@@ -456,7 +456,16 @@ impl App {
         if self.stop.is_cancelled() {
             invalidate();return failure(Failure::Unavailable);
         }
-        match self.dispatch(request,caller,&admission).await {
+        let result = match request {
+            Request::ChooseChatNotificationSound { thread, expected_revision } => {
+                drop(privacy);
+                self.choose_chat_notification_sound(
+                    thread, expected_revision, caller, admission.import_origin.clone(),
+                ).await
+            }
+            request => self.dispatch(request, caller, &admission).await,
+        };
+        match result {
             Ok(value) => json!({"ok":true,"value":value}),
             Err(e) => {invalidate();failure(e)},
         }
@@ -645,6 +654,10 @@ impl App {
 }
 
 
+#[doc(hidden)]
+pub fn valid_chat_notification_sound_transport_frame(raw: &str) -> bool {
+    wire::local_chat_notification_raw(raw)
+}
 #[doc(hidden)]
 pub fn valid_file_import_transport_frame(raw:&str)->bool {wire::valid_file_import_transport_frame(raw)}
 #[doc(hidden)]

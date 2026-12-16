@@ -106,6 +106,19 @@ fn ogg(bytes:&[u8])->bool {
     let begin=27+segments;let Some(packet)=bytes.get(begin..begin+length) else {return false;};
     packet.starts_with(b"OpusHead")||packet.starts_with(b"\x01vorbis")||packet.starts_with(b"Speex   ")||packet.starts_with(b"\x7fFLAC")
 }
+pub(crate) fn matches_audio_extension(extension: &str, bytes: &[u8], size: u64) -> bool {
+    match extension {
+        "wav" => wave(bytes, size),
+        "ogg" | "oga" => ogg(bytes),
+        "mp3" => mp3(bytes),
+        "flac" => {
+            // A native FLAC stream starts with its required STREAMINFO block.
+            size > 42 && bytes.starts_with(b"fLaC") && bytes.get(4).is_some_and(|b| b & 0x7f == 0)
+                && bytes.get(5..8) == Some(b"\x00\x00\x22")
+        }
+        _ => false,
+    }
+}
 fn mp4(bytes:&[u8],size:u64, allow_audio_brand:bool)->bool {
     let mut position=0usize;
     for _ in 0..16 {

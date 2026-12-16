@@ -1,5 +1,5 @@
 import { validLocalFolders, validLocalFolderMembership, validLocalFolderPage } from "../localFolders";
-import { chatNotificationMethods, validChatNotificationParams, validChatNotificationView, validNotificationExceptions,
+import { chatNotificationMethods, validChatNotificationParams, validChatNotificationSound, validChatNotificationView, validNotificationExceptions,
   type ChatNotificationMethod, type SetChatNotificationMode } from "../chatNotifications";
 import { fileImportMethods, validFileImportParams, validFileImportReply, validRecordingEnqueue, validRecordingOutcome, type FileImportMethod } from "../fileImport";
 import { validChatActivityChange } from "../chatActivity";
@@ -298,7 +298,9 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         const method = name as ChatNotificationMethod;
         if (!validChatNotificationParams(method, params)) throw failure("invalid_request");
         const input = structuredClone(params);
-        const mutation = method === "setChatNotificationMode";
+        const chooseSound = method === "chooseChatNotificationSound";
+        const resetSound = method === "resetChatNotificationSound";
+        const mutation = method === "setChatNotificationMode" || chooseSound || resetSound;
         const unavailable = () => ({ ...failure("unavailable"), ...(mutation ? { outcomeUnknown: true, retrySafe: false as const } : {}) });
         let reply: unknown;
         try { reply = await send({ method, params: input } as CoreRequest); }
@@ -309,9 +311,15 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
           if (mutation && isObject(cause) && cause.outcomeUnknown === true) throw { ...cause, retrySafe: false };
           throw cause;
         }
-        const valid = method === "listChatNotificationExceptions" ? validNotificationExceptions(value)
-          : validChatNotificationView(value, (input as SetChatNotificationMode).thread,
-            mutation ? input as SetChatNotificationMode : undefined);
+        const thread = (input as SetChatNotificationMode).thread;
+        let valid: boolean;
+        if (method === "listChatNotificationExceptions") valid = validNotificationExceptions(value);
+        else if (method === "getChatNotificationSound" || chooseSound || resetSound) {
+          valid = chooseSound && value === null || validChatNotificationSound(value, thread)
+            && (!chooseSound || value.customSound) && (!resetSound || !value.customSound);
+        } else {
+          valid = validChatNotificationView(value, thread, method === "setChatNotificationMode" ? input as SetChatNotificationMode : undefined);
+        }
         if (!valid) throw unavailable();
         return value as Awaited<ReturnType<CoreOperations[K]>>;
       }
@@ -987,6 +995,9 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     setGroupAbout: method("setGroupAbout"),
     getChatNotificationMode: method("getChatNotificationMode"),
     setChatNotificationMode: method("setChatNotificationMode"),
+    getChatNotificationSound: method("getChatNotificationSound"),
+    chooseChatNotificationSound: method("chooseChatNotificationSound"),
+    resetChatNotificationSound: method("resetChatNotificationSound"),
     listChatNotificationExceptions: method("listChatNotificationExceptions"),
     refreshChatFlags: method("refreshChatFlags"),
     setChatFlag: method("setChatFlag"),

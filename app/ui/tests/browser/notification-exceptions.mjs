@@ -19,6 +19,7 @@ try {
   await page.goto(server.resolvedUrls.local[0]);
   const button = (container, name) => container.getByRole("button", { name, exact: true });
   const writes = () => page.evaluate(() => window.actionFixture.notificationModeWrites());
+  const soundWrites = () => page.evaluate(() => window.actionFixture.notificationSoundWrites());
   const globalPreferences = () => page.evaluate(() => window.actionFixture.preferences());
   const source = accountId => ({ accountId, chatId: "chat", topicId: null });
   const pane = page.getByRole("dialog", { name: "Chat preferences for Alpha chat", exact: true });
@@ -45,6 +46,26 @@ try {
   await press(save(pane));
   await settled(pane, "never");
   assert.deepEqual((await writes()).at(-1), { thread: source("Alpha"), mode: "never", expectedMode: "always", expectedRevision: "1".padStart(64, "0") });
+  const sound = pane.getByRole("group", { name: "Notification sound", exact: true });
+  const chooseSound = button(sound, "Choose a sound…");
+  const resetSound = button(sound, "Use the default sound");
+  await sound.getByText("Default sound", { exact: true }).waitFor();
+  await page.evaluate(() => window.actionFixture.cancelNotificationSound());
+  await press(chooseSound);
+  await page.waitForFunction(() => window.actionFixture.notificationSoundWrites().length === 1);
+  await sound.getByText("Default sound", { exact: true }).waitFor();
+  assert.equal(await resetSound.count(), 0);
+  await press(chooseSound);
+  await sound.getByText("Custom sound", { exact: true }).waitFor();
+  await capture("notification-custom-sound.png");
+  await press(resetSound);
+  await sound.getByText("Default sound", { exact: true }).waitFor();
+  assert.equal(await chooseSound.evaluate(element => document.activeElement === element), true);
+  const revisions = (await soundWrites()).map(request => request.expectedRevision);
+  assert.deepEqual((await soundWrites()).map(request => request.thread), [source("Alpha"), source("Alpha"), source("Alpha")]);
+  assert.equal(revisions[0], revisions[1]);
+  assert.notEqual(revisions[1], revisions[2]);
+  assert.equal((await writes()).length, 1, "sound changes keep the independent notification mode");
   await page.keyboard.press("Escape");
   await pane.waitFor({ state: "detached" });
 
@@ -121,6 +142,14 @@ try {
   }), true, "the Russian mode editor is keyboard and pointer reachable at 375px");
   assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true);
   await capture("notification-exceptions-streamer-mobile-ru.png");
+  const chooseSoundMobile = button(dialog.getByRole("group", { name: "Звук уведомлений", exact: true }), "Выбрать звук…");
+  await chooseSoundMobile.scrollIntoViewIfNeeded();
+  assert.equal(await chooseSoundMobile.evaluate(element => {
+    const box = element.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return box.x >= 0 && box.right <= innerWidth && (hit === element || element.contains(hit));
+  }), true, "the Russian sound picker is reachable at 375px");
+  await capture("notification-custom-sound-mobile-ru.png");
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
   assert.deepEqual(await globalPreferences(), committed);

@@ -35,6 +35,9 @@ impl Service {
     pub(crate) fn available(&self) -> bool {
         false
     }
+    pub(crate) fn open_file_dialog(&self) -> Option<Arc<dyn OpenFileDialog>> {
+        None
+    }
     pub(crate) fn close(&self) {}
     pub(crate) async fn drain(&self) {}
     pub(crate) fn inventory_changed(&self) {}

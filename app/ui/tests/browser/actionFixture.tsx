@@ -1462,6 +1462,7 @@ Object.assign(window, { actionFixture: {
   },
   notificationExceptions() { notificationExceptions.enable(client); },
   notificationModeWrites: notificationExceptions.writes, notificationExceptionLists: notificationExceptions.lists,
+  notificationSoundWrites: notificationExceptions.soundWrites, cancelNotificationSound: notificationExceptions.cancelSound,
   holdNotificationMode: notificationExceptions.holdNext, releaseNotificationMode: notificationExceptions.release,
   notificationModeHeld: notificationExceptions.held, replaceNotificationScope: notificationExceptions.replace,
   preferencesCalls:()=>preferencesCalls,preferences:()=>appPreferences,

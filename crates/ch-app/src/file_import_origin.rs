@@ -32,7 +32,6 @@ impl FileImportOrigin {
         Arc::ptr_eq(&self.0, &original.0)
     }
 
-    #[cfg(target_os = "linux")]
     pub(crate) fn is_closed(&self) -> bool {
         self.0.disconnected.is_cancelled()
     }
@@ -42,7 +41,6 @@ impl FileImportOrigin {
         self.0.disconnected.cancelled().await;
     }
 
-    #[cfg(target_os = "linux")]
     pub(crate) fn settle<T>(&self, publish: impl FnOnce() -> T) -> Option<T> {
         let _settlement = self
             .0

@@ -487,6 +487,9 @@ pub(crate) enum Request {
     GetChatNotificationMode { thread: Thread },
     SetChatNotificationMode { thread: Thread, mode: crate::chat_notifications::Mode, expected_mode: crate::chat_notifications::Mode, expected_revision: String },
     ListChatNotificationExceptions { #[serde(default)] cursor: Option<String> },
+    GetChatNotificationSound { thread: Thread },
+    ChooseChatNotificationSound { thread: Thread, expected_revision: String },
+    ResetChatNotificationSound { thread: Thread, expected_revision: String },
     RefreshChatFlags { thread: Thread },
     SetChatFlag { thread: Thread, session_id: String, context_token: String, flag: crate::chat_flags::Flag, value: bool, #[serde(default)] mute_until:crate::chat_flags::End },
     SetChatAutoDelete {thread:Thread,session_id:String,context_token:String,seconds:u64},
@@ -985,7 +988,8 @@ fn cached_thumbnail_read_or_cleanup(name:&str)->bool {matches!(name,"openChatThu
 /// Only an exact, closed local request can bypass remote authority admission.
 pub(crate) fn local_chat_notification_raw(raw: &str) -> bool {
     if raw.len() > 128 * 1024 || !raw_methods_all(raw, |name| matches!(name,
-        "getChatNotificationMode" | "setChatNotificationMode" | "listChatNotificationExceptions"))
+        "getChatNotificationMode" | "setChatNotificationMode" | "listChatNotificationExceptions"
+        | "getChatNotificationSound" | "chooseChatNotificationSound" | "resetChatNotificationSound"))
     {
         return false;
     }
@@ -1002,8 +1006,12 @@ pub(crate) fn local_chat_notification_raw(raw: &str) -> bool {
     };
     use crate::chat_notifications::{valid_cursor, valid_revision, validated};
     match serde_json::from_value::<Request>(request) {
-        Ok(Request::GetChatNotificationMode {thread}) => validated(&thread).is_ok(),
-        Ok(Request::SetChatNotificationMode {thread,expected_revision,..}) => {
+        Ok(Request::GetChatNotificationMode {thread} | Request::GetChatNotificationSound {thread}) => {
+            validated(&thread).is_ok()
+        }
+        Ok(Request::SetChatNotificationMode {thread,expected_revision,..}
+            | Request::ChooseChatNotificationSound {thread,expected_revision}
+            | Request::ResetChatNotificationSound {thread,expected_revision}) => {
             validated(&thread).is_ok() && valid_revision(&expected_revision)
         }
         Ok(Request::ListChatNotificationExceptions {cursor}) => valid_cursor(cursor.as_deref()),

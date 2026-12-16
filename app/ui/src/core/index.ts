@@ -1,5 +1,5 @@
 import type { LocalFolderEdit, LocalFolderMembershipView, LocalFolderMethod, LocalFolderPage, LocalFoldersView } from "./localFolders";
-import type { ChatNotificationMethod, NotificationExceptionsPage, NotificationExceptionsParams, NotificationModeView,
+import type { ChatNotificationMethod, NotificationExceptionsPage, NotificationExceptionsParams, NotificationModeView, NotificationSoundView, SetChatNotificationSound,
   NotificationThread, SetChatNotificationMode } from "./chatNotifications";
 import type { NativeFileDrop } from "./nativeFileDrop";
 import type { AppendFileImport, BeginFileImport, FileImportMethod, FileImportTarget, RecordingEnqueue } from "./fileImport";
@@ -634,6 +634,9 @@ export interface CoreOperations {
   setGroupAbout(params:InThread & {context:string;about:string}):Promise<null>;
   getChatNotificationMode(params: { thread: NotificationThread }): Promise<NotificationModeView>;
   setChatNotificationMode(params: SetChatNotificationMode): Promise<NotificationModeView>;
+  getChatNotificationSound(params: { thread: NotificationThread }): Promise<NotificationSoundView>;
+  chooseChatNotificationSound(params: SetChatNotificationSound): Promise<NotificationSoundView | null>;
+  resetChatNotificationSound(params: SetChatNotificationSound): Promise<NotificationSoundView>;
   listChatNotificationExceptions(params: NotificationExceptionsParams): Promise<NotificationExceptionsPage>;
   refreshChatFlags(params: InThread): Promise<ChatFlagContext>;
   setChatFlag(params: SetChatFlagParams): Promise<null>;

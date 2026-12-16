@@ -2,7 +2,7 @@ import type { CoreChange, CoreClient } from "../../src/core";
 import {
   notificationThreadKey,
   type ChatNotificationMode, type NotificationException, type NotificationExceptionsParams,
-  type NotificationThread, type SetChatNotificationMode,
+  type NotificationThread, type SetChatNotificationMode, type SetChatNotificationSound,
 } from "../../src/core/chatNotifications";
 
 export function notificationExceptionsFixture(publish: (change: CoreChange) => void) {
@@ -17,6 +17,9 @@ export function notificationExceptionsFixture(publish: (change: CoreChange) => v
   let lineage = 0;
   const revisions = new Map(values.map(item => [notificationThreadKey(item.thread), (++lineage).toString(16).padStart(64, "0")]));
   const writes: SetChatNotificationMode[] = [];
+  const soundWrites: SetChatNotificationSound[] = [];
+  const soundRevisions = new Map(revisions);
+  let cancelNextSound = false;
   const lists: NotificationExceptionsParams[] = [];
   let outgoing: (() => void) | undefined, hold = false;
   function find(thread: NotificationThread) {
@@ -27,6 +30,19 @@ export function notificationExceptionsFixture(publish: (change: CoreChange) => v
   function change(thread: NotificationThread, mode: ChatNotificationMode) {
     find(thread).mode = mode;
     publish({ kind: "chatNotificationModeChanged", accountId: thread.accountId, chatId: thread.chatId });
+  }
+  function sound(thread: NotificationThread) {
+    return { thread: structuredClone(thread), customSound: find(thread).customSound, revision: soundRevisions.get(notificationThreadKey(thread))! };
+  }
+  function updateSound(request: SetChatNotificationSound, customSound: boolean) {
+    const { thread, expectedRevision } = request;
+    if (expectedRevision !== sound(thread).revision) throw { code: "conflict" };
+    soundWrites.push(structuredClone(request));
+    if (customSound && cancelNextSound) { cancelNextSound = false; return null; }
+    find(thread).customSound = customSound;
+    soundRevisions.set(notificationThreadKey(thread), (++lineage).toString(16).padStart(64, "0"));
+    publish({ kind: "chatNotificationModeChanged", accountId: thread.accountId, chatId: thread.chatId });
+    return sound(thread);
   }
   return {
     enable(client: CoreClient) {
@@ -41,6 +57,9 @@ export function notificationExceptionsFixture(publish: (change: CoreChange) => v
         change(thread, mode);
         return { thread: structuredClone(thread), mode, revision: expectedRevision };
       };
+      client.getChatNotificationSound = async ({ thread }) => sound(thread);
+      client.chooseChatNotificationSound = async request => updateSound(request, true);
+      client.resetChatNotificationSound = async request => updateSound(request, false)!;
       client.listChatNotificationExceptions = async params => {
         lists.push(structuredClone(params));
         if (params.cursor === "older-page") return { items: structuredClone(values.slice(2)) };
@@ -50,6 +69,8 @@ export function notificationExceptionsFixture(publish: (change: CoreChange) => v
       publish({ kind: "inventory" });
     },
     writes: () => writes,
+    soundWrites: () => soundWrites,
+    cancelSound() { cancelNextSound = true; },
     lists: () => lists,
     holdNext() { hold = true; },
     release() { const resume = outgoing; outgoing = undefined; resume?.(); },

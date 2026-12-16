@@ -1,4 +1,4 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import type { CoreChange, CoreClient } from "../../core";
 import {
   chatNotificationModes, isChatNotificationMode, notificationThreadKey, validChatNotificationView,
@@ -6,6 +6,7 @@ import {
 } from "../../core/chatNotifications";
 import { useLocale, type MessageKey } from "../../i18n";
 import { useSnapshot } from "../useSnapshot";
+import { ChatNotificationSoundEditor } from "./ChatNotificationSoundEditor";
 import "./notification-exceptions.css";
 
 export const notificationModeLabel = {
@@ -18,7 +19,10 @@ export function ChatNotificationEditor({ client, thread, focusOnLoad = false }: 
   client: CoreClient; thread: NotificationThread; focusOnLoad?: boolean;
 }) {
   if (!client.getChatNotificationMode || !client.setChatNotificationMode) return null;
-  return <Editor key={notificationThreadKey(thread)} client={client} thread={thread} focusOnLoad={focusOnLoad}/>;
+  return <Fragment key={notificationThreadKey(thread)}>
+    <Editor client={client} thread={thread} focusOnLoad={focusOnLoad}/>
+    <ChatNotificationSoundEditor client={client} thread={thread}/>
+  </Fragment>;
 }
 
 function Editor({ client, thread, focusOnLoad }: { client: CoreClient; thread: NotificationThread; focusOnLoad: boolean }) {

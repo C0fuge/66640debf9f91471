@@ -405,3 +405,275 @@ async fn exception_page_filters_effective_mutes_projects_booleans_and_keeps_stab
     );
     app.shutdown().await;
 }
+
+#[cfg(target_os = "linux")]
+pub(crate) mod custom_sound {
+    use super::*;
+    use crate::{OpenFileDialog, SaveDialogCallback};
+    use std::path::{Path, PathBuf};
+    use tokio::{sync::mpsc, task::JoinHandle};
+
+    struct Dialog(mpsc::UnboundedSender<SaveDialogCallback>);
+    impl OpenFileDialog for Dialog {
+        fn choose_open(&self, callback: SaveDialogCallback) {
+            assert!(self.0.send(callback).is_ok());
+        }
+    }
+
+    async fn pending_choice(
+        app: &Arc<App>,
+        dialogs: &mut mpsc::UnboundedReceiver<SaveDialogCallback>,
+        params: Value,
+    ) -> (JoinHandle<Value>, SaveDialogCallback) {
+        let app = app.clone();
+        let reply =
+            tokio::spawn(async move { raw(&app, "chooseChatNotificationSound", params).await });
+        let callback = tokio::time::timeout(Duration::from_secs(5), dialogs.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        (reply, callback)
+    }
+
+    pub(crate) fn fixture_sound(dir: &Path) -> PathBuf {
+        let path = dir.join("Synthetic alert.WAV");
+        std::fs::write(
+            &path,
+            b"RIFF\x26\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x02\x00\x00\x00\x00\x00",
+        ).unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn sound_chooser_cancels_privately_and_uses_exact_account_and_current_sound() {
+        let mut app = fixture().await;
+        insert(
+            &app,
+            vec![
+                ConversationRow {
+                    notify_override: Some("off".into()),
+                    notify_sound: Some("/isolated/imported-sound.oga".into()),
+                    ..conversation("tg", "same")
+                },
+                conversation("mx", "same"),
+            ],
+        )
+        .await;
+        let thread = json!({"accountId":"tg","chatId":"same","topicId":null});
+        let other = json!({"accountId":"mx","chatId":"same","topicId":null});
+        assert_eq!(
+            raw(&app, "getChatNotificationSound", json!({"thread":thread})).await["error"]["code"],
+            "unsupported",
+        );
+        let (send, mut dialogs) = mpsc::unbounded_channel();
+        app.set_open_file_dialog(Arc::new(Dialog(send)));
+        let app = Arc::new(app);
+        let source = tempfile::tempdir().unwrap();
+        let selected = fixture_sound(source.path());
+        let before = raw(&app, "getChatNotificationSound", json!({"thread":thread})).await;
+        let revision = &before["value"]["revision"];
+        assert!(valid_revision(revision.as_str().unwrap()));
+        assert_eq!(
+            before,
+            json!({"ok":true,"value":{"thread":thread,"customSound":true,"revision":revision}})
+        );
+        let params = json!({"thread":thread,"expectedRevision":revision});
+        let mut changes = app.subscribe();
+        let (reply, callback) = pending_choice(&app, &mut dialogs, params.clone()).await;
+        callback(Ok(None));
+        assert_eq!(reply.await.unwrap(), json!({"ok":true,"value":null}));
+        assert_eq!(
+            raw(&app, "getChatNotificationSound", json!({"thread":thread})).await,
+            before
+        );
+        while let Ok(event) = changes.try_recv() {
+            assert!(!matches!(
+                event,
+                Invalidation::ChatNotificationModeChanged { .. }
+            ));
+        }
+
+        let injected_path = json!({"thread":thread,"expectedRevision":revision,"path":selected});
+        assert_eq!(
+            raw(&app, "chooseChatNotificationSound", injected_path).await["error"]["code"],
+            "invalid_request"
+        );
+        assert_eq!(
+            raw(
+                &app,
+                "chooseChatNotificationSound",
+                json!({"thread":other,"expectedRevision":revision})
+            )
+            .await["error"]["code"],
+            "conflict"
+        );
+        assert!(dialogs.try_recv().is_err());
+
+        let fake = source.path().join("not audio.wav");
+        std::fs::write(&fake, b"wrong content").unwrap();
+        let (reply, callback) = pending_choice(&app, &mut dialogs, params.clone()).await;
+        callback(Ok(Some(fake)));
+        assert_eq!(reply.await.unwrap()["error"]["code"], "invalid_request");
+
+        let (reply, callback) = pending_choice(&app, &mut dialogs, params.clone()).await;
+        callback(Ok(Some(selected.clone())));
+        let chosen = reply.await.unwrap();
+        let chosen_revision = &chosen["value"]["revision"];
+        assert_eq!(
+            chosen,
+            json!({"ok":true,"value":{"thread":thread,"customSound":true,"revision":chosen_revision}})
+        );
+        assert_ne!(chosen_revision, revision);
+        let notice = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let item = changes.recv().await.unwrap();
+                if matches!(item, Invalidation::ChatNotificationModeChanged { .. }) {
+                    break serde_json::to_value(item).unwrap();
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            notice,
+            json!({"kind":"chatNotificationModeChanged","accountId":"tg","chatId":"same"})
+        );
+        let stored_path = selected.to_str().unwrap().to_owned();
+        app.read(move |db| {
+            let original = ch_db::get_conversation(db.conn(), "tg", "same")?.unwrap();
+            assert_eq!(original.notify_override.as_deref(), Some("off"));
+            assert_eq!(original.notify_sound.as_deref(), Some(stored_path.as_str()));
+            assert!(
+                ch_db::get_conversation(db.conn(), "mx", "same")?
+                    .unwrap()
+                    .notify_sound
+                    .is_none()
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            raw(&app, "resetChatNotificationSound", params).await["error"]["code"],
+            "conflict"
+        );
+        // A reset on the exact revision wins over a chooser opened with that revision.
+        let reset_params = json!({"thread":thread,"expectedRevision":chosen_revision});
+        let (reply, callback) = pending_choice(&app, &mut dialogs, reset_params.clone()).await;
+        let reset = raw(&app, "resetChatNotificationSound", reset_params).await;
+        let reset_revision = &reset["value"]["revision"];
+        assert_eq!(
+            reset,
+            json!({"ok":true,"value":{"thread":thread,"customSound":false,"revision":reset_revision}})
+        );
+        callback(Ok(Some(selected)));
+        assert_eq!(reply.await.unwrap()["error"]["code"], "conflict");
+        assert_eq!(
+            raw(&app, "getChatNotificationSound", json!({"thread":thread})).await,
+            reset
+        );
+        app.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn navigation_revokes_the_original_documents_choice_and_reset() {
+        let mut app = fixture().await;
+        insert(
+            &app,
+            vec![ConversationRow {
+                notify_sound: Some("/isolated/imported-sound.oga".into()),
+                ..conversation("tg", "navigate")
+            }],
+        )
+        .await;
+        let (send, mut dialogs) = mpsc::unbounded_channel();
+        app.set_open_file_dialog(Arc::new(Dialog(send)));
+        let app = Arc::new(app);
+        let thread = json!({"accountId":"tg","chatId":"navigate","topicId":null});
+        let before = raw(&app, "getChatNotificationSound", json!({"thread":thread})).await;
+        let revision = &before["value"]["revision"];
+        let document = crate::FileImportOrigin::default();
+        let reply = tokio::spawn({
+            let app = app.clone();
+            let document = document.clone();
+            let request = json!({"method":"chooseChatNotificationSound","params":{"thread":thread,"expectedRevision":revision}});
+            async move {
+                app.request_raw_with_import_origin(
+                    request.to_string(),
+                    Default::default(),
+                    document,
+                )
+                .await
+            }
+        });
+        let callback = tokio::time::timeout(Duration::from_secs(5), dialogs.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let file = tempfile::tempdir().unwrap();
+        document.close();
+        callback(Ok(Some(fixture_sound(file.path()))));
+        assert_eq!(reply.await.unwrap()["error"]["code"], "unavailable");
+        assert_eq!(
+            raw(&app, "getChatNotificationSound", json!({"thread":thread})).await,
+            before
+        );
+
+        let reset = json!({"method":"resetChatNotificationSound","params":{"thread":thread,"expectedRevision":revision}});
+        let stale = app
+            .request_raw_with_import_origin(reset.to_string(), Default::default(), document)
+            .await;
+        assert_eq!(stale["error"]["code"], "unavailable");
+        let current = app
+            .request_raw_with_import_origin(
+                reset.to_string(),
+                Default::default(),
+                Default::default(),
+            )
+            .await;
+        assert_eq!(current["value"]["customSound"], false);
+        app.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn late_selection_cannot_attach_to_a_recreated_chat_with_the_same_row_id() {
+        let mut app = fixture().await;
+        insert(&app, vec![conversation("tg", "reuse")]).await;
+        let (send, mut dialogs) = mpsc::unbounded_channel();
+        app.set_open_file_dialog(Arc::new(Dialog(send)));
+        let app = Arc::new(app);
+        let thread = json!({"accountId":"tg","chatId":"reuse","topicId":null});
+        let before = raw(&app, "getChatNotificationSound", json!({"thread":thread})).await;
+        let revision = &before["value"]["revision"];
+        assert!(valid_revision(revision.as_str().unwrap()));
+        let (reply, callback) = pending_choice(
+            &app,
+            &mut dialogs,
+            json!({"thread":thread,"expectedRevision":revision}),
+        )
+        .await;
+        app.core
+            .ingest()
+            .with_ingest(|ingest| -> ch_db::Result<()> {
+                let conn = ingest.db().conn();
+                let original = ch_db::get_conversation(conn, "tg", "reuse")?.unwrap();
+                conn.execute("DELETE FROM conversation WHERE id=?1", [original.id])?;
+                conn.execute(
+                    "INSERT INTO conversation(id,account_id,chat_id,kind,created_at,updated_at)
+                 VALUES(?1,'tg','reuse','group',?2,6)",
+                    params![original.id, original.created_at],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        let file = tempfile::tempdir().unwrap();
+        callback(Ok(Some(fixture_sound(file.path()))));
+        assert_eq!(reply.await.unwrap()["error"]["code"], "conflict");
+        let replacement = raw(&app, "getChatNotificationSound", json!({"thread":thread})).await;
+        assert_eq!(replacement["value"]["customSound"], false);
+        assert_ne!(&replacement["value"]["revision"], revision);
+        app.shutdown().await;
+    }
+}

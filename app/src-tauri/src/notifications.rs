@@ -156,12 +156,9 @@ async fn serve(
                 }
                 let replaces = displayed.get(&candidate.thread).map_or(0, |entry| entry.id);
                 // Recheck popup and sound together after any asynchronous eviction/owner lookup.
-                let sound = match app.notification_delivery(&candidate).await {
-                    NotificationDelivery::Suppress => continue,
-                    NotificationDelivery::Silent => false,
-                    NotificationDelivery::Sound => true,
-                };
-                let Ok(id) = notify(&session.proxy, replaces, &candidate, sound).await else { break 'session; };
+                let delivery = app.notification_delivery(&candidate).await;
+                if delivery == NotificationDelivery::Suppress { continue; }
+                let Ok(id) = notify(&session.proxy, replaces, &candidate, &delivery).await else { break 'session; };
                 if id != 0 && !app.notification_allowed(&candidate).await {
                     close_all(&session.proxy,[id]).await;
                     continue;
@@ -226,17 +223,29 @@ async fn close_all(proxy: &Proxy<'_>, ids: impl IntoIterator<Item = u32>) {
     let _ = tokio::time::timeout(BUS_TIMEOUT, join_all(closes)).await;
 }
 
+fn sound_hints(delivery: &NotificationDelivery) -> std::collections::HashMap<&'static str, Value<'_>> {
+    let mut hints = std::collections::HashMap::new();
+    let silent = matches!(delivery, NotificationDelivery::Suppress | NotificationDelivery::Silent);
+    hints.insert("suppress-sound", Value::from(silent));
+    match delivery {
+        NotificationDelivery::CustomSound(path) => {
+            hints.insert("sound-file", Value::from(path.as_str()));
+        }
+        NotificationDelivery::Sound => {
+            hints.insert("sound-name", Value::from("message-new-instant"));
+        }
+        NotificationDelivery::Silent | NotificationDelivery::Suppress => {}
+    }
+    hints
+}
+
 async fn notify(
     proxy: &Proxy<'_>,
     replaces: u32,
     candidate: &DesktopNotification,
-    sound: bool,
+    delivery: &NotificationDelivery,
 ) -> Result<u32, ()> {
-    let mut hints = std::collections::HashMap::<&str, Value<'_>>::new();
-    hints.insert("suppress-sound", Value::from(!sound));
-    if sound {
-        hints.insert("sound-name", Value::from("message-new-instant"));
-    }
+    let hints = sound_hints(delivery);
     let body = if candidate.reaction {
         "New reaction"
     } else {
@@ -256,4 +265,26 @@ async fn notify(
         ),
     ))
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_hints_use_one_audio_source_and_preserve_suppression() {
+        let custom = NotificationDelivery::CustomSound("/isolated/synthetic.wav".into());
+        let default = NotificationDelivery::Sound;
+        let silent = NotificationDelivery::Silent;
+        for (delivery, sound_file, sound_name, suppressed) in [
+            (&custom, Some("/isolated/synthetic.wav"), false, false),
+            (&default, None, true, false),
+            (&silent, None, false, true),
+        ] {
+            let hints = sound_hints(delivery);
+            assert_eq!(hints.get("sound-file"), sound_file.map(Value::from).as_ref());
+            assert_eq!(hints.contains_key("sound-name"), sound_name);
+            assert_eq!(hints["suppress-sound"], Value::from(suppressed));
+        }
+    }
 }

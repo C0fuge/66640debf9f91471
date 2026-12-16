@@ -1,4 +1,9 @@
 use super::*;
+use ch_core::{
+    ingest::Change,
+    outbox::{OutboxChange, OutboxItem, OutboxState},
+    runtime::CoreChange,
+};
 
 fn future_ms() -> i64 {
     ch_db::now_millis() / 1000 * 1000 + 300_000
@@ -8,19 +13,33 @@ fn schedule(thread: &Thread, ms: i64) -> Value {
     json!({"method":"enqueueText","params":{"thread":thread,"text":"exact original","scheduleAt":ms.to_string()}})
 }
 
-async fn connected(app: &App, account: &str) {
+async fn start_connected(app: &App, account: &str) {
+    let mut changes = app.core.subscribe();
+    app.core.accounts().start(account).await.unwrap();
+    // The host updates its connected token before delivering status to ingest.
     tokio::time::timeout(Duration::from_secs(8), async {
-        while app
-            .core
-            .host()
-            .connected_account_token("text_fixture", account)
-            .is_none()
-        {
-            tokio::time::sleep(Duration::from_millis(5)).await;
+        loop {
+            if let CoreChange::Ingested { plugin_id, applied } =
+                changes.recv().await.expect("fixture startup change")
+                && plugin_id == "text_fixture"
+                && applied.account_id == account
+                && applied.changes.iter().any(|change| {
+                    matches!(change, Change::AccountStatus { state, .. } if state == "connected")
+                })
+            {
+                break;
+            }
         }
     })
     .await
-    .expect("original fixture's connected scheduling interval");
+    .expect("original fixture's committed connected status");
+    assert!(
+        app.core
+            .host()
+            .connected_account_token("text_fixture", account)
+            .is_some(),
+        "original fixture's connected scheduling interval"
+    );
 }
 
 async fn receipt(app: &App, thread: &Thread, id: &str, state: &str) -> Value {
@@ -43,6 +62,23 @@ async fn receipt(app: &App, thread: &Thread, id: &str, state: &str) -> Value {
     .expect("original scheduling receipt")
 }
 
+async fn settled(changes: &mut broadcast::Receiver<OutboxChange>, id: &str) -> OutboxItem {
+    // listOutbox takes the same ingest lock that the actual first write must
+    // acquire without blocking. Wait for settlement before reading the receipt.
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            if let OutboxChange::Item(item) = changes.recv().await.expect("fixture outbox change")
+                && item.client_id == id
+                && item.state.is_final()
+            {
+                return item;
+            }
+        }
+    })
+    .await
+    .expect("original scheduling settlement")
+}
+
 fn calls(root: &Path) -> Vec<Value> {
     std::fs::read_to_string(root.join("trace"))
         .unwrap_or_default()
@@ -54,8 +90,7 @@ fn calls(root: &Path) -> Vec<Value> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn scheduled_reply_uses_exact_original_writer_and_cannot_overwrite_history_id() {
     let (root, app, thread) = fixture_mode("text-schedule-good").await;
-    app.core.accounts().start(&thread.account_id).await.unwrap();
-    connected(&app, &thread.account_id).await;
+    start_connected(&app, &thread.account_id).await;
     let mut request = reply_request(&app, &thread).await;
     let date = future_ms();
     request["params"]["scheduleAt"] = json!(date.to_string());
@@ -78,6 +113,7 @@ async fn scheduled_reply_uses_exact_original_writer_and_cannot_overwrite_history
     })
     .await
     .unwrap();
+    let mut changes = app.outbox.subscribe();
     let result = app.request(request).await;
     assert_eq!(result["ok"], true, "{result}");
     assert_eq!(result["value"]["scheduleAt"], date.to_string());
@@ -87,6 +123,8 @@ async fn scheduled_reply_uses_exact_original_writer_and_cannot_overwrite_history
             && result["value"].get("scheduledMessageId").is_none()
     );
     let id = result["value"]["id"].as_str().unwrap();
+    let item = settled(&mut changes, id).await;
+    assert_eq!(item.state, OutboxState::Sent, "{item:?}");
     let sent = receipt(&app, &thread, id, "sent").await;
     assert_eq!(sent["scheduledMessageId"], "42");
     assert_eq!(sent["scheduleAt"], date.to_string());
@@ -119,8 +157,7 @@ async fn scheduled_reply_uses_exact_original_writer_and_cannot_overwrite_history
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn invalid_schedules_and_nonliteral_capability_never_journal() {
     let (root, app, thread) = fixture_mode("text-schedule-params").await;
-    app.core.accounts().start(&thread.account_id).await.unwrap();
-    connected(&app, &thread.account_id).await;
+    start_connected(&app, &thread.account_id).await;
     for value in [
         Value::Null,
         json!(future_ms()),
@@ -156,11 +193,14 @@ async fn malformed_or_lost_actual_scheduling_reply_never_becomes_history_or_retr
         "text-schedule-lost",
     ] {
         let (root, app, thread) = fixture_mode(mode).await;
-        app.core.accounts().start(&thread.account_id).await.unwrap();
-        connected(&app, &thread.account_id).await;
+        start_connected(&app, &thread.account_id).await;
+        let mut changes = app.outbox.subscribe();
         let accepted = app.request(schedule(&thread, future_ms())).await;
         assert_eq!(accepted["ok"], true, "{mode}: {accepted}");
         let id = accepted["value"]["id"].as_str().unwrap();
+        let item = settled(&mut changes, id).await;
+        assert_eq!(calls(&root).len(), 1, "{mode}: {item:?}");
+        assert_eq!(item.state, OutboxState::Failed, "{mode}: {item:?}");
         let failed = receipt(&app, &thread, id, "failed").await;
         assert_eq!(failed["outcomeUnknown"], true, "{mode}: {failed}");
         assert!(
@@ -180,8 +220,7 @@ async fn malformed_or_lost_actual_scheduling_reply_never_becomes_history_or_retr
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_connected_transport_cannot_adopt_original_scheduling_admission() {
     let (root, app, thread) = fixture_mode("text-schedule-good").await;
-    app.core.accounts().start(&thread.account_id).await.unwrap();
-    connected(&app, &thread.account_id).await;
+    start_connected(&app, &thread.account_id).await;
     let host = app.core.host();
     let old = host
         .connected_account_token("text_fixture", &thread.account_id)
@@ -229,8 +268,7 @@ async fn durable_rows_after_restart_do_not_reacquire_original_scheduling_authori
         }
         Ok(())
     }).await.unwrap();
-    app.core.accounts().start(&thread.account_id).await.unwrap();
-    connected(&app, &thread.account_id).await;
+    start_connected(&app, &thread.account_id).await;
     let unexposed = receipt(&app, &thread, "queued-original", "failed").await;
     let exposed = receipt(&app, &thread, "exposed-original", "failed").await;
     assert_ne!(unexposed["outcomeUnknown"], true);

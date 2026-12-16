@@ -42,6 +42,30 @@ test("notification writes require the exact whole chat, original mode and matchi
     error.code === "conflict" && error.outcomeUnknown === undefined);
 });
 
+test("notification sounds stay path-free and accept only exact whole-chat picker results", async () => {
+  const calls: CoreRequest[] = [];
+  const custom = { thread, customSound: true, revision };
+  let result: unknown = custom;
+  const client = createClient(async request => { calls.push(request); return { ok: true, value: result }; }, listen);
+  const params = { thread, expectedRevision: revision };
+  assert.deepEqual(await client.getChatNotificationSound!({ thread }), custom);
+  assert.deepEqual(await client.chooseChatNotificationSound!(params), custom);
+  result = null;
+  assert.equal(await client.chooseChatNotificationSound!(params), null);
+  result = { ...custom, customSound: false };
+  assert.deepEqual(await client.resetChatNotificationSound!(params), result);
+  assert.equal(calls.length, 4);
+  await assert.rejects(client.chooseChatNotificationSound!({ ...params, path: "/synthetic/sound.wav" } as never), { code: "invalid_request" });
+  await assert.rejects(client.resetChatNotificationSound!({ ...params, thread: { ...thread, topicId: "topic" } } as never), { code: "invalid_request" });
+  assert.equal(calls.length, 4);
+  for (const forged of [{ ...custom, thread: other }, { ...custom, path: "/synthetic/sound.wav" }, { ...custom, customSound: false }]) {
+    result = forged;
+    await assert.rejects(client.chooseChatNotificationSound!(params), { code: "unavailable", outcomeUnknown: true, retrySafe: false });
+  }
+  result = custom;
+  await assert.rejects(client.resetChatNotificationSound!(params), { code: "unavailable", outcomeUnknown: true, retrySafe: false });
+});
+
 test("notification exception pages preserve cursor and account identity, refusing forged rows", async () => {
   const calls: CoreRequest[] = [];
   const muted = { thread, title: "Shared title", mode: "default", muted: true, customSound: false };

@@ -53,6 +53,7 @@ struct Lineage {
 struct Chat {
     lineage: Lineage,
     mode: Mode,
+    sound: Option<String>,
 }
 
 pub(crate) fn validated(thread: &Thread) -> Result<()> {
@@ -82,7 +83,13 @@ fn read_chat(conn: &Connection, thread: &Thread, owner: &AccountStorageBinding) 
             incarnation: identity.incarnation,
         },
         mode: Mode::from_stored(row.notify_override.as_deref()),
+        sound: row.notify_sound,
     })
+}
+
+enum RevisionScope<'a> {
+    Mode,
+    Sound(Option<&'a str>),
 }
 
 fn scope_revision(
@@ -90,6 +97,7 @@ fn scope_revision(
     owner: &AccountStorageBinding,
     key: &[u8; 32],
     lineage: &Lineage,
+    scope: RevisionScope<'_>,
 ) -> Result<String> {
     let identity = serde_json::to_vec(&(
         thread,
@@ -101,7 +109,13 @@ fn scope_revision(
     ))
     .map_err(|_| Failure::Internal)?;
     let mut digest = Sha256::new();
-    digest.update(b"chat-notification-mode-v1");
+    match scope {
+        RevisionScope::Mode => digest.update(b"chat-notification-mode-v1"),
+        RevisionScope::Sound(sound) => {
+            digest.update(b"chat-notification-sound-v1");
+            digest.update(serde_json::to_vec(&sound).map_err(|_| Failure::Internal)?);
+        }
+    }
     digest.update(identity);
     digest.update(key);
     Ok(format!("{:x}", digest.finalize()))
@@ -127,7 +141,7 @@ fn apply_mode(
         Failure::Missing | Failure::Unsupported => Failure::Conflict,
         other => other,
     })?;
-    let revision = scope_revision(thread, owner, key, &current.lineage)?;
+    let revision = scope_revision(thread, owner, key, &current.lineage, RevisionScope::Mode)?;
     if revision != expected_revision || current.mode != expected {
         return Err(Failure::Conflict);
     }
@@ -167,7 +181,7 @@ impl App {
                 .unchecked_transaction()
                 .map_err(ch_db::Error::from)?;
             let chat = read_chat(&tx, &thread, &owner)?;
-            let revision = scope_revision(&thread, &owner, &key, &chat.lineage)?;
+            let revision = scope_revision(&thread, &owner, &key, &chat.lineage, RevisionScope::Mode)?;
             check_binding(&tx, &owner)?;
             Ok(json!({"thread":thread,"mode":chat.mode,"revision":revision}))
         })
@@ -358,6 +372,11 @@ fn exceptions(conn: &Connection, cursor: Option<Cursor>, now: i64) -> ch_db::Res
     }
     Ok(result)
 }
+
+#[path = "chat_notification_sound.rs"]
+mod sound;
+#[cfg(target_os = "linux")]
+pub(crate) use sound::valid_sound_file;
 
 #[cfg(test)]
 #[path = "chat_notifications_tests.rs"]

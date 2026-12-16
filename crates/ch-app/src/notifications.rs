@@ -2,6 +2,7 @@
 //! can issue a candidate. Renderer requests cannot manufacture one.
 use crate::{
     App, DirectoryLifetime,
+    chat_notifications::valid_sound_file,
     preferences::{NotificationPreferences, notification_preferences},
     relationship::{Rule, in_quiet_span, notification_rule},
     wire::Result,
@@ -16,6 +17,8 @@ use ch_db::{
 use ch_protocol::{common::is_valid_id, dto::EntityType};
 use serde::Serialize;
 use std::{
+    fmt,
+    path::Path,
     sync::{Arc, Mutex},
     time::Instant,
 };
@@ -78,21 +81,50 @@ pub struct DesktopNotification {
 }
 
 /// The popup and audio decision from the same current policy snapshot.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum NotificationDelivery {
     Suppress,
     Silent,
     Sound,
+    CustomSound(String),
+}
+
+impl fmt::Debug for NotificationDelivery {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Suppress => "Suppress",
+            Self::Silent => "Silent",
+            Self::Sound => "Sound",
+            Self::CustomSound(_) => "CustomSound",
+        })
+    }
 }
 
 impl NotificationDelivery {
-    fn from_rule(rule: Rule, candidate_sound: bool) -> Self {
+    fn from_rule(rule: Rule, candidate_sound: bool, valid_path: Option<String>) -> Self {
         match rule {
             Rule::Suppress => Self::Suppress,
-            Rule::Notify if candidate_sound => Self::Sound,
+            Rule::Notify if candidate_sound => valid_path.map_or(Self::Sound, Self::CustomSound),
             Rule::Notify | Rule::Silent => Self::Silent,
         }
     }
+}
+
+fn resolve_sound(
+    candidate_sound: bool,
+    mut read_policy: impl FnMut() -> (Rule, Option<String>),
+    validate_file: impl FnOnce(&Path) -> bool,
+) -> NotificationDelivery {
+    let (rule, path) = read_policy();
+    let (Rule::Notify, true, Some(path)) = (rule, candidate_sound, path) else {
+        return NotificationDelivery::from_rule(rule, candidate_sound, None);
+    };
+    // A user-selected file can be on a slow filesystem. Take a new policy
+    // snapshot after validation and use the audio only if the stored path agrees.
+    let valid = validate_file(Path::new(&path));
+    let (rule, latest_path) = read_policy();
+    let valid_path = valid.then_some(path).filter(|path| latest_path.as_ref() == Some(path));
+    NotificationDelivery::from_rule(rule, candidate_sound, valid_path)
 }
 
 pub struct NotificationEvents {
@@ -114,16 +146,23 @@ impl Gate {
             && n.source.is_current()
             && self.suppression.active_epoch(n.source.observed_at()) == Some(n.epoch)
     }
-    async fn delivery(&self, n: DesktopNotification) -> NotificationDelivery {
+    async fn delivery(&self, n: DesktopNotification, include_sound_file: bool) -> NotificationDelivery {
         let gate = self.clone();
         tokio::task::spawn_blocking(move || {
             if !gate.current(&n) {
                 return NotificationDelivery::Suppress;
             }
-            let db = gate.db.lock().unwrap_or_else(|e| e.into_inner());
-            let rule = current_delivery(db.conn(), &n).unwrap_or(Rule::Suppress);
+            let delivery = resolve_sound(
+                n.sound,
+                || {
+                    let db = gate.db.lock().unwrap_or_else(|e| e.into_inner());
+                    current_delivery(db.conn(), &n, include_sound_file && n.sound)
+                        .unwrap_or((Rule::Suppress, None))
+                },
+                |path| valid_sound_file(path).is_some(),
+            );
             if gate.current(&n) {
-                NotificationDelivery::from_rule(rule, n.sound)
+                delivery
             } else {
                 NotificationDelivery::Suppress
             }
@@ -253,22 +292,28 @@ impl Clock {
     }
 }
 
-fn current_delivery(conn: &Connection, n: &DesktopNotification) -> Result<Rule> {
+fn current_delivery(
+    conn: &Connection,
+    n: &DesktopNotification,
+    include_sound_file: bool,
+) -> Result<(Rule, Option<String>)> {
     let read = conn.unchecked_transaction().map_err(ch_db::Error::from)?;
     let prefs = notification_preferences(&read)?;
     if !enabled_for(&prefs, &n.thread.account_id, n.reaction)
         || !current_account(&read, &n.thread.account_id, n.source.plugin_id())?
     {
-        return Ok(Rule::Suppress);
+        return Ok((Rule::Suppress, None));
     }
     let Some(chat) = ch_db::get_conversation(&read, &n.thread.account_id, &n.thread.chat_id)?
     else {
-        return Ok(Rule::Suppress);
+        return Ok((Rule::Suppress, None));
     };
     let Some(message) = ch_db::get_message(&read, chat.id, &n.message_id)? else {
-        return Ok(Rule::Suppress);
+        return Ok((Rule::Suppress, None));
     };
-    eligible_message(&read, n, &chat, &message, &prefs, &Clock::local(&read)?)
+    let rule = eligible_message(&read, n, &chat, &message, &prefs, &Clock::local(&read)?)?;
+    let path = if include_sound_file && rule == Rule::Notify { chat.notify_sound } else { None };
+    Ok((rule, path))
 }
 
 fn enabled_for(prefs: &NotificationPreferences, account: &str, reaction: bool) -> bool {
@@ -490,10 +535,10 @@ impl App {
         }
     }
     pub async fn notification_allowed(&self, n: &DesktopNotification) -> bool {
-        self.notification_delivery(n).await != NotificationDelivery::Suppress
+        self.notification_gate().delivery(n.clone(), false).await != NotificationDelivery::Suppress
     }
     pub async fn notification_delivery(&self, n: &DesktopNotification) -> NotificationDelivery {
-        self.notification_gate().delivery(n.clone()).await
+        self.notification_gate().delivery(n.clone(), true).await
     }
     pub async fn queue_notification_open(&self, n: &DesktopNotification) -> bool {
         if !self.notification_allowed(n).await {
@@ -771,11 +816,16 @@ mod tests {
     }
 
     #[test]
-    fn final_delivery_uses_current_quiet_boundary_and_cannot_upgrade_a_silent_candidate() {
+    fn final_delivery_gates_custom_sound_and_falls_back_when_the_file_disappears() {
         let db = Db::open_in_memory().unwrap();
-        let mut chat = ConversationRow::default();
-        let message = MessageRow::default();
-        let prefs = NotificationPreferences {
+        let directory = tempfile::tempdir().unwrap();
+        let path = crate::chat_notifications::tests::custom_sound::fixture_sound(directory.path());
+        let custom = path.to_str().unwrap().to_owned();
+        let mut chat = ConversationRow {
+            notify_sound: Some(custom.clone()),
+            ..ConversationRow::default()
+        };
+        let mut prefs = NotificationPreferences {
             quiet_hours: Some(NotificationQuietHours {
                 enabled: true,
                 start: "22:00".into(),
@@ -783,21 +833,104 @@ mod tests {
             }),
             ..Default::default()
         };
-        let decision = |chat: &ConversationRow, minute, candidate_sound| {
-            let current =
-                delivery_rule(db.conn(), chat, &message, false, &prefs, &clock(minute, 0)).unwrap();
-            NotificationDelivery::from_rule(current, candidate_sound)
+        let decision = |chat: &ConversationRow, prefs: &NotificationPreferences, minute, candidate_sound, message_silent| {
+            let message = MessageRow { silent: Some(message_silent), ..Default::default() };
+            resolve_sound(
+                candidate_sound,
+                || {
+                    let current = delivery_rule(
+                        db.conn(), chat, &message, false, prefs, &clock(minute, 0),
+                    ).unwrap();
+                    (current, chat.notify_sound.clone())
+                },
+                |path| valid_sound_file(path).is_some(),
+            )
         };
-        assert_eq!(decision(&chat, "21:59", true), NotificationDelivery::Sound);
-        assert_eq!(decision(&chat, "22:00", true), NotificationDelivery::Silent);
-        assert_eq!(
-            decision(&chat, "08:00", false),
-            NotificationDelivery::Silent
-        );
+        let delivery = decision(&chat, &prefs, "21:59", true, false);
+        assert!(delivery == NotificationDelivery::CustomSound(custom));
+        assert_eq!(format!("{delivery:?}"), "CustomSound");
+        assert_eq!(decision(&chat, &prefs, "22:00", true, false), NotificationDelivery::Silent);
+        assert_eq!(decision(&chat, &prefs, "08:00", false, false), NotificationDelivery::Silent);
+        assert_eq!(decision(&chat, &prefs, "08:00", true, true), NotificationDelivery::Silent);
+        prefs.sound = false;
+        assert_eq!(decision(&chat, &prefs, "08:00", true, false), NotificationDelivery::Silent);
+        prefs.sound = true;
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(decision(&chat, &prefs, "08:00", true, false), NotificationDelivery::Sound);
         chat.notify_override = Some("off".into());
+        assert_eq!(decision(&chat, &prefs, "08:00", true, false), NotificationDelivery::Suppress);
+    }
+
+    #[test]
+    fn mute_committed_during_sound_validation_wins_at_final_delivery() {
+        use std::{sync::mpsc, thread, time::Duration};
+
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.conn();
+        conn.execute(
+            "INSERT INTO plugin(plugin_id,name,first_seen_at,last_seen_at) VALUES('telegram','Synthetic',0,0)",
+            [],
+        ).unwrap();
+        ch_db::create_account(conn, "owner", "telegram", None, &Default::default()).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = crate::chat_notifications::tests::custom_sound::fixture_sound(directory.path());
+        ch_db::insert_conversation(conn, &ConversationRow {
+            account_id: "owner".into(),
+            chat_id: "chat".into(),
+            kind: "group".into(),
+            notify_sound: Some(path.to_str().unwrap().into()),
+            ..Default::default()
+        }).unwrap();
+        let db = Mutex::new(db);
+        thread::scope(|scope| {
+            let (started, read_started) = mpsc::channel();
+            let (committed, read_committed) = mpsc::channel();
+            let db = &db;
+            scope.spawn(move || {
+                read_started.recv_timeout(Duration::from_secs(5)).unwrap();
+                // The validator owns neither the database lock nor a snapshot.
+                let db = db.try_lock().expect("sound validation must release the database");
+                db.conn().execute(
+                    "UPDATE conversation SET muted=1 WHERE account_id='owner' AND chat_id='chat'",
+                    [],
+                ).unwrap();
+                drop(db);
+                committed.send(()).unwrap();
+            });
+            let final_delivery = resolve_sound(
+                true,
+                || {
+                    let db = db.lock().unwrap();
+                    let chat = ch_db::get_conversation(db.conn(), "owner", "chat").unwrap().unwrap();
+                    let rule = delivery_rule(
+                        db.conn(), &chat, &MessageRow::default(), false,
+                        &NotificationPreferences::default(), &clock("12:00", 0),
+                    ).unwrap();
+                    (rule, chat.notify_sound)
+                },
+                |path| {
+                    let valid = valid_sound_file(path).is_some();
+                    started.send(()).unwrap();
+                    read_committed.recv_timeout(Duration::from_secs(5)).unwrap();
+                    assert!(valid);
+                    valid
+                },
+            );
+            assert_eq!(final_delivery, NotificationDelivery::Suppress);
+        });
+    }
+
+    #[test]
+    fn changing_the_configured_path_during_validation_uses_the_default_sound() {
+        let source = tempfile::tempdir().unwrap();
+        let path = crate::chat_notifications::tests::custom_sound::fixture_sound(source.path());
+        let mut policy_reads = [
+            (Rule::Notify, Some(path.to_str().unwrap().into())),
+            (Rule::Notify, Some("/isolated/different-sound.mp3".into())),
+        ].into_iter();
         assert_eq!(
-            decision(&chat, "08:00", true),
-            NotificationDelivery::Suppress
+            resolve_sound(true, || policy_reads.next().unwrap(), |path| valid_sound_file(path).is_some()),
+            NotificationDelivery::Sound,
         );
     }
 
