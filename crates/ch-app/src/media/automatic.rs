@@ -436,6 +436,7 @@ impl MediaJobs {
             return None;
         };
         let root = self.core.host().config().cache_dir(&thread.account_id);
+        let bundled_root = root.clone();
         let core = self.core.clone();
         let directory = self.directory.clone();
         let path = PathBuf::from(&result.path);
@@ -489,8 +490,9 @@ impl MediaJobs {
                 if let Some(checkpoint) = &checkpoint {
                     checkpoint("before_index");
                 }
-                adopt_download(ingest, tx, target, &thread, result.path.clone(), &file,
-                    bundled.as_ref().filter(|_| current_bundled)).ok()
+                let provenance = bundled.as_ref().filter(|_| current_bundled)
+                    .map(|run| (run, bundled_root.as_path()));
+                adopt_download(ingest, tx, target, &thread, result.path.clone(), &file, provenance).ok()
             })
             .await;
         match applied {

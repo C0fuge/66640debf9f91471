@@ -325,7 +325,7 @@ struct CacheCursor<'a> {
     owner: &'a CacheAccount,
     after: String,
     end: String,
-    name_start: usize,
+    name_start: i64,
 }
 
 struct CachePages<'a> {
@@ -386,7 +386,7 @@ impl<'a> CachePages<'a> {
                 continue;
             };
             let after = format!("{path}/");
-            let name_start = after.len();
+            let name_start = i64::try_from(after.len()).map_err(|_| Failure::Internal)?;
             self.active = Some(CacheCursor {
                 account,
                 owner,

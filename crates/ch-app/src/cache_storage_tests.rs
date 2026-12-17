@@ -15,7 +15,7 @@ async fn fixture() -> App {
 
 async fn fixture_with_shadow(shadow_telegram: bool) -> App {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
+    let root = temp.path().join("профиль");
     for plugin in ["telegram", "max"] {
         let directory = root.join("bundled").join(plugin);
         fs::create_dir_all(&directory).unwrap();
@@ -39,7 +39,7 @@ async fn fixture_with_shadow(shadow_telegram: bool) -> App {
         )
         .unwrap();
     }
-    let mut config = CoreConfig::new(root, Arc::new(MemorySecretStore::new()));
+    let mut config = CoreConfig::new(root.as_path(), Arc::new(MemorySecretStore::new()));
     config.autostart = false;
     config.builtin_plugins_dir = Some(root.join("bundled"));
     let app = App::open(config, Some(temp)).await.unwrap();
