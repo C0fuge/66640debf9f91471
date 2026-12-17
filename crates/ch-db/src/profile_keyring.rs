@@ -51,10 +51,8 @@ fn marker_bytes(
     bytes[MAGIC.len()..MAGIC.len() + NONCE_BYTES].copy_from_slice(&nonce);
     // Device numbers can change across remounts. Bind the three inodes and their
     // birth times (when reported) while requiring one current filesystem above.
-    for (field, metadata) in bytes[MAGIC.len() + NONCE_BYTES..]
-        .chunks_exact_mut(24)
-        .zip([root, marker, database])
-    {
+    let (fields, _) = bytes[MAGIC.len() + NONCE_BYTES..].as_chunks_mut::<24>();
+    for (field, metadata) in fields.iter_mut().zip([root, marker, database]) {
         let birth = metadata
             .created()
             .ok()
@@ -62,10 +60,8 @@ fn marker_bytes(
             .map_or((u64::MAX, u64::MAX), |time| {
                 (time.as_secs(), u64::from(time.subsec_nanos()))
             });
-        for (slot, value) in field
-            .chunks_exact_mut(8)
-            .zip([metadata.ino(), birth.0, birth.1])
-        {
+        let (slots, _) = field.as_chunks_mut::<8>();
+        for (slot, value) in slots.iter_mut().zip([metadata.ino(), birth.0, birth.1]) {
             slot.copy_from_slice(&value.to_be_bytes());
         }
     }

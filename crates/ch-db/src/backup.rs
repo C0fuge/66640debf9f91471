@@ -469,7 +469,7 @@ fn lock_unpublished_profile(directory: &File) -> Result<File, BackupError> {
         )
         .map_err(io::Error::from)?,
     );
-    file.try_lock().map_err(|error| io::Error::other(error))?;
+    file.try_lock().map_err(io::Error::other)?;
     file.sync_all()?;
     Ok(file)
 }

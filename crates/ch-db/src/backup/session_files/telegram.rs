@@ -129,8 +129,8 @@ impl<'a> FrozenSource<'a> {
         // A cold WAL has no SHM to lock yet; exclude SQLite's shared
         // main-file lock too, so no new writer can open a fresh WAL.
         lock_sqlite_file(&main.file, matches!(&sidecars, Sidecars::ColdWal))?;
-        if let Sidecars::Wal { shm, .. } = &sidecars {
-            lock_sqlite_file(&shm.file, false)?;
+        if let Sidecars::Wal(files) = &sidecars {
+            lock_sqlite_file(&files.shm.file, false)?;
         }
         let frozen = Self { main, sidecars };
         frozen.check_current(source)?;
@@ -151,8 +151,8 @@ impl<'a> FrozenSource<'a> {
             .permissions(Permissions::from_mode(0o700))
             .tempdir_in(parent)?;
         stage_file(&self.main, input.path())?;
-        if let Sidecars::Wal { wal, .. } = &self.sidecars {
-            stage_file(wal, input.path())?;
+        if let Sidecars::Wal(files) = &self.sidecars {
+            stage_file(&files.wal, input.path())?;
         }
         Ok(input)
     }
@@ -180,10 +180,12 @@ fn stage_file(source: &HeldFile<'_>, directory: &Path) -> Result<(), BackupError
 enum Sidecars<'a> {
     Rollback,
     ColdWal,
-    Wal {
-        wal: HeldFile<'a>,
-        shm: HeldFile<'a>,
-    },
+    Wal(Box<WalSidecars<'a>>),
+}
+
+struct WalSidecars<'a> {
+    wal: HeldFile<'a>,
+    shm: HeldFile<'a>,
 }
 
 impl<'a> Sidecars<'a> {
@@ -195,7 +197,7 @@ impl<'a> Sidecars<'a> {
         match (mode, wal, shm) {
             ([1, 1], None, None) => Ok(Self::Rollback),
             ([2, 2], None, None) => Ok(Self::ColdWal),
-            ([2, 2], Some(wal), Some(shm)) => Ok(Self::Wal { wal, shm }),
+            ([2, 2], Some(wal), Some(shm)) => Ok(Self::Wal(Box::new(WalSidecars { wal, shm }))),
             _ => Err(BackupError::Invalid("incomplete Telegram SQLite state")),
         }
     }
@@ -208,12 +210,12 @@ impl<'a> Sidecars<'a> {
             ));
         }
         match self {
-            Self::Wal { wal, shm } => {
-                wal.check_current()?;
+            Self::Wal(files) => {
+                files.wal.check_current()?;
                 // SQLite readers use the WAL index for ordinary read
                 // bookkeeping. Pin its inode; the main and WAL bytes carry
                 // the database and must retain their original revision.
-                shm.check_identity()?;
+                files.shm.check_identity()?;
             }
             Self::Rollback | Self::ColdWal
                 if !absent(directory, WAL)? || !absent(directory, SHM)? =>

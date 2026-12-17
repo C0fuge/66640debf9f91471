@@ -607,7 +607,7 @@ impl App {
                 } else {
                     None
                 };
-                let result = ingest
+                ingest
                     .with_metadata(move || {
                         let _slot = slot;
                         let _readers = control
@@ -701,8 +701,7 @@ impl App {
                         let synced = control.receipt(archive)?;
                         Ok(json!({"status":"created","directorySynced":synced}))
                     })
-                    .await?;
-                result
+                    .await?
             }
             operation @ (Operation::RestoreIndexedCacheBackup
             | Operation::RestoreProfileArchive
