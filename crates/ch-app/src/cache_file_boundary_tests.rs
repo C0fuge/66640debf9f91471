@@ -1,10 +1,6 @@
-// Test-only registration: production integration/module wiring is separate.
-#[path = "../src/cache_file.rs"]
-mod cache_file;
-
 #[cfg(unix)]
 mod unix {
-    use super::cache_file::{CacheFile, CacheFileError, MAX_CACHE_FILE_BYTES};
+    use crate::cache_file::{CacheFile, CacheFileError, MAX_CACHE_FILE_BYTES};
     use std::{
         cell::Cell,
         ffi::CString,
@@ -235,6 +231,7 @@ mod unix {
 #[cfg(not(unix))]
 #[test]
 fn other_platforms_are_explicitly_unsupported() {
+    use crate::cache_file;
     assert!(matches!(cache_file::CacheFile::open(std::path::Path::new("cache"), std::path::Path::new("cache/file")),
         Err(cache_file::CacheFileError::Unsupported)));
 }

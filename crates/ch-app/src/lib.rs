@@ -33,6 +33,8 @@ pub use preferences::TrayPreferences;
 #[cfg(target_os = "linux")]
 mod tray_unread;
 mod cache_file;
+#[cfg(test)]
+mod cache_file_boundary_tests;
 mod cache_read;
 #[cfg(target_os = "linux")]
 mod cache_storage;
