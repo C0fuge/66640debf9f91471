@@ -357,7 +357,7 @@ mod tests {
     use super::*;
     use crate::backup::{
         SelectedDirectory,
-        sessions::{
+        session_files::{
             SessionAccount, SessionKind,
             tests::{account_state, fake_telegram, temporary},
         },
