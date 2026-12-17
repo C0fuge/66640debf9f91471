@@ -195,7 +195,12 @@ impl Core {
     pub async fn open(config: CoreConfig) -> Result<Core> {
         let host_config = config.host_config()?;
         #[cfg(target_os="linux")]
-        let directory=config.directory_lock.clone();
+        let keyring=config.secrets.keyring_profile();
+        #[cfg(target_os="linux")]
+        let directory=match &keyring {
+            Some(keyring)=>Some(keyring.owner(&host_config.data_dir,config.directory_lock.clone())?),
+            None=>config.directory_lock.clone(),
+        };
         #[cfg(target_os="linux")]
         let references=super::reference_queue::ReferenceQueue::new();
         #[cfg(target_os="linux")]
@@ -228,8 +233,16 @@ impl Core {
                     directory.check_for(&root).ok()?;
                     ch_db::backup::LiveDatabase::open_or_create(&root.join(DB_FILE)).ok()
                 })();
+                #[cfg(target_os="linux")]
+                let profile=match keyring {
+                    Some(keyring)=>Some(keyring.before_database(
+                        startup_directory.as_ref().expect("production keyring holds the configured lock").clone())?),
+                    None=>None,
+                };
                 // The first open migrates; the second finds the schema current.
                 let a = Db::open(&p)?;
+                #[cfg(target_os="linux")]
+                if let Some(profile)=&profile {profile.check(a.conn())?;}
                 #[cfg(target_os = "linux")]
                 let backup_source = backup_source
                     .filter(|source| source.check_connection(a.conn()).is_ok());
@@ -268,6 +281,12 @@ impl Core {
                 let backup_source = backup_source
                     .filter(|source| source.check_connection(a.conn()).is_ok())
                     .map(Arc::new);
+                #[cfg(target_os="linux")]
+                if let Some(profile)=profile {
+                    let mut other_databases=vec![b.conn()];
+                    other_databases.extend(c.as_ref().map(Db::conn));
+                    profile.authorize(a.conn(),&other_databases)?;
+                }
                 Ok(StartupDatabase {ingest:a,accounts:b,proof:c,
                     #[cfg(target_os = "linux")] backup_source,
                     #[cfg(target_os="linux")] _directory:startup_directory})

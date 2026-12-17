@@ -218,6 +218,10 @@ mod linux {
             &self.selection
         }
 
+        pub(crate) fn identity(&self) -> Option<(u64, u64)> {
+            self.directories.last().map(|directory| directory.identity)
+        }
+
         pub(crate) fn validate(&self) -> Result<()> {
             let path = Path::new(&self.selection.path);
             let mut canonical_roots = Vec::new();

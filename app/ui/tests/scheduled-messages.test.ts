@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CoreClient, ScheduledMessagesView, ScheduledRow, ThreadKey } from "../src/core";
-import { ScheduledMessages, localScheduledTime, parseScheduledTime, scheduledMessagesFor, scheduledText, validScheduledView } from "../src/components/thread/scheduledMessages";
+import { ScheduledMessages, localScheduledTime, parseScheduledTime, scheduledMessagesFor, scheduledText, validScheduledView, whenOnlineScheduledTime } from "../src/components/thread/scheduledMessages";
+import { validSchedulePlan } from "../src/core/textSchedule";
 import { createNativeClient } from "../src/core/adapters/native";
 import { draftFor } from "../src/components/composer/drafts";
 const thread: ThreadKey = { accountId: "fixture", chatId: "-100123", topicId: "2" };
@@ -60,6 +61,38 @@ test("native media can be deleted or sent now from the original selection, while
   }
   const params = { thread, selection: { scheduledId: "27", actionContext: "original-proof" } };
   assert.equal(reads, 2);
+  assert.deepEqual(calls, [["delete", params], ["sendNow", params]]);
+});
+test("when-online queue rows can only send now or delete from an original direct chat review", async () => {
+  const dm = { ...thread, chatId: "120", topicId: null };
+  const online = { ...row(), scheduledAt: whenOnlineScheduledTime, canEdit: false };
+  const original = { ...view(), thread: dm, items: [online] };
+  assert.equal(validScheduledView(original, dm), true);
+  assert.equal(validSchedulePlan(whenOnlineScheduledTime, 0), false);
+  assert.equal(parseScheduledTime(localScheduledTime(whenOnlineScheduledTime)), null);
+  for (const invalid of [{ ...online, canEdit: true }, { ...online, canEdit: undefined }, { ...online, mediaKind: "other" }]) {
+    assert.equal(validScheduledView({ ...original, items: [invalid] }, dm), false);
+  }
+  for (const invalid of [thread, { ...dm, topicId: "2" }, { ...dm, chatId: "0120" }]) {
+    assert.equal(validScheduledView({ ...original, thread: invalid }, invalid), false);
+  }
+  const calls: unknown[] = [];
+  const manager = new ScheduledMessages(core({
+    listScheduledMessages: async () => original,
+    editScheduledMessage: async params => { calls.push(["edit", params]); return null; },
+    deleteScheduledMessage: async params => { calls.push(["delete", params]); return null; },
+    sendScheduledMessageNow: async params => { calls.push(["sendNow", params]); return null; },
+  }), dm);
+  for (const kind of ["delete", "sendNow"] as const) {
+    await selected(manager);
+    assert.equal(manager.snapshot().localTime, "");
+    assert.equal(manager.canAct("edit"), false);
+    assert.equal(manager.edit(), null);
+    await manager.perform({ kind: "edit", text: "replacement", scheduleAt: null }, current);
+    await manager.perform({ kind }, current);
+    assert.equal(manager.canAct(kind), false);
+  }
+  const params = { thread: dm, selection: { scheduledId: "27", actionContext: "original-proof" } };
   assert.deepEqual(calls, [["delete", params], ["sendNow", params]]);
 });
 test("text-only and date-only edits always submit both nullable fields and preserve origin thread", async () => {

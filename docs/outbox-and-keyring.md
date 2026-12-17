@@ -1,10 +1,16 @@
 # Outbox and keyring
 
-Create the desktop secret store with `KeyringSecretStore::open().await` and pass it to
-`CoreConfig::new`. On Linux the default core feature links the keyring crate’s synchronous
-Secret Service backend with Rust cryptography. Building requires pkg-config and the libdbus-1
-development files. The desktop session needs a D-Bus session bus and a Secret Service provider
-whose collection the user can unlock. A locked or unavailable keyring returns an error.
+For desktop startup, acquire the data directory lock and pass it to
+`KeyringSecretStore::open_for_profile`. Supply the same lock and the store to `CoreConfig`.
+`Core::open` checks the profile against its opened database before probing Secret Service.
+`KeyringSecretStore::open` remains available for historical profiles that use the original
+service. Keyring operations start once Core validates the profile and completes the probe.
+
+Fresh restores receive a private namespace bound to the profile directory and database.
+Use a fresh restore when creating another profile from a copy of the database.
+On Linux the default core feature links the synchronous Secret Service backend with Rust
+cryptography. Building requires pkg-config and the libdbus-1 development files.
+The desktop session needs a D-Bus session bus and an accessible Secret Service collection.
 Configuration values flagged x-secret and plugin runtime secrets occupy the runtime’s separate
 namespaces. Each account/namespace has a single credential containing its key/value map. The
 desktop core is its writer. Multiple store handles in that core serialize writes.

@@ -1,7 +1,8 @@
 //! Own startup through actual completion, including an abandoned result handoff.
 use crate::{App, DirectoryLifetime, Startup};
 use ch_core::runtime::{Core, CoreConfig, DataDirectoryLock, NewAccount};
-use std::sync::Arc;
+use std::{path::{Path, PathBuf}, sync::Arc};
+use ch_core::secrets::KeyringSecretStore;
 use tempfile::TempDir;
 use tokio::sync::oneshot;
 
@@ -34,24 +35,53 @@ impl Drop for Opening {
     }
 }
 
+enum Configuration {
+    Configured(Box<CoreConfig>),
+    Desktop { data: PathBuf, builtin: PathBuf },
+}
+
+impl From<CoreConfig> for Configuration {
+    fn from(config: CoreConfig) -> Self {
+        Self::Configured(Box::new(config))
+    }
+}
+
+impl Configuration {
+    fn data_dir(&self) -> &Path {
+        match self {
+            Self::Configured(config) => &config.data_dir,
+            Self::Desktop { data, .. } => data,
+        }
+    }
+}
+
 pub(super) async fn open(
     config: CoreConfig,
     demo: Option<TempDir>,
     account: Option<NewAccount>,
     #[cfg(test)] probe: Option<Arc<tests::Probe>>,
 ) -> Startup<App> {
-    let mut opening = begin(config, demo, account, #[cfg(test)] probe).await
+    receive(begin(config, demo, account, #[cfg(test)] probe)).await
+}
+
+pub(super) async fn open_desktop(data: PathBuf, builtin: PathBuf) -> Startup<App> {
+    receive(begin(Configuration::Desktop { data, builtin }, None, None, #[cfg(test)] None)).await
+}
+
+async fn receive(started: oneshot::Receiver<Startup<Opening>>) -> Startup<App> {
+    let mut opening = started.await
         .map_err(|_| std::io::Error::other("application startup was interrupted"))??;
     let Some(Owner::App(app)) = opening.0.take() else { unreachable!() };
     Ok(*app)
 }
 
 fn begin(
-    config: CoreConfig,
+    config: impl Into<Configuration>,
     demo: Option<TempDir>,
     account: Option<NewAccount>,
     #[cfg(test)] probe: Option<Arc<tests::Probe>>,
 ) -> oneshot::Receiver<Startup<Opening>> {
+    let config = config.into();
     let (send, receive) = oneshot::channel();
     // Deliberately detached from the requesting task, just like App teardown.
     tokio::spawn(async move {
@@ -66,16 +96,26 @@ fn begin(
 }
 
 async fn owned(
-    mut config: CoreConfig,
+    config: Configuration,
     demo: Option<TempDir>,
     account: Option<NewAccount>,
     send: &oneshot::Sender<Startup<Opening>>,
     #[cfg(test)] probe: Option<Arc<tests::Probe>>,
 ) -> Startup<Opening> {
-    let directory = (Arc::new(DataDirectoryLock::acquire(&config.data_dir)?), demo.map(Arc::new));
+    let directory = (Arc::new(DataDirectoryLock::acquire(config.data_dir())?), demo.map(Arc::new));
     #[cfg(test)]
     if let Some(p) = &probe { p.wait("locked").await; }
     require_request(send)?;
+    let mut config = match config {
+        Configuration::Configured(config) => *config,
+        Configuration::Desktop { data, builtin } => {
+            let store = KeyringSecretStore::open_for_profile(directory.0.clone()).await?;
+            require_request(send)?;
+            let mut config = CoreConfig::new(data, Arc::new(store));
+            config.builtin_plugins_dir = Some(builtin);
+            config
+        }
+    };
     config.autostart = false;
     config.ingest.local_activity_enabled = Some(crate::preferences::track_last_seen);
     #[cfg(target_os="linux")]

@@ -1,5 +1,5 @@
 import type { CoreClient, ScheduledMessagesView, ScheduledRow, ThreadKey } from "../../core";
-import { scheduledTime, telegramScheduledId, validSchedulePlan } from "../../core/textSchedule";
+import { scheduledTime, telegramScheduledId, validSchedulePlan, whenOnlineScheduledTime } from "../../core/textSchedule";
 import { outcomeUnknown } from "./actions";
 import { failureCode, failureText, threadId } from "./shared";
 
@@ -8,7 +8,7 @@ const exact = (value: Record<string, unknown>, keys: string[]) => Object.keys(va
 const nullableText = (value: unknown) => value === null || typeof value === "string";
 const rowKeys = ["scheduledId", "scheduledAt", "text", "mediaKind", "unsupportedReason", "canManage"];
 export const canEditScheduledRow = (row: ScheduledRow) => row.canEdit ?? row.canManage;
-export { scheduledTime };
+export { scheduledTime, whenOnlineScheduledTime };
 export function scheduledText(value: string) {
   if (!value.length || [...value].length > 4096) return false;
   for (let i = 0; i < value.length; ++i) {
@@ -27,9 +27,14 @@ export function validScheduledView(value: unknown, thread: ThreadKey): value is 
   const seen = new Set<string>();
   return value.items.every(row => {
     if (!object(row) || !(exact(row, rowKeys) || exact(row, [...rowKeys, "canEdit"]) && typeof row.canEdit === "boolean")
-      || !telegramScheduledId(row.scheduledId) || seen.has(row.scheduledId) || !(row.scheduledAt === null || scheduledTime(row.scheduledAt))
+      || !telegramScheduledId(row.scheduledId) || seen.has(row.scheduledId) || !(row.scheduledAt === null || row.scheduledAt === whenOnlineScheduledTime || scheduledTime(row.scheduledAt))
       || !nullableText(row.text) || !nullableText(row.mediaKind) || !(row.unsupportedReason === null || row.unsupportedReason === "unsupportedMessage" || row.unsupportedReason === "unavailableTime")
       || typeof row.canManage !== "boolean") return false;
+    if (row.scheduledAt === whenOnlineScheduledTime
+      && (row.canEdit !== false || thread.topicId !== null || !/^[1-9]\d{0,18}$/.test(thread.chatId)
+        || BigInt(thread.chatId) > 9223372036854775807n
+        || row.canManage && (row.mediaKind === null ? typeof row.text !== "string" || row.text.length === 0
+          : row.mediaKind !== "photo" && row.mediaKind !== "document"))) return false;
     const editable = row.canEdit ?? row.canManage, hasText = typeof row.text === "string" && scheduledText(row.text);
     if ((editable || row.canManage) && (row.scheduledAt === null || row.unsupportedReason !== null)
       || editable && (!hasText || row.mediaKind !== null)
@@ -64,7 +69,7 @@ export class ScheduledMessages {
   select(id: string) {
     if (this.work.busy) return;
     const row = this.state.items.find(item => item.scheduledId === id);
-    this.update({ selectedId: row?.scheduledId ?? "", text: row?.text ?? "", localTime: row?.scheduledAt ? localScheduledTime(row.scheduledAt) : "" });
+    this.update({ selectedId: row?.scheduledId ?? "", text: row?.text ?? "", localTime: row?.scheduledAt && row.scheduledAt !== whenOnlineScheduledTime ? localScheduledTime(row.scheduledAt) : "" });
   }
   draft(patch: { text?: string; localTime?: string }) { if (!this.work.busy) this.update(patch); }
   selected() { return this.state.items.find(row => row.scheduledId === this.state.selectedId) ?? null; }

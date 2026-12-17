@@ -112,7 +112,8 @@ impl App {
             Request::EnqueueVoice {thread,session_id,stage_id,reply_to} | Request::EnqueueVideoNote {thread,session_id,stage_id,reply_to}=>{let _=(thread,session_id,stage_id,reply_to);Err(Failure::Unsupported)},
             #[cfg(target_os = "linux")]
             Request::SendStagedAlbum { thread, session_id, stage_ids, caption, silent, reply_to, schedule_at } => {
-                self.send_staged_album(thread, session_id, stage_ids, caption, silent, reply_to, schedule_at).await
+                let options = crate::ingress::AlbumOptions { caption, silent, reply_to, schedule_at };
+                self.send_staged_album(thread, session_id, stage_ids, options).await
             }
             #[cfg(not(target_os = "linux"))]
             Request::SendStagedAlbum { thread, session_id, stage_ids, caption, silent, reply_to, schedule_at } => {

@@ -11,12 +11,11 @@ import { binaryMediaSource,nativeImageSource,validCachedMedia } from "../mediaSo
 const dropErrors = new Set<CoreFailure["code"]>(["invalid_request", "unsupported", "conflict", "not_found", "unavailable", "internal"]);
 
 function nativeDatabaseBackup(invokeCore: (command: string, args: Record<string, unknown>) => Promise<unknown>): NativeDatabaseBackup {
-  async function run<T extends DatabaseBackupReceipt>(method: keyof NativeDatabaseBackup, params: Record<string, never>,
+  async function run<T extends DatabaseBackupReceipt>(method: keyof NativeDatabaseBackup, params: unknown,
     accepted: (value: unknown) => value is T): Promise<T> {
-    if (!closed(params, [])) throw failure("invalid_request");
     const unknown = { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
     let reply: unknown;
-    try { reply = await invokeCore("database_backup_request", { raw: JSON.stringify({ method, params: {} }) }); }
+    try { reply = await invokeCore("database_backup_request", { raw: JSON.stringify({ method, params }) }); }
     catch { throw unknown; }
     if (!closed(reply, ["ok", "value"]) && !closed(reply, ["ok", "error"])) throw unknown;
     let value: unknown;
@@ -28,9 +27,33 @@ function nativeDatabaseBackup(invokeCore: (command: string, args: Record<string,
     if (!accepted(value)) throw unknown;
     return structuredClone(value);
   }
+  async function runWithoutParams<T extends DatabaseBackupReceipt>(method: keyof NativeDatabaseBackup, params: unknown,
+    accepted: (value: unknown) => value is T): Promise<T> {
+    if (!closed(params, [])) throw failure("invalid_request");
+    return run(method, {}, accepted);
+  }
   return {
-    createDatabaseBackup: params => run("createDatabaseBackup", params, validCreatedDatabaseBackup),
-    restoreDatabaseBackup: params => run("restoreDatabaseBackup", params, validRestoredDatabaseBackup),
+    createDatabaseBackup: params => runWithoutParams("createDatabaseBackup", params, validCreatedDatabaseBackup),
+    restoreDatabaseBackup: params => runWithoutParams("restoreDatabaseBackup", params, validRestoredDatabaseBackup),
+    createIndexedCacheBackup: params => runWithoutParams("createIndexedCacheBackup", params, validCreatedDatabaseBackup),
+    restoreIndexedCacheBackup: params => runWithoutParams("restoreIndexedCacheBackup", params, validRestoredDatabaseBackup),
+    async createProfileArchive(params) {
+      const required = ["includeCache", "includeSessions", "includeCredentials"];
+      const includesAppLock = closed(params, [...required, "includeAppLock"]) && params.includeAppLock === true;
+      if (!includesAppLock && !closed(params, required)) throw failure("invalid_request");
+      const { includeCache, includeSessions, includeCredentials } = params;
+      if (typeof includeCache !== "boolean" || typeof includeSessions !== "boolean" || typeof includeCredentials !== "boolean") {
+        throw failure("invalid_request");
+      }
+      return run("createProfileArchive", {
+        includeCache, includeSessions, includeCredentials, ...(includesAppLock ? { includeAppLock: true } : {}),
+      }, validCreatedDatabaseBackup);
+    },
+    restoreProfileArchive: params => runWithoutParams("restoreProfileArchive", params, validRestoredDatabaseBackup),
+    async restoreProfileArchiveWithSignInData(params) {
+      if (!closed(params, ["confirmed"]) || params.confirmed !== true) throw failure("invalid_request");
+      return run("restoreProfileArchiveWithSignInData", { confirmed: true }, validRestoredDatabaseBackup);
+    },
   };
 }
 

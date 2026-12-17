@@ -5,6 +5,7 @@ mod album;
 mod import;
 mod recording;
 pub(crate) mod photo;
+pub(crate) use album::AlbumOptions;
 pub(crate) use work::DropAuthority;
 
 use crate::{

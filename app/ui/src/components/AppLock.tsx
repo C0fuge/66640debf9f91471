@@ -7,6 +7,10 @@ import "./appLock.css";
 interface LockContext { state:AppLockState; client:CoreClient; lock:()=>void; update:(state:AppLockState)=>void }
 const Context=createContext<LockContext|null>(null);
 
+export function useAppLockConfigured() {
+  return useContext(Context)?.state.configured === true;
+}
+
 /** The entire private tree (including preferences, portals, players, drafts,
  * profiles and auth forms) is discarded on lock or loss of lock authority. */
 export function AppLockBoundary({client,children}:{client:CoreClient;children:ReactNode}) {

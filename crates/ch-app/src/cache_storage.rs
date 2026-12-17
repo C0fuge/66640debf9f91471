@@ -9,6 +9,7 @@ use crate::{
 use ch_core::runtime::{AccountStorageBinding, Core};
 use ch_db::{
     CACHE_EVICTION_SETTING_PREFIX as EVICTION_KEY_PREFIX, CACHE_PROVENANCE_SETTING_PREFIX, Db,
+    backup::archive::CacheCandidate,
     rusqlite::{Connection, params},
     types::AccountRow,
 };
@@ -186,6 +187,39 @@ impl Provenance {
 
     fn key(path: &str) -> String {
         format!("{CACHE_PROVENANCE_SETTING_PREFIX}{path}")
+    }
+}
+
+pub(crate) fn archive_file_current(
+    conn: &Connection,
+    owner: &AccountRow,
+    candidate: &CacheCandidate,
+    file: &CacheFile,
+) -> bool {
+    if owner.account_id != candidate.account
+        || owner.plugin_id != candidate.producer.plugin()
+        || owner.created_at != candidate.account_created
+        || !candidate.matches_bytes(file.metadata().byte_len)
+        || file.check_unchanged().is_err()
+        || !candidate.matches_current_index(conn).unwrap_or(false)
+    {
+        return false;
+    }
+    match Category::from_kind(&candidate.kind) {
+        Some(Category::Downloads) => candidate
+            .provenance
+            .as_deref()
+            .and_then(|encoded| serde_json::from_str::<Provenance>(encoded).ok())
+            .is_some_and(|proof| {
+                proof.matches(
+                    owner,
+                    &candidate.kind,
+                    candidate.message,
+                    file.cache_stamp().0,
+                )
+            }),
+        Some(Category::Thumbnails | Category::ProfilePhotos) => true,
+        None => false,
     }
 }
 

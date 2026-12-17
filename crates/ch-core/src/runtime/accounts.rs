@@ -43,6 +43,60 @@ pub fn settings_secret_namespace(plugin_id: &str) -> String {
     format!("{plugin_id}/settings")
 }
 
+/// Original account lifecycles held through optional profile archive capture.
+#[cfg(target_os = "linux")]
+pub struct BackupAccountGuard {
+    owners: Vec<AccountStorageObservation>,
+    _guards: Vec<tokio::sync::OwnedMutexGuard<()>>,
+    secrets: Arc<dyn SecretStore>,
+    host: HostHandle,
+}
+
+#[cfg(target_os = "linux")]
+impl BackupAccountGuard {
+    /// Check the exact original account rows and bundled connector before an archive step.
+    pub fn check(&self, database: &ch_db::rusqlite::Connection) -> Result<()> {
+        for owner in &self.owners {
+            owner.check(database)?;
+            let original = owner.owner();
+            if !self.host.bundled_cache_writer(&original.plugin_id)
+                || !ch_db::get_account(database, &original.account_id)?
+                    .is_some_and(|row| row.enabled == original.enabled && row.settings == original.settings)
+            {
+                return Err(RuntimeError::UnknownAccount(original.account_id.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate the live database and its original keyring binding before exporting credentials.
+    pub fn check_credential_source(&self, database: &ch_db::rusqlite::Connection) -> Result<()> {
+        self.check(database)?;
+        if let Some(profile) = self.secrets.keyring_profile() {
+            profile.check_admitted_database(database)?;
+        }
+        Ok(())
+    }
+
+    /// Capture settings and runtime credentials for the exact archived identities.
+    pub async fn capture_credentials(
+        &self,
+        accounts: crate::secrets::BackupCredentialAccounts,
+    ) -> std::result::Result<crate::secrets::BackupCredentials, crate::secrets::BackupCredentialsError> {
+        use crate::secrets::BackupCredentialsError;
+        if self.owners.iter().any(AccountStorageObservation::is_revoked)
+            || !accounts.matches_rows(self.owners.iter().map(AccountStorageObservation::owner))
+        {
+            return Err(BackupCredentialsError::AccountsUnavailable);
+        }
+        let captured = self.secrets.capture_backup_credentials(accounts).await?;
+        if self.owners.iter().any(AccountStorageObservation::is_revoked) {
+            return Err(BackupCredentialsError::AccountsUnavailable);
+        }
+        Ok(captured)
+    }
+}
+
 /// What to add.
 #[derive(Debug, Clone)]
 pub struct NewAccount {
@@ -260,6 +314,32 @@ impl Accounts {
         let id = account_id.to_owned();
         self.db(move |db| Ok(ch_db::get_account(db.conn(), &id)?))
             .await
+    }
+
+    /// Hold the original account lifecycles without waiting behind a removal or start.
+    #[cfg(target_os = "linux")]
+    pub fn hold_backup_accounts(&self, mut owners: Vec<AccountStorageObservation>) -> Result<BackupAccountGuard> {
+        owners.sort_by(|left, right| left.owner().account_id.cmp(&right.owner().account_id));
+        let mut guards = Vec::with_capacity(owners.len());
+        for owner in &owners {
+            let id = &owner.owner().account_id;
+            if !self.owns_storage_observation(owner) || owner.is_revoked() {
+                return Err(RuntimeError::UnknownAccount(id.clone()));
+            }
+            guards.push(self.lock_for(id).try_lock_owned().map_err(|_| RuntimeError::SourceInUse)?);
+        }
+        Ok(BackupAccountGuard {
+            owners,
+            _guards: guards,
+            secrets: self.0.secrets.clone(),
+            host: self.0.host.clone(),
+        })
+    }
+
+    /// Whether this Core uses a profile-verified production keyring.
+    #[cfg(target_os = "linux")]
+    pub fn can_install_profile_credentials(&self) -> bool {
+        self.0.secrets.keyring_profile().is_some()
     }
 
     async fn row(&self, account_id: &str) -> Result<AccountRow> {

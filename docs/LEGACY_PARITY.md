@@ -47,7 +47,7 @@ tags belong to the person linked to those chats.
 | Saved photo clipboard | Copy the open saved photo as an image and open a saved attachment's original folder from the Linux desktop viewer. Keep the viewer open and reject a closed attachment session. |
 | Scheduled Telegram attachment | Explicitly review the time, caption and selected reply of one prepared photo, video or document. A correlated queue receipt confirms scheduling. The message first appears in ordinary History after Telegram delivers it. |
 | Scheduled Telegram album | Review the order, caption, selected reply and local time of a prepared photo/video album. A confirmed receipt lists every original member in order. The scheduled members stay outside ordinary History until Telegram delivers them. |
-| Scheduled Telegram queue | Edit the time of eligible formatted and link-preview text without losing its appearance. Replace text with a plain draft after explicit review. Send now or delete an eligible attachment or one selected ordinary photo or video album member, while keeping its content read-only. Protected special entries remain visible. |
+| Scheduled Telegram queue | Edit the time of eligible formatted and link-preview text without losing its appearance. Replace text with a plain draft after explicit review. Send now or delete an eligible attachment, one ordinary photo or video album member, or an ordinary direct-chat entry already set to deliver when its recipient is online. Leave the content of those entries read-only. |
 | Silent attachment sends | Choose to send an individual prepared file or an album without sound during attachment review. An album can use the current selected reply after explicit review. Ordinary sends retain their default delivery settings. |
 | Telegram media captions | Add, edit or remove the caption of an outgoing photo, video, GIF, audio or document. Keep the original file, album membership and locally downloaded bytes. |
 | Desktop notification policy | Apply global quiet hours and the optional exception for verified incoming mentions or replies. A separate silent category still suppresses sound when the mention bypasses another category's suppression. Toggle direct, group and channel notifications independently. An explicit per-chat opt-in still respects quiet hours. |
@@ -62,19 +62,22 @@ tags belong to the person linked to those chats.
 | Linux tray settings | Save close-to-tray, startup hidden, Escape-to-tray and unread badge preferences. Click the tray icon to restore the window or hide it when focused. Restore through the tray menu as well, and automatically reveal the window if the tray disappears. Count unread messages from the saved chat list with an option to include muted chats. |
 | Save folder | Set a default folder with the Linux file chooser, or ask where to save each copy. Review the original attachment and keep existing destination files intact. If a saved folder moves or becomes unavailable, choose a destination again. |
 | Desktop database backup | Save a standalone SQLite snapshot via the native chooser. Restore it to a new private profile directory with its accounts disabled. The database-only snapshot omits the app passcode verifier and leaves the running profile in place. |
+| Desktop profile archive | Optionally include verified indexed cache files, bundled Telegram and MAX sessions, stored account credentials and the App Lock verifier. All options start off. The archive is unencrypted. Ordinary restore accepts archives without sign-in data. Restoring sessions, credentials or the verifier requires separate confirmation. Restores use a new private profile with disabled accounts and an isolated keyring namespace. An included verifier keeps the same passcode and clears previous retry penalties. |
 | Desktop bundle | Install a verified Linux bundle into the user menu, update without replacing the active release before setup succeeds, opt into autostart, and uninstall while preserving application data. |
 
 ## Remaining legacy workflows
 
 | Area | Work to verify or complete from the old UI |
 |---|---|
-| Composer and message actions | Determine which additional special Telegram queue entries support an exact send-now or delete acknowledgement. |
+| Composer and message actions | Paid, business, repeating and other unrecognized Telegram queue entries stay visible when available. They need a separately verified action before editing or sending through CH. |
 | Desktop and privacy | Verify primary tray activation in the packaged app. |
-| Files and backups | Optional cache, session and secret bundles. Verify the standalone AppImage produced from a passing Linux artifact. |
+| Files and backups | Verify the full profile archive and restore workflow in the packaged Linux app. Verify the standalone AppImage produced from a passing Linux artifact. |
 | Transition | Verify backups and an offline import from the owner's actual data. Confirm the remote identities before rebinding archived conversations. Test sign-in, sync, send and notifications on both actual accounts. |
 
 Keep the old app and its sessions available during the transition. A passing
 synthetic run verifies the build and its exercised workflows.
+The legacy import command accepts the old SQLite database. It creates a separate
+archive with disabled accounts. The new profile archive uses its own format.
 
 ## Verified Linux checkpoint
 

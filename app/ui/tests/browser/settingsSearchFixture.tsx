@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { AppLockBoundary } from "../../src/components/AppLock";
 import { createClient } from "../../src/core/adapters/client";
 import { createNativeClient } from "../../src/core/adapters/native";
 import type { AppPreferences, CacheCategory, CacheUsage, CoreChange, CoreClient, CoreRequest, Inventory } from "../../src/core";
@@ -23,10 +24,11 @@ const inventory: Inventory = {
 let preferences = defaultPreferencesView();
 const storageOptions = new URLSearchParams(location.search);
 if (storageOptions.has("ru")) preferences.preferences.locale = "ru";
+const appLock = { configured: storageOptions.get("appLock") === "configured", locked: false, idleSeconds: 0, retryAfterMs: 0 };
 let download: DownloadDestination = { askEveryTime: true, folder: null, chooseFolder: !storageOptions.has("browserStorage") };
 let chooseDownloadOutcome: "choose" | "cancel" | "fail" = "choose";
 let backupOutcome: "success" | "cancel" | "fail" | "unsynced" | "lost" = "success";
-const backupCalls: { method: keyof NativeDatabaseBackup; params: Record<string, never> }[] = [];
+const backupCalls: { method: keyof NativeDatabaseBackup; params: Record<string, unknown> }[] = [];
 const cacheColumns = { thumbnails: "thumbnailsBytes", downloads: "downloadsBytes", profilePhotos: "profilePhotosBytes" } as const;
 const extraCacheBytes = 512 * 1024;
 const cacheUsage: CacheUsage = {
@@ -52,13 +54,16 @@ const nativeBackup = createNativeClient(async (command, args) => {
   if (backupOutcome === "fail") return { ok: false, error: { code: "unavailable" } };
   if (backupOutcome === "cancel") return ok({ status: "cancelled" });
   const directorySynced = backupOutcome !== "unsynced";
-  return call.method === "createDatabaseBackup" ? ok({ status: "created", directorySynced })
+  return call.method === "createDatabaseBackup" || call.method === "createIndexedCacheBackup" || call.method === "createProfileArchive"
+    ? ok({ status: "created", directorySynced })
     : ok({ status: "restored", directoryName: "contact-hub-restored-0123456789abcdef", directorySynced });
 });
 const adapted = createClient(async request => {
   calls.push(request);
   switch (request.method) {
     case "inventory": return ok(inventory);
+    case "getAppLock":
+    case "appLockActivity": return ok(appLock);
     case "getCacheUsage": return ok(cacheUsage);
     case "clearMediaCache": return ok(clearCache(request.params.category));
     case "getDownloadDestination": return ok(download);
@@ -92,6 +97,11 @@ const destinationOps = storageOptions.has("desktopStorage") ? adapted : {
 };
 const backupOps = storageOptions.has("desktopStorage") && !storageOptions.has("browserStorage") ? {
   createDatabaseBackup: nativeBackup.createDatabaseBackup, restoreDatabaseBackup: nativeBackup.restoreDatabaseBackup,
+  ...(storageOptions.has("indexedArchive") ? { createIndexedCacheBackup: nativeBackup.createIndexedCacheBackup,
+    restoreIndexedCacheBackup: nativeBackup.restoreIndexedCacheBackup } : {}),
+  ...(storageOptions.has("profileArchive") ? { createProfileArchive: nativeBackup.createProfileArchive,
+    restoreProfileArchive: nativeBackup.restoreProfileArchive,
+    restoreProfileArchiveWithSignInData: nativeBackup.restoreProfileArchiveWithSignInData } : {}),
 } : {};
 const client: CoreClient = withoutExtras ? {
   ...destinationOps, getGhostMode: undefined, setGhostMode: undefined,
@@ -120,4 +130,6 @@ function Harness() {
     <AppSettings client={client}/>
   </main>;
 }
-createRoot(document.getElementById("root")!).render(<PreferencesProvider client={client}><Harness/></PreferencesProvider>);
+const harness = <PreferencesProvider client={client}><Harness/></PreferencesProvider>;
+createRoot(document.getElementById("root")!).render(storageOptions.has("appLock")
+  ? <AppLockBoundary client={client}>{harness}</AppLockBoundary> : harness);

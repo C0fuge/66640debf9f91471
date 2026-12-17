@@ -11,11 +11,16 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+#[doc(hidden)]
+pub mod app_lock;
 #[cfg(target_os = "linux")]
 pub mod backup;
 #[cfg(target_os = "linux")]
 pub mod legacy_import;
 pub mod migrations;
+#[cfg(target_os = "linux")]
+#[doc(hidden)]
+pub mod profile_keyring;
 pub mod queries;
 pub mod types;
 

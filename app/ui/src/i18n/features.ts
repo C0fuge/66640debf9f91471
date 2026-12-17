@@ -158,22 +158,62 @@ export const featureMessages = {
   "Could not confirm the download setting change.": { en: "Could not confirm the download setting change.", ru: "Не удалось подтвердить изменение настроек сохранения." },
   "Database backup": { en: "Database backup", ru: "Резервная копия базы данных" },
   "Create database backup": { en: "Create database backup", ru: "Создать резервную копию базы данных" },
+  "Create backup archive": { en: "Create backup archive", ru: "Создать архив резервной копии" },
+  "Include indexed media cache": { en: "Include indexed media cache", ru: "Включить учтённые файлы медиакэша" },
+  "The archive includes verified downloaded media, thumbnails, and avatars.": {
+    en: "The archive includes verified downloaded media, thumbnails, and avatars.",
+    ru: "В архив входят проверенные загруженные медиафайлы, миниатюры и аватары." },
+  "Create profile archive": { en: "Create profile archive", ru: "Создать архив профиля" },
+  "Include account sessions": { en: "Include account sessions", ru: "Включить сеансы аккаунтов" },
+  "Copies supported saved sessions so they can be transferred to another profile.": {
+    en: "Copies supported saved sessions so they can be transferred to another profile.",
+    ru: "Копирует сохранённые сеансы поддерживаемых аккаунтов для переноса в другой профиль." },
+  "Include saved sign-in credentials": { en: "Include saved sign-in credentials", ru: "Включить сохранённые данные для входа" },
+  "Copies supported sign-in credentials from the system keyring.": {
+    en: "Copies supported sign-in credentials from the system keyring.",
+    ru: "Копирует данные для входа поддерживаемых аккаунтов из системного хранилища ключей." },
+  "Include App Lock passcode verifier": { en: "Include App Lock passcode verifier", ru: "Включить данные проверки пароля приложения" },
+  "Copies a passcode verifier into the unencrypted archive. The restored profile starts locked and uses the same passcode.": {
+    en: "Copies a passcode verifier into the unencrypted archive. The restored profile starts locked and uses the same passcode.",
+    ru: "Данные проверки пароля попадут в незашифрованный архив. Восстановленный профиль будет заблокирован при запуске и потребует тот же пароль." },
+  "This archive is unencrypted. Anyone who gets a copy may be able to sign in to your accounts.": {
+    en: "This archive is unencrypted. Anyone who gets a copy may be able to sign in to your accounts.",
+    ru: "Архив не шифруется. Любой, кто получит его копию, может получить доступ к вашим аккаунтам." },
   "Restore database backup": { en: "Restore database backup", ru: "Восстановить базу данных из копии" },
   "Choose a backup and where to create a new profile. Accounts in the restored profile start disabled.": {
     en: "Choose a backup and where to create a new profile. Accounts in the restored profile start disabled.",
     ru: "Выберите резервную копию и место для нового профиля. Аккаунты в восстановленном профиле будут отключены." },
   "Choose backup and destination": { en: "Choose backup and destination", ru: "Выбрать копию и место восстановления" },
+  "Choose backup archive and destination": { en: "Choose backup archive and destination", ru: "Выбрать архив и место восстановления" },
+  "Choose cache archive and destination": { en: "Choose cache archive and destination", ru: "Выбрать архив с медиакэшем и место восстановления" },
+  "Choose profile archive and destination": { en: "Choose profile archive and destination", ru: "Выбрать архив профиля и место восстановления" },
+  "Restore archive with sign-in data or App Lock…": {
+    en: "Restore archive with sign-in data or App Lock…", ru: "Восстановить архив с данными для входа или блокировки приложения…" },
+  "Restore this archive only if you trust its source. It may contain reusable account sessions, saved credentials, or an App Lock passcode verifier.": {
+    en: "Restore this archive only if you trust its source. It may contain reusable account sessions, saved credentials, or an App Lock passcode verifier.",
+    ru: "Восстанавливайте архив только из доверенного источника. В нём могут быть действующие сеансы, сохранённые данные для входа или данные проверки пароля приложения." },
+  "If it contains a verifier, the restored profile starts locked and uses the same passcode.": {
+    en: "If it contains a verifier, the restored profile starts locked and uses the same passcode.",
+    ru: "Если в архиве есть данные проверки пароля, восстановленный профиль будет заблокирован при запуске и потребует тот же пароль." },
+  "Confirm and choose archive and destination": { en: "Confirm and choose archive and destination", ru: "Подтвердить и выбрать архив и место восстановления" },
   "Creating database backup…": { en: "Creating database backup…", ru: "Создание резервной копии базы данных…" },
   "Restoring database backup…": { en: "Restoring database backup…", ru: "Восстановление базы данных…" },
+  "Creating backup archive…": { en: "Creating backup archive…", ru: "Создание архива резервной копии…" },
+  "Restoring backup archive…": { en: "Restoring backup archive…", ru: "Восстановление из архива резервной копии…" },
   "Backup operation cancelled.": { en: "Backup operation cancelled.", ru: "Операция с резервной копией отменена." },
   "Database backup created.": { en: "Database backup created.", ru: "Резервная копия базы данных создана." },
+  "Backup archive created.": { en: "Backup archive created.", ru: "Архив резервной копии создан." },
   "Database restored into {folder}. Accounts are disabled in this profile.": {
     en: "Database restored into {folder}. Accounts are disabled in this profile.", ru: "База данных восстановлена в {folder}. Аккаунты в этом профиле отключены." },
+  "Backup archive restored into {folder}. Accounts are disabled in this profile.": {
+    en: "Backup archive restored into {folder}. Accounts are disabled in this profile.", ru: "Архив восстановлен в {folder}. Аккаунты в этом профиле отключены." },
   "Could not confirm the backup operation. Check the selected location before trying again.": {
     en: "Could not confirm the backup operation. Check the selected location before trying again.",
     ru: "Не удалось подтвердить операцию с резервной копией. Проверьте выбранное место перед повторной попыткой." },
   "Could not create the database backup.": { en: "Could not create the database backup.", ru: "Не удалось создать резервную копию базы данных." },
   "Could not restore the database backup.": { en: "Could not restore the database backup.", ru: "Не удалось восстановить базу данных из копии." },
+  "Could not create the backup archive.": { en: "Could not create the backup archive.", ru: "Не удалось создать архив резервной копии." },
+  "Could not restore the backup archive.": { en: "Could not restore the backup archive.", ru: "Не удалось восстановить данные из архива резервной копии." },
   "Directory sync could not be confirmed.": { en: "Directory sync could not be confirmed.", ru: "Не удалось подтвердить сохранение изменений каталога на диск." },
   "Automatic media download": { en: "Automatic media download", ru: "Автозагрузка медиа" },
   "Limits are in MiB (0–4000). Set a limit to 0 to turn off automatic downloads. Automatic downloads are capped at 2048 MiB per file.": {
@@ -850,6 +890,7 @@ export const featureMessages = {
   "Whole-chat scheduled messages": {en:"Whole-chat scheduled messages",ru:"Отложенные сообщения всего чата"},
   "Message text unavailable": {en:"Message text unavailable",ru:"Текст сообщения недоступен"},
   "Planned time unavailable": {en:"Planned time unavailable",ru:"Время отправки недоступно"},
+  "When the recipient is online": {en:"When the recipient is online",ru:"Когда получатель будет в сети"},
   "This scheduled message is read-only.": {en:"This scheduled message is read-only.",ru:"Это отложенное сообщение доступно только для просмотра."},
   "Select scheduled message {id}": {en:"Select scheduled message {id}",ru:"Выбрать отложенное сообщение {id}"},
   "Selected scheduled message": {en:"Selected scheduled message",ru:"Выбранное отложенное сообщение"},

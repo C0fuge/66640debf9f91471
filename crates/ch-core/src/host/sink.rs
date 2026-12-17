@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use ch_protocol::events::Event;
 
 use super::error::SecretError;
+use crate::secrets::{BackupCredentialAccounts, BackupCredentials, BackupCredentialsError};
 
 /// Receives every event a plugin emits, in the order the plugin sent them, one at a time per
 /// plugin. `deliver` may be slow (it writes to the database): the host queues a bounded number
@@ -70,6 +71,23 @@ impl EventSink for NullSink {
 /// later task; [`MemorySecretStore`] serves tests.
 #[async_trait]
 pub trait SecretStore: Send + Sync + 'static {
+    /// Production keyrings require validation at Core's actual database open.
+    #[cfg(target_os = "linux")]
+    #[doc(hidden)]
+    fn keyring_profile(&self) -> Option<Arc<crate::secrets::KeyringProfile>> {
+        None
+    }
+
+    /// Explicit archive capture over the bounded original account list.
+    /// A store that cannot snapshot both namespaces atomically declines capture.
+    #[doc(hidden)]
+    async fn capture_backup_credentials(
+        &self,
+        _accounts: BackupCredentialAccounts,
+    ) -> Result<BackupCredentials, BackupCredentialsError> {
+        Err(BackupCredentialsError::StoreUnavailable)
+    }
+
     /// Original-purpose runtime snapshot; default stores cannot issue cleanup authority.
     #[doc(hidden)]
     async fn original_runtime_bundle(
@@ -108,11 +126,19 @@ pub trait SecretStore: Send + Sync + 'static {
 }
 
 /// An in-memory [`SecretStore`].
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct MemorySecretStore {
     inner: Mutex<BTreeMap<(String, String), BTreeMap<String, String>>>,
     issuer: Arc<()>,
     epochs: super::RuntimeEpochs,
+}
+
+impl std::fmt::Debug for MemorySecretStore {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("MemorySecretStore")
+            .finish_non_exhaustive()
+    }
 }
 
 impl MemorySecretStore {
@@ -134,6 +160,21 @@ impl MemorySecretStore {
 
 #[async_trait]
 impl SecretStore for MemorySecretStore {
+    async fn capture_backup_credentials(
+        &self,
+        accounts: BackupCredentialAccounts,
+    ) -> Result<BackupCredentials, BackupCredentialsError> {
+        let locked = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        accounts.capture(|plugin, account| {
+            crate::secrets::backup::Values::from_memory(
+                locked.get(&(plugin.to_owned(), account.to_owned())),
+            )
+        })
+    }
+
     async fn original_runtime_bundle(
         &self,
         plugin: &str,

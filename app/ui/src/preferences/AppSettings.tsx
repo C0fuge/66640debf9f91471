@@ -1,5 +1,6 @@
-import { AppLockButton } from "../components/AppLock";
+import { AppLockButton, useAppLockConfigured } from "../components/AppLock";
 import { lockSupport } from "../core/appLock";
+import { indexedCacheBackupAvailable, profileArchiveAvailable } from "../core/databaseBackup";
 import { NotificationExceptionsDialog } from "../components/notifications/NotificationExceptionsDialog";
 import { SettingsSearch } from "./SettingsSearch";
 import { settingAnchor, type SettingTarget } from "./settingsSearch";
@@ -37,6 +38,7 @@ function PreferencesDialog({client}: {client?: CoreClient}){
   const {store,state,system}=useAppPreferences(),{t,renderNotice}=useLocale();const dialog=useRef<HTMLDialogElement>(null),heading=useId();
   const trayAvailable = !!client?.escapeToTray;
   const passcodeAvailable = !!client && lockSupport(client) === "complete";
+  const appLockConfigured = useAppLockConfigured();
   const preferences=state.draft,defaults=themeTokens({...preferences,incomingBubble:null,outgoingBubble:null},system);
   const palette = resolvePalette(preferences.theme, system);
   const suggestions=accentPresets(palette),selectedAccent=suggestions.indexOf(preferences.accent);
@@ -51,9 +53,13 @@ function PreferencesDialog({client}: {client?: CoreClient}){
   const cacheAvailable = !!(client?.getCacheUsage && client.clearMediaCache);
   const downloadDestinationAvailable = !!(client?.getDownloadDestination && client.clearDownloadFolder && client.setAskDownloadPath);
   const databaseBackupAvailable = !!(client?.createDatabaseBackup && client.restoreDatabaseBackup);
+  const profileBackupAvailable = databaseBackupAvailable && profileArchiveAvailable(client);
   if (!cacheAvailable) unavailable.push("storage-cache", "cache-limit");
   if (!downloadDestinationAvailable) unavailable.push("download-folder", "ask-download-path");
   if (!databaseBackupAvailable) unavailable.push("database-backup");
+  if (!profileBackupAvailable && (!databaseBackupAvailable || !indexedCacheBackupAvailable(client))) unavailable.push("indexed-cache-backup");
+  if (!profileBackupAvailable) unavailable.push("profile-archive-sessions", "profile-archive-credentials");
+  if (!profileBackupAvailable || !appLockConfigured) unavailable.push("profile-archive-app-lock");
   if (!localeSelectionReady) unavailable.push("language");
   if (!categoryAvailable) unavailable.push("relationships");
   if (!exceptionsAvailable) unavailable.push("notification-exceptions");
@@ -117,7 +123,7 @@ function PreferencesDialog({client}: {client?: CoreClient}){
     <AutoDownloadSettings value={preferences.autoDownload} disabled={state.saving} edit={autoDownload => store.edit({ autoDownload })}>
       {cacheAvailable && client && <CacheSettings client={client} limit={preferences.mediaCacheMiB} edit={mediaCacheMiB => store.edit({ mediaCacheMiB })}/>}
       {downloadDestinationAvailable && client && <DownloadDestinationSettings client={client}/>}
-      {databaseBackupAvailable && client && <DatabaseBackupSettings client={client}/>}
+      {databaseBackupAvailable && client && <DatabaseBackupSettings client={client} appLockConfigured={appLockConfigured}/>}
     </AutoDownloadSettings>
     <fieldset className="preferences-notifications" disabled={state.saving}>
       <legend>{t("Privacy")}</legend>

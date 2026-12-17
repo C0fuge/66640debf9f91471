@@ -874,3 +874,88 @@ async fn bundled_takes_over_shadow_without_inheriting_historical_automatic_evict
     assert!(!historical.exists() && !mutated.exists());
     app.shutdown().await;
 }
+
+#[test]
+fn archive_download_requires_original_bytes_reference_and_bundled_inode() {
+    use ch_db::backup::archive::CacheProducer;
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let cache = data.join("accounts/owner/cache/telegram-media");
+    fs::create_dir_all(&cache).unwrap();
+    let path = cache.join("11111111111141118111111111111111.bin");
+    fs::write(&path, b"old bytes").unwrap();
+    let conn = Db::open_in_memory().unwrap();
+    let conn = conn.conn();
+    conn.execute_batch(
+        "INSERT INTO plugin(plugin_id,name,first_seen_at,last_seen_at) VALUES ('telegram','Fixture',0,0);
+         INSERT INTO account(account_id,plugin_id,created_at,updated_at) VALUES ('owner','telegram',1,1);
+         INSERT INTO conversation(id,account_id,chat_id,kind,created_at,updated_at) VALUES (1,'owner','chat','group',0,0);
+         INSERT INTO message(id,conversation_id,message_id,direction,sent_at,created_at,updated_at)
+            VALUES (1,1,'10','out',0,0,0);",
+    ).unwrap();
+    let source = path.to_str().unwrap();
+    conn.execute(
+        "UPDATE message SET media_json=json_object('kind','document','path',?1) WHERE id=1",
+        [source],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO media_file(path,account_id,kind,message_id,bytes,created_at,last_access_at)
+         VALUES (?1,'owner','full',1,9,0,0)",
+        [source],
+    )
+    .unwrap();
+    let original = CacheFile::open_managed(data, &path).unwrap();
+    let owner = ch_db::get_account(conn, "owner").unwrap().unwrap();
+    let key = Provenance::key(source);
+    ch_db::set_setting(
+        conn,
+        &key,
+        &Provenance {
+            account: "owner".into(),
+            plugin: "telegram".into(),
+            owner_created_at: 1,
+            kind: "full".into(),
+            message: 1,
+            stamp: original.cache_stamp().0,
+        },
+    )
+    .unwrap();
+    let proof: String = conn
+        .query_row(
+            "SELECT value_json FROM settings WHERE key=?1",
+            [&key],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let mut candidate = CacheCandidate {
+        account: "owner".into(),
+        account_created: 1,
+        producer: CacheProducer::Telegram,
+        source: path.clone(),
+        kind: "full".into(),
+        message: Some(1),
+        indexed_bytes: Some(9),
+        provenance: Some(proof),
+    };
+    assert!(archive_file_current(conn, &owner, &candidate, &original));
+    candidate.indexed_bytes = Some(8);
+    assert!(!archive_file_current(conn, &owner, &candidate, &original));
+    candidate.indexed_bytes = Some(9);
+    conn.execute("UPDATE media_file SET bytes=8", []).unwrap();
+    assert!(!archive_file_current(conn, &owner, &candidate, &original));
+    conn.execute("UPDATE media_file SET bytes=9", []).unwrap();
+
+    let substitute = cache.join("replacement.bin");
+    fs::write(&substitute, b"new bytes").unwrap();
+    fs::rename(&substitute, &path).unwrap();
+    let substituted = CacheFile::open_managed(data, &path).unwrap();
+    assert!(candidate.matches_bytes(substituted.metadata().byte_len));
+    assert!(candidate.matches_current_index(conn).unwrap());
+    assert!(!archive_file_current(
+        conn,
+        &owner,
+        &candidate,
+        &substituted
+    ));
+}

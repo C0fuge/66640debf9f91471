@@ -30,7 +30,7 @@ fn present_file_reply<'de, D: serde::Deserializer<'de>>(deserializer: D)
     -> std::result::Result<Option<crate::replies::Selection>, D::Error> {
     crate::replies::Selection::deserialize(deserializer).map(Some)
 }
-fn only_true<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<bool, D::Error> {
+pub(crate) fn only_true<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<bool, D::Error> {
     if bool::deserialize(deserializer)? {
         Ok(true)
     } else {

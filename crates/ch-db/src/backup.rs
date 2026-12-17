@@ -1,5 +1,8 @@
 //! Standalone snapshots of the Contact Hub SQLite database on Linux.
 
+pub mod archive;
+pub mod session_files;
+
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, File, Permissions},
@@ -100,6 +103,11 @@ impl SelectedDirectory {
             }
         }
         Ok(false)
+    }
+
+    /// Physical identity of the directory held by this selection.
+    pub fn identity(&self) -> Result<(u64, u64), BackupError> {
+        identity(self.file()).map_err(BackupError::Io)
     }
 
     fn check_current(&self) -> Result<(), BackupError> {
@@ -228,8 +236,14 @@ impl LiveDatabase {
     }
 }
 
-fn directory_revision(directory: &SelectedDirectory) -> io::Result<((i64, i64), (i64, i64))> {
-    let parent = directory.file().metadata()?;
+type DirectoryRevision = ((i64, i64), (i64, i64));
+
+fn directory_revision(directory: &SelectedDirectory) -> io::Result<DirectoryRevision> {
+    held_directory_revision(directory.file())
+}
+
+fn held_directory_revision(directory: &File) -> io::Result<DirectoryRevision> {
+    let parent = directory.metadata()?;
     Ok((
         (parent.mtime(), parent.mtime_nsec()),
         (parent.ctime(), parent.ctime_nsec()),
@@ -248,6 +262,17 @@ impl SelectedSnapshot {
     /// Hold a regular, single-link file without opening a symlink or blocking
     /// on a FIFO. Its private staged copy will be the only SQLite input.
     pub fn open(path: &Path) -> Result<Self, BackupError> {
+        let snapshot = Self::open_regular(path)?;
+        let mut header = [0; 20];
+        snapshot.file.read_exact_at(&mut header, 0)?;
+        if &header[..16] != b"SQLite format 3\0" || header[18..20] != [1, 1] {
+            return Err(BackupError::Invalid("choose a standalone SQLite snapshot"));
+        }
+        snapshot.check_current()?;
+        Ok(snapshot)
+    }
+
+    fn open_regular(path: &Path) -> Result<Self, BackupError> {
         let parent = SelectedDirectory::open(
             path.parent()
                 .ok_or(BackupError::Invalid("choose a snapshot file"))?,
@@ -284,12 +309,6 @@ impl SelectedSnapshot {
             file,
             metadata,
         };
-        snapshot.check_current()?;
-        let mut header = [0; 20];
-        snapshot.file.read_exact_at(&mut header, 0)?;
-        if &header[..16] != b"SQLite format 3\0" || header[18..20] != [1, 1] {
-            return Err(BackupError::Invalid("choose a standalone SQLite snapshot"));
-        }
         snapshot.check_current()?;
         Ok(snapshot)
     }
@@ -338,24 +357,154 @@ impl SelectedSnapshot {
     }
 
     fn lock_for_copy(&self) -> Result<(), BackupError> {
-        // A whole-file OFD read lock conflicts with SQLite's POSIX write
-        // locks, including writers in this process. It leaves no SQLite
-        // recovery side effects and lasts until the held descriptor closes.
-        let lock = libc::flock {
-            l_type: libc::F_RDLCK as _,
-            l_whence: libc::SEEK_SET as _,
-            l_start: 0,
-            l_len: 0,
-            l_pid: 0,
-        };
-        fcntl(self.file.as_raw_fd(), FcntlArg::F_OFD_SETLK(&lock))
-            .map_err(|error| io::Error::from_raw_os_error(error as i32))?;
-        Ok(())
+        lock_sqlite_file(&self.file, false)
     }
+}
+
+// A whole-file OFD lock conflicts with overlapping SQLite POSIX locks,
+// including locks in this process. It lasts until the held file closes.
+fn lock_sqlite_file(file: &File, exclusive: bool) -> Result<(), BackupError> {
+    let lock = libc::flock {
+        l_type: (if exclusive { libc::F_WRLCK } else { libc::F_RDLCK }) as _,
+        l_whence: libc::SEEK_SET as _,
+        l_start: 0,
+        l_len: 0,
+        l_pid: 0,
+    };
+    fcntl(file.as_raw_fd(), FcntlArg::F_OFD_SETLK(&lock))
+        .map_err(|error| io::Error::from_raw_os_error(error as i32))?;
+    Ok(())
 }
 
 /// Wrap only the irreversible publication step in a caller's settlement fence.
 type Publish<'a> = Box<dyn FnOnce() -> Result<(), BackupError> + 'a>;
+
+/// One unpublished profile's validated directory, SQLite connection and keyring witness.
+/// Only the native restore pipeline can issue this borrow.
+pub struct RestoreCredentialStage<'a> {
+    directory: &'a File,
+    profile: &'a crate::profile_keyring::ProfileKeyring,
+    connection: &'a Connection,
+    revision: DirectoryRevision,
+    application_lock: Option<&'a File>,
+}
+
+impl RestoreCredentialStage<'_> {
+    /// Recheck that the held database and marker still prove the fresh namespace.
+    pub fn check(&self) -> Result<(), BackupError> {
+        check_restored_stage(
+            self.directory,
+            self.profile,
+            self.revision,
+            self.application_lock,
+        )?;
+        self.profile
+            .check_connection(self.directory, self.connection)?;
+        check_restored_stage(
+            self.directory,
+            self.profile,
+            self.revision,
+            self.application_lock,
+        )
+    }
+
+    /// The exact nonce for this unpublished stage, derived from both witnesses.
+    pub fn namespace(&self) -> Result<String, BackupError> {
+        self.check()?;
+        self.profile.namespace().ok_or(BackupError::Invalid(
+            "restored profile credential identity was not staged",
+        ))
+    }
+
+    /// The validated read-only SQLite connection held by the stage.
+    pub fn database(&self) -> &Connection {
+        self.connection
+    }
+}
+
+fn check_restored_stage(
+    directory: &File,
+    profile: &crate::profile_keyring::ProfileKeyring,
+    revision: DirectoryRevision,
+    application_lock: Option<&File>,
+) -> Result<(), BackupError> {
+    profile.check(directory)?;
+    if let Some(lock) = application_lock {
+        let named = rustix::fs::statat(
+            directory,
+            crate::profile_keyring::APPLICATION_LOCK,
+            rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
+        )
+        .map_err(io::Error::from)?;
+        if (named.st_dev, named.st_ino) != identity(lock)? || named.st_nlink != 1 {
+            return Err(BackupError::Invalid("restored stage lock was replaced"));
+        }
+    }
+    for name in ["hub.db-wal", "hub.db-shm", "hub.db-journal"] {
+        match rustix::fs::statat(directory, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW) {
+            Err(rustix::io::Errno::NOENT) => {}
+            Err(error) => return Err(io::Error::from(error).into()),
+            Ok(_) => return Err(BackupError::Invalid("restored stage has a SQLite sidecar")),
+        }
+    }
+    if held_directory_revision(directory)? != revision {
+        return Err(BackupError::Invalid(
+            "restored stage changed during credential preparation",
+        ));
+    }
+    Ok(())
+}
+
+fn lock_unpublished_profile(directory: &File) -> Result<File, BackupError> {
+    let file = File::from(
+        rustix::fs::openat(
+            directory,
+            crate::profile_keyring::APPLICATION_LOCK,
+            rustix::fs::OFlags::RDWR
+                | rustix::fs::OFlags::CREATE
+                | rustix::fs::OFlags::EXCL
+                | rustix::fs::OFlags::NOFOLLOW
+                | rustix::fs::OFlags::CLOEXEC,
+            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+        )
+        .map_err(io::Error::from)?,
+    );
+    file.try_lock().map_err(|error| io::Error::other(error))?;
+    file.sync_all()?;
+    Ok(file)
+}
+
+/// Rollback for the credentials installed during this restore. Only the successful
+/// no-replace directory rename disarms it.
+pub struct RestoreCredentialSettlement(Option<Box<dyn FnOnce() -> Result<(), BackupError> + Send>>);
+
+impl RestoreCredentialSettlement {
+    /// Retain the rollback that owns only this operation's credential writes.
+    pub fn new(rollback: impl FnOnce() -> Result<(), BackupError> + Send + 'static) -> Self {
+        Self(Some(Box::new(rollback)))
+    }
+
+    fn rollback(&mut self) -> Result<(), BackupError> {
+        match self.0.take() {
+            Some(rollback) => rollback(),
+            None => Ok(()),
+        }
+    }
+
+    fn published(&mut self) {
+        self.0.take();
+    }
+}
+
+impl Drop for RestoreCredentialSettlement {
+    fn drop(&mut self) {
+        let _ = self.rollback();
+    }
+}
+
+type PrepareCredentials<'a> = Box<
+    dyn FnOnce(RestoreCredentialStage<'_>) -> Result<RestoreCredentialSettlement, BackupError> + 'a,
+>;
 
 /// Create a standalone backup file from an existing Contact Hub database.
 ///
@@ -388,6 +537,7 @@ pub fn create_selected(
             "live database directory changed during the copy",
         ));
     }
+    crate::profile_keyring::scrub_witness(&sanitized.connection)?;
     scrub_passcode(&sanitized.connection)?;
     stage_database_in(
         output.file(),
@@ -456,6 +606,8 @@ fn copy_open_snapshot(original: &Connection, copy: &mut Connection) -> Result<()
 ///
 /// Publish without replacing a file, symlink or directory at the destination.
 /// Media cache, credentials and platform sessions stay outside this operation.
+/// The restored credential namespace is bound to the published profile and
+/// marker and database inodes. To move it by copying, use a fresh restore.
 pub fn restore(source: &Path, destination: &Path) -> Result<(), BackupError> {
     let name = destination
         .file_name()
@@ -485,11 +637,47 @@ pub fn restore(source: &Path, destination: &Path) -> Result<(), BackupError> {
 /// selected parent. Copy the held source into private staging so SQLite can
 /// never follow a replaced input path or open external WAL and journal files.
 pub fn restore_selected(
+    source: SelectedSnapshot,
+    scratch: &SelectedDirectory,
+    output: &SelectedDirectory,
+    name: &OsStr,
+    check: impl FnMut() -> Result<(), BackupError>,
+    publish: impl FnOnce(Publish<'_>) -> Result<(), BackupError>,
+) -> Result<(), BackupError> {
+    restore_selected_impl(source, scratch, output, name, check, None, publish)
+}
+
+/// Restore using the same native-selected files and publish fence, with an explicit
+/// credential installer given only the validated private stage. This is a trusted
+/// Rust integration hook for credential-bearing backup formats.
+#[doc(hidden)]
+pub fn restore_selected_with_credentials(
+    source: SelectedSnapshot,
+    scratch: &SelectedDirectory,
+    output: &SelectedDirectory,
+    name: &OsStr,
+    check: impl FnMut() -> Result<(), BackupError>,
+    install: impl FnOnce(RestoreCredentialStage<'_>) -> Result<RestoreCredentialSettlement, BackupError>,
+    publish: impl FnOnce(Publish<'_>) -> Result<(), BackupError>,
+) -> Result<(), BackupError> {
+    restore_selected_impl(
+        source,
+        scratch,
+        output,
+        name,
+        check,
+        Some(Box::new(install)),
+        publish,
+    )
+}
+
+fn restore_selected_impl(
     mut source: SelectedSnapshot,
     scratch: &SelectedDirectory,
     output: &SelectedDirectory,
     name: &OsStr,
     mut check: impl FnMut() -> Result<(), BackupError>,
+    install: Option<PrepareCredentials<'_>>,
     publish: impl FnOnce(Publish<'_>) -> Result<(), BackupError>,
 ) -> Result<(), BackupError> {
     use std::io::{Read, Write};
@@ -528,14 +716,15 @@ pub fn restore_selected(
     drop(source);
     check()?;
     prepare_restored(&sanitized.connection, true)?;
-    restore_in(
+    restore_profile_in_with_credentials(
         output.file(),
         name,
-        |copy| {
+        |_, copy| {
             copy_open_snapshot(&sanitized.connection, copy)?;
             verify_passcode_absent(copy)?;
             verify_accounts_disabled(copy)
         },
+        install,
         |commit| {
             publish(Box::new(|| {
                 output.check_current()?;
@@ -586,15 +775,15 @@ fn scrub_passcode(copy: &Connection) -> Result<(), BackupError> {
     // live records, excluding free pages even if they contain an older hash.
     copy.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false)?;
     copy.pragma_update(None, "secure_delete", "ON")?;
-    copy.execute("DELETE FROM settings WHERE key='app.lock.v1'", [])?;
+    copy.execute("DELETE FROM main.settings WHERE key=?1 COLLATE BINARY", [crate::app_lock::KEY])?;
     copy.execute_batch("VACUUM")?;
     verify_passcode_absent(copy)
 }
 
 fn verify_passcode_absent(copy: &Connection) -> Result<(), BackupError> {
     let remaining: bool = copy.query_row(
-        "SELECT EXISTS(SELECT 1 FROM main.settings WHERE key='app.lock.v1' COLLATE BINARY)",
-        [],
+        "SELECT EXISTS(SELECT 1 FROM main.settings WHERE key=?1 COLLATE BINARY)",
+        [crate::app_lock::KEY],
         |r| r.get(0),
     )?;
     if remaining {
@@ -629,6 +818,37 @@ fn restore_in(
     write: impl FnOnce(&mut Connection) -> Result<(), BackupError>,
     publish: impl FnOnce(Publish<'_>) -> Result<(), BackupError>,
 ) -> Result<(), BackupError> {
+    restore_profile_in(directory, name, |_, copy| write(copy), publish)
+}
+
+fn restore_profile_in(
+    directory: &File,
+    name: &OsStr,
+    write: impl FnOnce(&Path, &mut Connection) -> Result<(), BackupError>,
+    publish: impl FnOnce(Publish<'_>) -> Result<(), BackupError>,
+) -> Result<(), BackupError> {
+    restore_profile_in_with_credentials(directory, name, write, None, publish)
+}
+
+fn restore_profile_in_with_credentials(
+    directory: &File,
+    name: &OsStr,
+    write: impl FnOnce(&Path, &mut Connection) -> Result<(), BackupError>,
+    install: Option<PrepareCredentials<'_>>,
+    publish: impl FnOnce(Publish<'_>) -> Result<(), BackupError>,
+) -> Result<(), BackupError> {
+    let lock_stage = install.is_some();
+    restore_profile_in_with_sign_in(directory, name, write, lock_stage, install, publish)
+}
+
+fn restore_profile_in_with_sign_in(
+    directory: &File,
+    name: &OsStr,
+    write: impl FnOnce(&Path, &mut Connection) -> Result<(), BackupError>,
+    lock_stage: bool,
+    install: Option<PrepareCredentials<'_>>,
+    publish: impl FnOnce(Publish<'_>) -> Result<(), BackupError>,
+) -> Result<(), BackupError> {
     validate_name(name)?;
     let directory_path = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
     let staging = tempfile::Builder::new()
@@ -638,11 +858,12 @@ fn restore_in(
     let staged_name = staging
         .path()
         .file_name()
-        .expect("temporary restore directory has a name");
+        .expect("temporary restore directory has a name")
+        .to_owned();
     let staging_directory = File::from(
         rustix::fs::openat(
             directory,
-            staged_name,
+            &staged_name,
             rustix::fs::OFlags::RDONLY
                 | rustix::fs::OFlags::DIRECTORY
                 | rustix::fs::OFlags::NOFOLLOW
@@ -651,14 +872,58 @@ fn restore_in(
         )
         .map_err(io::Error::from)?,
     );
-    stage_database_in(&staging_directory, OsStr::new("hub.db"), write, |commit| {
-        commit()
-    })?;
+    // Core uses this same lock. Keep it through publication so no second Core
+    // can start on the hidden profile while its staged credentials are mutable.
+    let application_lock = lock_stage
+        .then(|| lock_unpublished_profile(&staging_directory))
+        .transpose()?;
+    let profile_path = PathBuf::from(format!("/proc/self/fd/{}", staging_directory.as_raw_fd()));
+    let namespace = crate::profile_keyring::RestoreNamespace::generate()?;
+    stage_database_in(
+        &staging_directory,
+        OsStr::new("hub.db"),
+        |copy| {
+            write(&profile_path, copy)?;
+            namespace.write_witness(copy)
+        },
+        |commit| commit(),
+    )?;
+    namespace.create_marker(&staging_directory)?;
+    let profile = crate::profile_keyring::ProfileKeyring::read(&staging_directory)?;
+    if !namespace.matches(&profile) {
+        return Err(BackupError::Invalid(
+            "restored profile credential identity was not staged",
+        ));
+    }
     staging_directory.sync_all()?;
-    publish(Box::new(|| {
+    let revision = held_directory_revision(&staging_directory)?;
+    let mut credentials = {
+        // The intermediate /proc/self/fd symlink is the held stage itself.
+        // The original regular SQLite entry is checked before and after opening.
+        check_restored_stage(
+            &staging_directory,
+            &profile,
+            revision,
+            application_lock.as_ref(),
+        )?;
+        let connection = read_connection(&profile_path.join("hub.db"), OpenFlags::empty())?;
+        let scope = RestoreCredentialStage {
+            directory: &staging_directory,
+            profile: &profile,
+            connection: &connection,
+            revision,
+            application_lock: application_lock.as_ref(),
+        };
+        scope.check()?;
+        let credentials = install.map(|install| install(scope)).transpose()?;
+        connection.close().map_err(|(_, error)| error)?;
+        credentials
+    };
+    let mut staging = Some(staging);
+    let result = publish(Box::new(|| {
         let current = rustix::fs::statat(
             directory,
-            staged_name,
+            &staged_name,
             rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
         )
         .map_err(io::Error::from)?;
@@ -666,19 +931,36 @@ fn restore_in(
         if (current.st_dev, current.st_ino) != (original.st_dev, original.st_ino) {
             return Err(BackupError::Invalid("temporary restore directory changed"));
         }
+        check_restored_stage(
+            &staging_directory,
+            &profile,
+            revision,
+            application_lock.as_ref(),
+        )?;
         rustix::fs::renameat_with(
             directory,
-            staged_name,
+            &staged_name,
             directory,
             name,
             rustix::fs::RenameFlags::NOREPLACE,
         )
         .map_err(io::Error::from)?;
+        if let Some(credentials) = &mut credentials {
+            credentials.published();
+        }
+        let _ = staging.take().expect("stage can publish once").keep();
         Ok(())
-    }))?;
-    let _ = staging.keep();
+    }));
+    if staging.is_some() {
+        if let Some(credentials) = &mut credentials {
+            credentials.rollback()?;
+        }
+        result?;
+        return Err(BackupError::Invalid("restore profile was not published"));
+    }
     directory.sync_all().map_err(BackupError::Published)?;
-    Ok(())
+    result
+        .map_err(|_| BackupError::Published(io::Error::other("restore publication receipt failed")))
 }
 
 pub(crate) fn open_read_only(source: &Path) -> Result<Connection, BackupError> {
@@ -833,7 +1115,14 @@ fn check_contact_hub_schema(connection: &Connection) -> Result<(), BackupError> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{os::unix::fs::symlink, process::Command};
+    use std::{
+        os::unix::fs::symlink,
+        process::Command,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
 
     fn scratch_directory(root: &Path) -> SelectedDirectory {
         let path = root.join("active-private");
@@ -855,6 +1144,136 @@ mod tests {
         crate::set_setting(live.conn(), "app.lock.v1", &"fixture-current-passcode-hash").unwrap();
         crate::set_setting(live.conn(), "ordinary-setting", &"saved choice").unwrap();
         live
+    }
+
+    #[test]
+    fn scoped_credentials_roll_back_if_stage_witness_changes_before_publication() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = File::open(temp.path()).unwrap();
+        let rolled_back = Arc::new(AtomicBool::new(false));
+        let cleanup = rolled_back.clone();
+        let result = restore_profile_in_with_credentials(
+            &parent,
+            OsStr::new("restored"),
+            |_, copy| crate::migrations::run(copy, crate::migrations::LATEST).map_err(Into::into),
+            Some(Box::new(|stage| {
+                assert!(stage.namespace().is_ok());
+                assert!(stage.database().is_readonly(rusqlite::MAIN_DB).unwrap());
+                Ok(RestoreCredentialSettlement::new(move || {
+                    cleanup.store(true, Ordering::SeqCst);
+                    Ok(())
+                }))
+            })),
+            |commit| {
+                let stage = fs::read_dir(temp.path())
+                    .unwrap()
+                    .next()
+                    .unwrap()
+                    .unwrap()
+                    .path();
+                let conn = Connection::open(stage.join("hub.db")).unwrap();
+                conn.pragma_update(None, "application_id", 0).unwrap();
+                conn.close().unwrap();
+                commit()
+            },
+        );
+        assert!(result.is_err());
+        assert!(rolled_back.load(Ordering::SeqCst));
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn scoped_credentials_roll_back_after_a_transient_stage_sidecar() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = File::open(temp.path()).unwrap();
+        let rolled_back = Arc::new(AtomicBool::new(false));
+        let cleanup = rolled_back.clone();
+        let result = restore_profile_in_with_credentials(
+            &parent,
+            OsStr::new("restored"),
+            |_, copy| crate::migrations::run(copy, crate::migrations::LATEST).map_err(Into::into),
+            Some(Box::new(|stage| {
+                assert!(stage.namespace().is_ok());
+                let competing_lock = File::from(
+                    rustix::fs::openat(
+                        stage.directory,
+                        crate::profile_keyring::APPLICATION_LOCK,
+                        rustix::fs::OFlags::RDWR | rustix::fs::OFlags::NOFOLLOW,
+                        rustix::fs::Mode::empty(),
+                    )
+                    .unwrap(),
+                );
+                assert!(competing_lock.try_lock().is_err());
+                Ok(RestoreCredentialSettlement::new(move || {
+                    cleanup.store(true, Ordering::SeqCst);
+                    Ok(())
+                }))
+            })),
+            |commit| {
+                let stage = fs::read_dir(temp.path())
+                    .unwrap()
+                    .next()
+                    .unwrap()
+                    .unwrap()
+                    .path();
+                let sidecar = stage.join("hub.db-journal");
+                fs::write(&sidecar, b"synthetic companion")?;
+                fs::remove_file(sidecar)?;
+                commit()
+            },
+        );
+        assert!(matches!(
+            result,
+            Err(BackupError::Invalid(
+                "restored stage changed during credential preparation"
+            ))
+        ));
+        assert!(rolled_back.load(Ordering::SeqCst));
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn scoped_credentials_survive_actual_directory_rename_and_parent_sync_failure() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = File::from(
+            rustix::fs::open(
+                temp.path(),
+                rustix::fs::OFlags::PATH | rustix::fs::OFlags::DIRECTORY,
+                rustix::fs::Mode::empty(),
+            )
+            .unwrap(),
+        );
+        let rolled_back = Arc::new(AtomicBool::new(false));
+        let cleanup = rolled_back.clone();
+        let result = restore_profile_in_with_credentials(
+            &parent,
+            OsStr::new("restored"),
+            |_, copy| crate::migrations::run(copy, crate::migrations::LATEST).map_err(Into::into),
+            Some(Box::new(|stage| {
+                assert!(stage.namespace().is_ok());
+                Ok(RestoreCredentialSettlement::new(move || {
+                    cleanup.store(true, Ordering::SeqCst);
+                    Ok(())
+                }))
+            })),
+            |commit| commit(),
+        );
+        assert!(
+            matches!(result, Err(BackupError::Published(error)) if error.raw_os_error() == Some(libc::EBADF))
+        );
+        let profile = File::open(temp.path().join("restored")).unwrap();
+        assert!(
+            crate::profile_keyring::ProfileKeyring::read(&profile)
+                .unwrap()
+                .is_restored()
+        );
+        let next_lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(temp.path().join("restored/app.lock"))
+            .unwrap();
+        next_lock.try_lock().unwrap();
+        assert!(!rolled_back.load(Ordering::SeqCst));
     }
 
     #[test]
@@ -1173,6 +1592,9 @@ mod tests {
         let scratch = scratch_directory(temp.path());
         let live_path = temp.path().join("hub.db");
         let live = fixture(&live_path);
+        live.conn()
+            .pragma_update(None, "application_id", 721)
+            .unwrap();
         let directory = SelectedDirectory::open(temp.path()).unwrap();
 
         create_selected(
@@ -1187,6 +1609,10 @@ mod tests {
         let cli_path = temp.path().join("cli.db");
         create(&live_path, &cli_path).unwrap();
         let cli = open_read_only(&cli_path).unwrap();
+        let imported_id: i64 = cli
+            .query_row("PRAGMA application_id", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(imported_id, 721);
         assert!(
             crate::get_setting::<String>(&cli, "app.lock.v1")
                 .unwrap()
@@ -1207,7 +1633,13 @@ mod tests {
             restored.metadata().unwrap().permissions().mode() & 0o777,
             0o700
         );
-        assert_eq!(fs::read_dir(&restored).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&restored).unwrap().count(), 2);
+        let namespace =
+            crate::profile_keyring::ProfileKeyring::read(&File::open(&restored).unwrap())
+                .unwrap()
+                .namespace()
+                .unwrap();
+        assert_eq!(namespace.len(), 32);
         for path in [temp.path().join("desktop.db"), restored.join("hub.db")] {
             let bytes = fs::read(&path).unwrap();
             for marker in [

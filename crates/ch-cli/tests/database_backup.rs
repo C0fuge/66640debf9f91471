@@ -174,7 +174,14 @@ fn cli_restores_into_a_new_private_directory_with_accounts_disabled() {
     assert_eq!(account(source.conn()), (true, "connected".into()));
     assert_eq!(restored.query_row("SELECT value_json FROM settings WHERE key='fixture'", [],
         |row| row.get::<_, String>(0)).unwrap(), "true");
+    let namespace = |path| ch_db::profile_keyring::ProfileKeyring::read(&std::fs::File::open(path).unwrap())
+        .unwrap().namespace().unwrap();
+    let first = namespace(&directory);
+    assert_eq!(first.len(), 32);
+    assert!(restore("another-restored").status.success());
+    assert_ne!(first, namespace(&root.join("another-restored")));
     assert!(!restore("restored").status.success());
+    assert_eq!(first, namespace(&directory));
     symlink("restored", root.join("existing-link")).unwrap();
     assert!(!restore("existing-link").status.success());
     assert_eq!(account(&restored), (false, "disconnected".into()));

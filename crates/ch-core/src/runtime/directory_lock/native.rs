@@ -2,6 +2,7 @@
 use std::{ffi::CStr,fs::{File,OpenOptions},io,
     os::{fd::{AsRawFd,FromRawFd},unix::fs::{MetadataExt,OpenOptionsExt}},
     path::{Path,PathBuf}};
+use ch_db::profile_keyring::APPLICATION_LOCK;
 
 pub(super) struct Held { file:File,root:File,directory:PathBuf }
 
@@ -35,10 +36,46 @@ impl Held {
         // Keep an actual root descriptor so a later same-spelling replacement
         // cannot renew this lock, even if its lock file is moved to the new root.
         let root=self::directory(&directory)?;
-        let file=at(&root,c"app.lock",libc::O_RDWR|libc::O_CREAT)?;
+        let file=at(&root,APPLICATION_LOCK,libc::O_RDWR|libc::O_CREAT)?;
         regular(&file)?;
         file.try_lock().map_err(|_|io::Error::other("cannot lock the application data directory"))?;
         let held=Self {file,root,directory};held.check_current()?;Ok(held)
+    }
+
+    pub(super) fn profile_keyring(&self)->io::Result<ch_db::profile_keyring::ProfileKeyring> {
+        self.check_current()?;
+        let profile=ch_db::profile_keyring::ProfileKeyring::read(&self.root)?;
+        self.check_current()?;
+        Ok(profile)
+    }
+
+    pub(super) fn first_keyring_database(
+        &self, profile:&ch_db::profile_keyring::ProfileKeyring,
+    )->io::Result<Option<ch_db::profile_keyring::ProfileKeyring>> {
+        self.check_current()?;
+        let result=profile.first_open(&self.root)?;
+        self.check_current()?;
+        Ok(result)
+    }
+
+    pub(super) fn check_keyring_database(
+        &self, profile:&ch_db::profile_keyring::ProfileKeyring, db:&rusqlite::Connection,
+    )->io::Result<()> {
+        let path=Path::new(db.path().ok_or_else(changed)?);
+        if path.file_name().and_then(|name|name.to_str())!=Some(super::super::DB_FILE) {
+            return Err(changed());
+        }
+        self.check_for(path.parent().ok_or_else(changed)?)?;
+        profile.check_connection(&self.root, db)?;
+        let mut moved=0_i32;
+        // SAFETY: the live SQLite handle is only used synchronously on its
+        // owning thread. HAS_MOVED expects a writable pointer to a C int.
+        let result=unsafe {
+            rusqlite::ffi::sqlite3_file_control(db.handle(),c"main".as_ptr(),
+                rusqlite::ffi::SQLITE_FCNTL_HAS_MOVED,(&raw mut moved).cast())
+        };
+        if result!=rusqlite::ffi::SQLITE_OK || moved!=0 {return Err(changed());}
+        self.check_current()
     }
 
     pub(super) fn check_for(&self,expected:&Path)->io::Result<()> {
@@ -55,7 +92,7 @@ impl Held {
         if (original.dev(),original.ino())!=(named.dev(),named.ino()) {return Err(changed());}
         let lock=regular(&self.file)?;
         // Metadata-only, no symlink following and no device/FIFO byte reader.
-        let named=at(&current,c"app.lock",libc::O_PATH)?;
+        let named=at(&current,APPLICATION_LOCK,libc::O_PATH)?;
         let named=regular(&named)?;
         if (lock.dev(),lock.ino())!=(named.dev(),named.ino()) {return Err(changed());}
         Ok(())

@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncEx
 import type { CoreClient, ThreadKey } from "../../core";
 import { useLocale } from "../../i18n";
 import { watchDiscovery } from "./discoveryReads";
-import { canEditScheduledRow, scheduledMessagesFor, scheduledUnknownNotice, type ScheduledAction } from "./scheduledMessages";
+import { canEditScheduledRow, scheduledMessagesFor, scheduledUnknownNotice, whenOnlineScheduledTime, type ScheduledAction } from "./scheduledMessages";
 import { threadId } from "./shared";
 import "./scheduled-messages.css";
 
@@ -53,7 +53,11 @@ export function ScheduledMessagesPanel({ client, thread, available, canEdit, can
     const submitted = confirmation.action; setConfirmation(null);
     await manager.perform(submitted, () => allowed.current && controller.snapshot().watching);
   }
-  function date(time: string | null) { return time === null ? t("Planned time unavailable") : new Date(Number(time)).toLocaleString(locale); }
+  function date(time: string | null) {
+    if (time === null) return t("Planned time unavailable");
+    if (time === whenOnlineScheduledTime) return t("When the recipient is online");
+    return new Date(Number(time)).toLocaleString(locale);
+  }
   return <dialog ref={dialog} className="account-dialog scheduled-messages-panel" aria-labelledby={heading}
     onPointerDownCapture={() => { interacted.current = true; }} onKeyDownCapture={() => { interacted.current = true; }}
     onCancel={event => { event.preventDefault(); if (confirmation) cancel(); else close(); }}>
@@ -78,9 +82,11 @@ export function ScheduledMessagesPanel({ client, thread, available, canEdit, can
         <p>{t("Selected scheduled message {id}", { id: row.scheduledId })}</p>
         <label htmlFor={textId}>{t("Scheduled plain text")}</label>
         <textarea id={textId} dir="auto" value={state.text} disabled={!editable || !!confirmation} onChange={event => manager.draft({ text: event.target.value })} />
-        <label htmlFor={dateId}>{t("Planned local date and time")}</label>
-        <input id={dateId} type="datetime-local" step="1" aria-describedby={showEditHelp ? helpId : undefined} value={state.localTime} disabled={!editable || !!confirmation}
-          onChange={event => manager.draft({ localTime: event.target.value })} />
+        {row.scheduledAt === whenOnlineScheduledTime ? <p>{date(row.scheduledAt)}</p> : <>
+          <label htmlFor={dateId}>{t("Planned local date and time")}</label>
+          <input id={dateId} type="datetime-local" step="1" aria-describedby={showEditHelp ? helpId : undefined} value={state.localTime} disabled={!editable || !!confirmation}
+            onChange={event => manager.draft({ localTime: event.target.value })} />
+        </>}
         {showEditHelp && <p id={helpId}>{t("Plain text: 1–4096 characters. A changed time must be at least one minute ahead.")}</p>}
         <div className="scheduled-message-actions">
           <button type="button" disabled={!editable || !edit || !!confirmation} onClick={() => edit && review(edit)}>{t("Review scheduled edit")}</button>

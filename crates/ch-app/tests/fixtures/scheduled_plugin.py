@@ -33,6 +33,16 @@ elif mode == "grouped":
             dict(member, id="17", via_bot_id="9"), dict(member, id="18", sender_id="different"),
             dict(member, id="19", direction="in")]
 
+elif mode in ("online", "online-self", "online-group"):
+    chat_id = {"online": "120", "online-self": "100", "online-group": "-100123"}[mode]
+    member = dict(rows[0], chat_id=chat_id, sender_id="100", sent_at="2038-01-19T03:14:06.000Z",
+                  ext={"telegram": {"scheduled_manageable": True, "scheduled_editable": False}})
+    rows = [member, dict(member, id="8", media={"kind": "photo"}, text=None),
+            dict(member, id="9", grouped_id="18"), dict(member, id="10", topic_id="2"),
+            dict(member, id="11", ext={"telegram": {"scheduled_manageable": True}}),
+            dict(member, id="12", media={"kind": "other"}), dict(member, id="13", direction="in"),
+            dict(member, id="14", sender_id="101")]
+
 
 def send(frame):
     print(json.dumps({"jsonrpc": "2.0", **frame}), flush=True)
@@ -45,7 +55,7 @@ def trace(value):
 
 def status(account, name="Original self"):
     send({"method": "status", "params": {"account_id": account, "state": "connected",
-          "me": {"id": "self", "display_name": name}}})
+          "me": {"id": "100" if mode.startswith("online") else "self", "display_name": name}}})
 
 
 def finish(frame):

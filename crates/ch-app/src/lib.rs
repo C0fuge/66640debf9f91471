@@ -77,7 +77,6 @@ use ch_core::{
     host::MemorySecretStore,
     outbox::{Outbox, OutboxPolicy},
     runtime::{Core, CoreConfig, DataDirectoryLock, NewAccount, default_data_dir},
-    secrets::KeyringSecretStore,
 };
 pub use events::Invalidation;
 use events::Steps;
@@ -206,9 +205,7 @@ impl App {
     pub async fn desktop(builtin_plugins: PathBuf) -> Startup<Self> {
         let data =
             default_data_dir().ok_or_else(|| io::Error::other("no application data directory"))?;
-        let mut config = CoreConfig::new(data, Arc::new(KeyringSecretStore::open().await?));
-        config.builtin_plugins_dir = Some(builtin_plugins);
-        Self::open(config, None).await
+        startup::open_desktop(data, builtin_plugins).await
     }
 
     /// The demo exposes only the fake manifest. All writes and secrets are disposable.
@@ -272,6 +269,7 @@ impl App {
         startup::open(config, Some(temp), Some(account), #[cfg(test)] None).await
     }
 
+    #[cfg(any(test, all(target_os = "linux", feature = "native-media-smoke")))]
     async fn open(config: CoreConfig, demo: Option<TempDir>) -> Startup<Self> {
         startup::open(config, demo, None, #[cfg(test)] None).await
     }

@@ -20,6 +20,7 @@ from .session import translated
 MAX_ROWS = 128
 MAX_BYTES = 1024 * 1024
 TTL = 300
+# Telegram reserves this queue date for delivery when a direct recipient is online.
 ONLINE = 2147483646
 UPDATES = (tl.Updates, tl.UpdatesCombined, tl.UpdatesTooLong, tl.UpdateShort,
            tl.UpdateShortMessage, tl.UpdateShortChatMessage, tl.UpdateShortSentMessage)
@@ -35,6 +36,7 @@ class Snapshot:
     manageable: bool
     editable: bool
     grouped_id: int | None
+    when_online: bool
 
 
 def grouped_api(plugin):
@@ -47,14 +49,14 @@ def grouped_api(plugin):
     return None
 
 
-def grouped_session(writer):
+def member_session(writer):
     identities = (writer.sender, writer.packer, writer.connection, writer.writer, writer.codec, writer.queue,
                   writer.state, writer.auth_key, writer.pending, *writer.tasks)
     return (writer.auth_key_id, writer.state.id), identities
 
 
-def check_grouped_session(writer, original):
-    session_ids, identities = grouped_session(writer)
+def check_member_session(writer, original):
+    session_ids, identities = member_session(writer)
     if (original is None or session_ids != original[0]
             or any(current is not initial for current, initial in zip(identities, original[1], strict=True))):
         raise rpc.Unavailable("The original scheduled sender changed. Refresh the queue.")
@@ -202,8 +204,8 @@ def group_id(value):
     return value if type(value) is int and value != 0 and -(2**63) <= value < 2**63 else None
 
 
-def ordinary_grouped_member(raw, author):
-    if (author is None or group_id(raw.grouped_id) is None
+def ordinary_member_body(raw, author):
+    if (author is None
             or raw.from_id is not None and (type(raw.from_id) is not tl.PeerUser or raw.from_id.user_id != author)
             or raw.post_author is not None or raw.from_rank is not None or raw.invert_media):
         return False
@@ -216,7 +218,10 @@ def ordinary_grouped_member(raw, author):
                 or reply.reply_to_peer_id is not None
                 and not exact_peer(reply.reply_to_peer_id, str(utils.get_peer_id(raw.peer_id)))):
             return False
-    media = raw.media
+    return True
+
+
+def ordinary_member_attachment(media):
     if type(media) is tl.MessageMediaPhoto:
         return not media.live_photo and media.video is None
     if type(media) is not tl.MessageMediaDocument or media.round or media.voice:
@@ -228,10 +233,25 @@ def ordinary_grouped_member(raw, author):
                    for attribute in media.document.attributes)
 
 
-def manageable(raw, at, grouped_author=None):
+def ordinary_grouped_member(raw, author):
+    return (group_id(raw.grouped_id) is not None and ordinary_member_body(raw, author)
+            and ordinary_member_attachment(raw.media))
+
+
+def ordinary_online_member(raw, author, recipient):
+    return (recipient is not None and recipient != author and type(raw.peer_id) is tl.PeerUser
+            and raw.peer_id.user_id == recipient and raw.grouped_id is None and not raw.post
+            and ordinary_member_body(raw, author)
+            and (raw.reply_to is None or not raw.reply_to.forum_topic and raw.reply_to.reply_to_top_id is None)
+            and (empty_media(raw.media) or type(raw.media) is tl.MessageMediaWebPage and bool(raw.message)
+                 or ordinary_member_attachment(raw.media)))
+
+
+def manageable(raw, at, member_author=None, online_recipient=None):
     return (isinstance(raw, tl.Message) and flag(raw.out) and isinstance(raw.message, str)
-            and (bool(raw.message) or not empty_media(raw.media)) and at != ONLINE and ordinary_media(raw.media)
-            and (raw.grouped_id is None or ordinary_grouped_member(raw, grouped_author))
+            and (bool(raw.message) or not empty_media(raw.media)) and ordinary_media(raw.media)
+            and (ordinary_online_member(raw, member_author, online_recipient) if at == ONLINE
+                 else raw.grouped_id is None or ordinary_grouped_member(raw, member_author))
             and not any(flag(getattr(raw, field)) for field in (
                 "from_scheduled", "legacy", "offline", "video_processing_pending",
                 "paid_suggested_post_stars", "paid_suggested_post_ton"))
@@ -266,7 +286,7 @@ def confirm_replacement(raw, request):
             raise fail()
 
 
-def project(raw, chat_id, grouped_author=None):
+def project(raw, chat_id, member_author=None, online_recipient=None):
     if (not isinstance(raw, (tl.Message, tl.MessageService))
             or not exact_peer(raw.peer_id, chat_id)):
         raise fail()
@@ -275,7 +295,8 @@ def project(raw, chat_id, grouped_author=None):
     if isinstance(raw, tl.Message) and raw.entities is not None:
         vector(raw.entities, 1024)
     out = flag(raw.out)
-    allowed = manageable(raw, at, grouped_author)
+    when_online = at == ONLINE
+    allowed = manageable(raw, at, member_author, online_recipient)
     grouped = group_id(getattr(raw, "grouped_id", None))
     # This display-only projection intentionally carries no reply/native media
     # handles, poll state or History authority. Unknown media remains visible.
@@ -283,16 +304,16 @@ def project(raw, chat_id, grouped_author=None):
     if empty_media(media) or type(media) is tl.MessageMediaWebPage and text:
         # A link preview belongs to the text. An attachment has its own row kind.
         media = None
-    editable = allowed and grouped is None and media is None and 1 <= len(text) <= 4096
+    editable = allowed and not when_online and grouped is None and media is None and 1 <= len(text) <= 4096
     kind = "photo" if isinstance(media, tl.MessageMediaPhoto) else "document" if isinstance(media, tl.MessageMediaDocument) else "other"
     item = dto.Message(id=str(mid), chat_id=chat_id, sent_at=raw.date.astimezone(UTC),
         direction="out" if out else "in", text=text, is_scheduled=True, grouped_id=str(grouped) if grouped is not None else None,
         media=dto.Media(kind=kind) if media is not None else None,
         ext={"telegram": {"scheduled_manageable": allowed, "scheduled_editable": editable}})
-    return item, Snapshot(wire(raw), allowed, editable, grouped)
+    return item, Snapshot(wire(raw), allowed, editable, grouped, when_online)
 
 
-def rows(result, chat_id, maximum=MAX_ROWS, missing_id=None, *, grouped_author=None):
+def rows(result, chat_id, maximum=MAX_ROWS, missing_id=None, *, member_author=None, online_recipient=None):
     if not isinstance(result, (tl.messages.Messages, tl.messages.MessagesSlice, tl.messages.ChannelMessages)):
         raise fail()
     values = vector(result.messages, maximum)
@@ -308,7 +329,7 @@ def rows(result, chat_id, maximum=MAX_ROWS, missing_id=None, *, grouped_author=N
             if number(raw.id) != missing_id or raw.peer_id is not None and not exact_peer(raw.peer_id, chat_id):
                 raise fail()
             continue
-        item, snapshot = project(raw, chat_id, grouped_author)
+        item, snapshot = project(raw, chat_id, member_author, online_recipient)
         if item.id in snapshots:
             raise fail()
         items.append(item)
@@ -372,7 +393,7 @@ class Guard:
         if self.state["view"] is not None and self.state["view"]["me"] != uid:
             raise rpc.Unavailable("The original scheduled identity changed.")
 
-    def grouped_author(self):
+    def member_author(self):
         return self.work["me"] if self.work["grouped_api"] is not None else None
 
     def check_selection(self):
@@ -381,9 +402,14 @@ class Guard:
             raise rpc.Unavailable("The original scheduled observation changed. Refresh the queue.")
 
 
-async def addressed(guard, peer, chat_id, mid):
+def online_recipient(peer):
+    return peer.user_id if type(peer) is tl.InputPeerUser else None
+
+
+async def addressed(guard, peer, chat_id, mid, *, pinned=False):
     result = await guard(functions.messages.GetScheduledMessagesRequest(peer=peer, id=[mid]))
-    value, snapshots = rows(result, chat_id, 1, missing_id=mid, grouped_author=guard.grouped_author())
+    value, snapshots = rows(result, chat_id, 1, missing_id=mid, member_author=guard.member_author(),
+                            online_recipient=online_recipient(peer) if pinned else None)
     if value.messages and value.messages[0].id != str(mid):
         raise fail()
     if not value.messages:
@@ -437,10 +463,12 @@ async def write(guard, request):
     return updates(result)
 
 
-def confirm_grouped_removal(values, chat_id, original, sending):
+def confirm_member_removal(values, chat_id, original, sending, *, when_online, author):
     from .uploads import native_media_id
     removals = [item for item in values if type(item) is tl.UpdateDeleteScheduledMessages]
-    if len(removals) != 1 or not exact_peer(removals[0].peer, chat_id) or removals[0].messages != [original.id]:
+    if (len(removals) != 1 or removals[0].messages != [original.id]
+            or not exact_peer(removals[0].peer, chat_id)
+            or when_online and type(removals[0].peer) is not tl.PeerUser):
         raise fail()
     sent = removals[0].sent_messages
     if sending:
@@ -464,7 +492,9 @@ def confirm_grouped_removal(values, chat_id, original, sending):
                     or type(update) not in (tl.UpdateNewMessage, tl.UpdateNewChannelMessage)
                     or not isinstance(raw, tl.Message) or raw.id != sent_id or raw.from_scheduled is not True
                     or raw.out is not True or raw.grouped_id not in (None, original.grouped_id)
-                    or raw.message != original.message or native_media_id(raw.media) != native_media_id(original.media)):
+                    or raw.message != original.message or native_media_id(raw.media) != native_media_id(original.media)
+                    or when_online and (type(update) is not tl.UpdateNewMessage or not ordinary_media(raw.media)
+                                        or not ordinary_online_member(raw, author, original.peer_id.user_id))):
                 raise fail()
             delivered = True
         elif isinstance(update, (tl.UpdateDeleteMessages, tl.UpdateDeleteChannelMessages)) and sent_id in update.messages:
@@ -488,7 +518,7 @@ async def execute(guard, p):
         raise fail()
     if guard.method == "scheduled.list":
         writer = None
-        if guard.grouped_author() is not None:
+        if guard.member_author() is not None:
             try:
                 writer = round_video_transport.Writer(guard.client, guard.check)
             except rpc.Unavailable:
@@ -498,10 +528,11 @@ async def execute(guard, p):
         guard.check()
         if writer is not None:
             writer.check()
-        owner = grouped_session(writer) if writer is not None else None
-        value, snapshots = rows(result, p.chat_id, grouped_author=guard.grouped_author() if owner is not None else None)
+        owner = member_session(writer) if writer is not None else None
+        value, snapshots = rows(result, p.chat_id, member_author=guard.member_author() if owner is not None else None,
+                                online_recipient=online_recipient(peer) if owner is not None else None)
         guard.work["view"] = {"chat": p.chat_id, "rows": snapshots, "me": guard.work["me"],
-                              "expires": guard.state["started"] + TTL, "grouped_session": owner}
+                              "expires": guard.state["started"] + TTL, "member_session": owner}
         return value
     view, mid = guard.state["view"], guard.state["mid"]
     if view is None or view["chat"] != p.chat_id or view["expires"] <= monotonic():
@@ -512,10 +543,10 @@ async def execute(guard, p):
     if guard.method == "scheduled.edit" and not original.editable:
         raise rpc.NotSupported("This scheduled message cannot be edited.", capability=guard.capability)
     writer = None
-    if original.grouped_id is not None:
+    if original.grouped_id is not None or original.when_online:
         writer = round_video_transport.Writer(guard.client, guard.check)
-        check_grouped_session(writer, view["grouped_session"])
-    observed, current, raw = await addressed(guard, peer, p.chat_id, mid)
+        check_member_session(writer, view["member_session"])
+    observed, current, raw = await addressed(guard, peer, p.chat_id, mid, pinned=writer is not None)
     if current != original:
         raise rpc.Unavailable("The original scheduled message changed. Refresh the queue.")
     await guard.identity()
@@ -545,20 +576,21 @@ async def execute(guard, p):
     request = (functions.messages.DeleteScheduledMessagesRequest(peer=peer, id=[mid])
                if guard.method == "scheduled.delete" else functions.messages.SendScheduledMessagesRequest(peer=peer, id=[mid]))
     if writer is not None:
-        # A grouped action owns the original physical writer and needs an
-        # explicit selected-ID receipt. Queue absence cannot prove membership.
+        # Use the original physical writer and require its exact selected-ID
+        # receipt for grouped members and when-online rows.
         def check_selection():
             guard.check_selection()
-            check_grouped_session(writer, view["grouped_session"])
+            check_member_session(writer, view["member_session"])
 
         writer.check()
         check_selection()
         guard.state["dispatched"] = True
         response = await writer.manage_scheduled_member(request, check_selection)
-        confirm_grouped_removal(updates(response), p.chat_id, raw, guard.method == "scheduled.send_now")
+        confirm_member_removal(updates(response), p.chat_id, raw, guard.method == "scheduled.send_now",
+                               when_online=original.when_online, author=guard.work["me"])
         await guard.identity()
         writer.check()
-        check_grouped_session(writer, view["grouped_session"])
+        check_member_session(writer, view["member_session"])
         return dto.Empty()
     match = removed(await write(guard, request), p.chat_id, mid)
     if guard.method == "scheduled.send_now":

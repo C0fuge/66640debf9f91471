@@ -5,7 +5,7 @@ use crate::{
     events::Invalidation,
     wire::{Failure, Result},
 };
-use ch_db::{Db, rusqlite::OptionalExtension};
+use ch_db::{Db, app_lock::{KEY, ROUNDS, Stored, valid_idle}};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -20,30 +20,14 @@ use tokio::sync::{RwLock, RwLockReadGuard, Semaphore, broadcast};
 use tokio_util::sync::CancellationToken;
 use zeroize::{Zeroize, Zeroizing};
 
-const KEY: &str = "app.lock.v1";
-const ROUNDS: u32 = 600_000;
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
 }
-fn valid_idle(seconds: u64) -> bool {
-    matches!(seconds, 0 | 60 | 300 | 900 | 3600 | 18000)
-}
 fn valid_passcode(value: &str) -> bool {
     (4..=256).contains(&value.len())
-}
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Stored {
-    version: u8,
-    rounds: u32,
-    salt: [u8; 16],
-    verifier: [u8; 32],
-    idle_seconds: u64,
-    failures: u32,
-    retry_until: u64,
 }
 struct State {
     stored: Option<Stored>,
@@ -84,25 +68,10 @@ impl Service {
     ) -> Result<Arc<Self>> {
         let stored = {
             let db = db.lock().map_err(|_| Failure::Internal)?;
-            let raw: Option<Option<String>> = db.conn().query_row(
-                "SELECT CASE WHEN length(CAST(value_json AS BLOB)) < 2048 THEN value_json END FROM settings WHERE key=?1",
-                [KEY], |row| row.get(0)).optional().map_err(ch_db::Error::from)?;
-            match raw {
-                None => None,
-                Some(Some(raw)) => {
-                    let value: Stored =
-                        serde_json::from_str(&raw).map_err(|_| Failure::Unavailable)?;
-                    if value.version != 1
-                        || value.rounds != ROUNDS
-                        || !valid_idle(value.idle_seconds)
-                        || value.failures > 5
-                    {
-                        return Err(Failure::Unavailable);
-                    }
-                    Some(value)
-                }
-                Some(None) => return Err(Failure::Unavailable),
-            }
+            Stored::read(db.conn()).map_err(|error| match error {
+                ch_db::Error::Invalid(_) => Failure::Unavailable,
+                other => other.into(),
+            })?
         };
         #[cfg(target_os = "linux")]
         notifications.set_suppressed(stored.is_some());

@@ -78,6 +78,7 @@ try {
   const backupOutcome = outcome => page.evaluate(value => window.settingsSearchFixture.backupOutcome(value), outcome);
   await dialog.getByRole("searchbox").fill("database backup");
   await dialog.getByRole("button", { name: "Go to Database backup", exact: true }).click();
+  assert.equal(await backup.getByRole("checkbox", { name: "Include indexed media cache", exact: true }).count(), 0);
   assert.equal(await create.evaluate(node => node === document.activeElement), true);
   await create.evaluate(node => node.click());
   assert.deepEqual(await backupCalls(), []);
@@ -115,7 +116,128 @@ try {
   await backup.getByText("Could not confirm the backup operation. Check the selected location before trying again.", { exact: true }).waitFor();
   assert.equal((await backupCalls()).length, 5);
 
-  await open("?desktopStorage&browserStorage");
+  await open("?desktopStorage&indexedArchive");
+  const includeCache = backup.getByRole("checkbox", { name: "Include indexed media cache", exact: true });
+  const createArchive = backup.getByRole("button", { name: "Create backup archive", exact: true });
+  const restoreArchive = backup.getByRole("button", { name: "Choose backup archive and destination", exact: true });
+  await dialog.getByRole("searchbox").fill("indexed media cache");
+  await dialog.getByRole("button", { name: "Go to Include indexed media cache", exact: true }).click();
+  assert.equal(await includeCache.evaluate(node => node === document.activeElement), true);
+  assert.equal(await includeCache.isChecked(), false);
+  assert.equal(await createArchive.count(), 0);
+  await includeCache.check();
+  assert.deepEqual(await backupCalls(), [], "including cache only changes the mode of the next explicit create action");
+  await backupOutcome("cancel");
+  await createArchive.click();
+  await backup.getByText("Backup operation cancelled.", { exact: true }).waitFor();
+  await backupOutcome("success");
+  await createArchive.click();
+  await backup.getByText("Backup archive created.", { exact: true }).waitFor();
+  await includeCache.uncheck();
+  await create.click();
+  await backup.getByText("Database backup created.", { exact: true }).waitFor();
+
+  await restore.click();
+  await restoreArchive.waitFor();
+  await proceed.waitFor();
+  await restoreArchive.evaluate(node => node.click());
+  assert.equal((await backupCalls()).length, 3, "the restore review and untrusted clicks do not open a picker");
+  await restoreArchive.scrollIntoViewIfNeeded();
+  await snapshot("indexed-cache-archive-review.png");
+  await restoreArchive.click();
+  await backup.getByText("Backup archive restored into contact-hub-restored-0123456789abcdef. Accounts are disabled in this profile.", { exact: true }).waitFor();
+  await backupOutcome("fail");
+  await restore.click();
+  await restoreArchive.click();
+  await backup.getByText("Could not restore the backup archive.", { exact: true }).waitFor();
+  assert.deepEqual(await backupCalls(), [{ method: "createIndexedCacheBackup", params: {} }, { method: "createIndexedCacheBackup", params: {} },
+    { method: "createDatabaseBackup", params: {} }, { method: "restoreIndexedCacheBackup", params: {} }, { method: "restoreIndexedCacheBackup", params: {} }]);
+
+  await open("?desktopStorage&indexedArchive&profileArchive&appLock=unconfigured");
+  const sessions = backup.getByRole("checkbox", { name: "Include account sessions", exact: true });
+  const credentials = backup.getByRole("checkbox", { name: "Include saved sign-in credentials", exact: true });
+  const createProfile = backup.getByRole("button", { name: "Create profile archive", exact: true });
+  const ordinaryProfile = backup.getByRole("button", { name: "Choose profile archive and destination", exact: true });
+  const includeAppLock = backup.getByRole("checkbox", { name: "Include App Lock passcode verifier", exact: true });
+  const reviewSignIn = backup.getByRole("button", { name: "Restore archive with sign-in data or App Lock…", exact: true });
+  const confirmSignIn = backup.getByRole("button", { name: "Confirm and choose archive and destination", exact: true });
+  assert.equal(await includeCache.isChecked(), false);
+  assert.equal(await sessions.isChecked(), false);
+  assert.equal(await credentials.isChecked(), false);
+  assert.equal(await includeAppLock.count(), 0);
+  await create.waitFor();
+  await dialog.getByRole("searchbox").fill("saved sign-in credentials");
+  await dialog.getByRole("button", { name: "Go to Include saved sign-in credentials", exact: true }).click();
+  assert.equal(await credentials.evaluate(node => node === document.activeElement), true);
+  await includeCache.check();
+  await sessions.check();
+  await backup.getByText(/This archive is unencrypted/).waitFor();
+  await createProfile.evaluate(node => node.click());
+  assert.deepEqual(await backupCalls(), []);
+  await backupOutcome("cancel");
+  await createProfile.click();
+  await backup.getByText("Backup operation cancelled.", { exact: true }).waitFor();
+  await includeCache.uncheck();
+  await sessions.uncheck();
+  await credentials.check();
+  await backupOutcome("success");
+  await createProfile.click();
+  await backup.getByText("Backup archive created.", { exact: true }).waitFor();
+
+  await restore.click();
+  await backup.getByRole("button", { name: "Choose cache archive and destination", exact: true }).waitFor();
+  await backupOutcome("fail");
+  await ordinaryProfile.click();
+  await backup.getByText("Could not restore the backup archive.", { exact: true }).waitFor();
+  await restore.click();
+  await reviewSignIn.evaluate(node => node.click());
+  assert.equal(await confirmSignIn.count(), 0);
+  await reviewSignIn.click();
+  await backup.getByText(/If it contains a verifier, the restored profile starts locked and uses the same passcode/).waitFor();
+  await backup.getByText(/It may contain reusable account sessions, saved credentials, or an App Lock passcode verifier/).waitFor();
+  await backup.getByText(/Accounts in the restored profile start disabled/).waitFor();
+  assert.equal(await backup.getByText(/This archive is unencrypted/).count(), 0);
+  assert.equal(await cancel.evaluate(node => node === document.activeElement), true);
+  await confirmSignIn.evaluate(node => node.click());
+  assert.equal((await backupCalls()).length, 3);
+  await cancel.click();
+  assert.equal(await confirmSignIn.count(), 0);
+  assert.equal((await backupCalls()).length, 3);
+
+  await restore.click();
+  await reviewSignIn.click();
+  await confirmSignIn.scrollIntoViewIfNeeded();
+  await snapshot("profile-archive-sign-in-review.png");
+  await backupOutcome("success");
+  await confirmSignIn.click();
+  await backup.getByText("Backup archive restored into contact-hub-restored-0123456789abcdef. Accounts are disabled in this profile.", { exact: true }).waitFor();
+  assert.deepEqual(await backupCalls(), [
+    { method: "createProfileArchive", params: { includeCache: true, includeSessions: true, includeCredentials: false } },
+    { method: "createProfileArchive", params: { includeCache: false, includeSessions: false, includeCredentials: true } },
+    { method: "restoreProfileArchive", params: {} }, { method: "restoreProfileArchiveWithSignInData", params: { confirmed: true } },
+  ]);
+
+  await open("?desktopStorage&profileArchive&appLock=configured");
+  assert.equal(await includeAppLock.isChecked(), false);
+  await dialog.getByRole("searchbox").fill("App Lock passcode verifier");
+  await dialog.getByRole("button", { name: "Go to Include App Lock passcode verifier", exact: true }).click();
+  assert.equal(await includeAppLock.evaluate(node => node === document.activeElement), true);
+  await includeAppLock.check();
+  await backup.getByText(/Copies a passcode verifier into the unencrypted archive/).waitFor();
+  await createProfile.scrollIntoViewIfNeeded();
+  await snapshot("profile-archive-app-lock.png");
+  assert.deepEqual(await backupCalls(), []);
+  await createProfile.click();
+  await backup.getByText("Backup archive created.", { exact: true }).waitFor();
+  await includeAppLock.uncheck();
+  await create.click();
+  await backup.getByText("Database backup created.", { exact: true }).waitFor();
+  assert.deepEqual(await backupCalls(), [
+    { method: "createProfileArchive", params: { includeCache: false, includeSessions: false, includeCredentials: false, includeAppLock: true } },
+    { method: "createDatabaseBackup", params: {} },
+  ]);
+
+  await open("?desktopStorage&browserStorage&indexedArchive&profileArchive&appLock=configured");
   await download.getByText("No download folder selected.", { exact: true }).waitFor();
   assert.equal(await choose.count(), 0);
   assert.equal(await ask.isEnabled(), true);
@@ -123,7 +245,7 @@ try {
   await dialog.getByRole("searchbox").fill("database backup");
   await dialog.getByText("No matching settings.", { exact: true }).waitFor();
 
-  await open("?desktopStorage&ru", "Настройки приложения");
+  await open("?desktopStorage&ru&indexedArchive&profileArchive&appLock=configured", "Настройки приложения");
   await page.setViewportSize({ width: 375, height: 667 });
   await dialog.getByRole("region", { name: "Папка загрузок", exact: true }).getByRole("checkbox", {
     name: "Спрашивать, куда сохранять каждый файл", exact: true,
@@ -131,6 +253,10 @@ try {
   const createRu = dialog.getByRole("region", { name: "Резервная копия базы данных", exact: true }).getByRole("button", {
     name: "Создать резервную копию базы данных", exact: true,
   });
+  await dialog.getByRole("checkbox", { name: "Включить учтённые файлы медиакэша", exact: true }).waitFor();
+  await dialog.getByRole("checkbox", { name: "Включить сеансы аккаунтов", exact: true }).waitFor();
+  await dialog.getByRole("checkbox", { name: "Включить сохранённые данные для входа", exact: true }).waitFor();
+  await dialog.getByRole("checkbox", { name: "Включить данные проверки пароля приложения", exact: true }).waitFor();
   await createRu.scrollIntoViewIfNeeded();
   assert.equal(await createRu.evaluate(node => {
     const box = node.getBoundingClientRect();

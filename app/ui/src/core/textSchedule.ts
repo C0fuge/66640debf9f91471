@@ -2,11 +2,12 @@ import type { OutboxItem, ThreadKey } from "./index";
 
 export const earliestScheduleDelay = 60_000;
 export const latestScheduledTime = "2147483647000";
+export const whenOnlineScheduledTime = "2147483646000";
 
 export function scheduledTime(value: unknown): value is string {
   if (typeof value !== "string" || !/^[1-9]\d{0,12}$/.test(value)) return false;
   const time = BigInt(value);
-  return time % 1000n === 0n && time <= BigInt(latestScheduledTime) && time !== 2147483646000n;
+  return time % 1000n === 0n && time <= BigInt(latestScheduledTime) && value !== whenOnlineScheduledTime;
 }
 
 export function validSchedulePlan(value: unknown, now = Date.now()): value is string {

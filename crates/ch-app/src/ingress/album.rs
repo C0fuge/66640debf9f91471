@@ -9,15 +9,26 @@ use ch_protocol::common::Timestamp;
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 
+pub(crate) struct AlbumOptions {
+    pub(crate) caption: String,
+    pub(crate) silent: bool,
+    pub(crate) reply_to: Option<crate::replies::Selection>,
+    pub(crate) schedule_at: Option<Timestamp>,
+}
+
 impl crate::App {
     pub(crate) async fn send_staged_album(
-        &self, thread: Thread, session: String, stage_ids: Vec<String>,
-        caption: String, silent: bool, selection: Option<crate::replies::Selection>, schedule_at: Option<Timestamp>,
+        &self,
+        thread: Thread,
+        session: String,
+        stage_ids: Vec<String>,
+        options: AlbumOptions,
     ) -> Result<Value> {
+        let AlbumOptions { caption, silent, reply_to, schedule_at } = options;
         if schedule_at.is_some_and(|date| silent || !ch_core::outbox::valid_text_schedule(date, ch_db::now_millis())) {
             return Err(Failure::Invalid);
         }
-        let reply = if let Some(selection) = selection {
+        let reply = if let Some(selection) = reply_to {
             let owner = self.text_admissions.replies.resolve(&thread.account_id, &selection)?;
             let binding = self.core.accounts().storage_binding_for_observation(&owner).await?;
             let scope = fs::Scope {

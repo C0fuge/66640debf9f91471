@@ -58,6 +58,25 @@ impl DataDirectoryLock {
     /// identity check, not managed namespace/mount, reader or cleanup authority.
     #[cfg(target_os="linux")]
     pub fn check_for(&self,expected:&Path)->io::Result<()> {self.native.check_for(expected)}
+    #[cfg(target_os="linux")]
+    pub(crate) fn profile_keyring(&self)->io::Result<ch_db::profile_keyring::ProfileKeyring> {
+        self.native.profile_keyring()
+    }
+
+    #[cfg(target_os="linux")]
+    pub(crate) fn first_keyring_database(
+        &self, profile:&ch_db::profile_keyring::ProfileKeyring,
+    )->io::Result<Option<ch_db::profile_keyring::ProfileKeyring>> {
+        self.native.first_keyring_database(profile)
+    }
+
+    #[cfg(target_os="linux")]
+    pub(crate) fn check_keyring_database(
+        &self, profile:&ch_db::profile_keyring::ProfileKeyring, db:&rusqlite::Connection,
+    )->io::Result<()> {
+        self.native.check_keyring_database(profile, db)
+    }
+
     // Actual Core composition supplies its private issuer, never a caller bool,
     // path identity or serialized permission. Strong stamp lasts as long as the
     // real kernel descriptor, even when its original Core is gone.
