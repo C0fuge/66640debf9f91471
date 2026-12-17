@@ -442,6 +442,8 @@ impl Worker {
             return;
         }
         let root=self.core.host().config().cache_dir(&s.thread.account_id);let path=PathBuf::from(&result.path);
+        #[cfg(target_os = "linux")]
+        let bundled_root = root.clone();
         let core=self.core.clone();
         let directory=self.directory.clone();
         let checked=tokio::task::spawn_blocking(move||CacheRead::open(&core,directory,&root,&path)).await;
@@ -457,7 +459,9 @@ impl Worker {
         let j=job.clone();
         let applied=self.core.ingest().with_ingest(move|ing|->Result<Option<Applied>> {
             #[cfg(target_os = "linux")]
-            let bundled = bundled.as_ref().filter(|_| bundle_host.bundled_cache_writer(&j.plugin));
+            let bundled = bundled.as_ref()
+                .filter(|_| bundle_host.bundled_cache_writer(&j.plugin))
+                .map(|run| (run, bundled_root.as_path()));
             let tx = ing.db().transaction()?;
             let original = MediaJobs::checked(ing.db(),&j)?;
             if original.attachment_kind.is_some() && j.cancel.is_cancelled() { return Err(Failure::Conflict); }
@@ -636,12 +640,12 @@ fn suggested_name(name:Option<&str>)->String {
 fn adopt_download(
     ingest: &ch_core::ingest::Ingest, tx: &ch_db::Transaction<'_>, target: Target, thread: &Thread,
     path: String, file: &CacheRead,
-    #[cfg(target_os = "linux")] bundled: Option<&CancellationToken>,
+    #[cfg(target_os = "linux")] bundled: Option<(&CancellationToken, &std::path::Path)>,
 ) -> Result<Option<Applied>> {
     #[cfg(target_os = "linux")]
-    let proof = bundled.and_then(|run| {
+    let proof = bundled.and_then(|(run, cache_root)| {
         crate::cache_storage::BundledDownload::capture(
-            &file.owner_root, run, &target.owner, target.attachment_kind.as_deref().unwrap_or("full"),
+            cache_root, run, &target.owner, target.attachment_kind.as_deref().unwrap_or("full"),
             target.row.id, &path, &file.file,
         ).map(|proof| (proof, run))
     });

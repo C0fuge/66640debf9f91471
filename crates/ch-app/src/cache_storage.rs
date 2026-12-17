@@ -417,7 +417,7 @@ impl<'a> CachePages<'a> {
                 cursor.name_start + 36,
                 cursor.name_start + 37,
                 category.map_or(0, |category| category as u8),
-                PAGE_SIZE,
+                PAGE_SIZE as i64,
                 EVICTION_KEY_PREFIX,
                 pending_only,
                 CACHE_PROVENANCE_SETTING_PREFIX,
@@ -932,7 +932,6 @@ impl Service {
         while let Some(entries) = pages.next(db.conn())? {
             self.check()?;
             for entry in entries {
-                let owner = owners.get(&entry.account).ok_or(Failure::Internal)?;
                 if !eligible.contains(&entry.account) {
                     continue;
                 }
@@ -1227,7 +1226,7 @@ fn detach_avatars(
     loop {
         let ids = stmt
             .query_map(
-                params![entry.account, entry.path, after, PAGE_SIZE],
+                params![entry.account, entry.path, after, PAGE_SIZE as i64],
                 |row| row.get::<_, i64>(0),
             )
             .map_err(ch_db::Error::from)?

@@ -3,7 +3,7 @@
 use crate::{
     App, DirectoryLifetime, FileImportOrigin, Invalidation, SaveDialogCallback, SaveDialogError,
     app_lock,
-    chat_notification_sound::chooser_veto,
+    file_dialog::chooser_veto,
     wire::{Failure, Result},
 };
 use ch_core::runtime::{Core, DB_FILE};
