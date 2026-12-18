@@ -1511,7 +1511,7 @@ mod tests {
         // synchronization query against a reopened, initially disabled profile.
         let cli = temp.path().join("cli");
         restore(&snapshot, &cli).unwrap();
-        let reopened = crate::Db::open(&cli.join("hub.db")).unwrap();
+        let reopened = crate::Db::open(cli.join("hub.db")).unwrap();
         let conn = reopened.conn();
         verify_accounts_disabled(conn).unwrap();
         let plugin = crate::list_plugins(conn).unwrap().pop().unwrap();

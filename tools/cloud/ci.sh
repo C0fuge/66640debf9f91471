@@ -36,7 +36,7 @@ case "${1:-}" in
     cargo metadata --locked --no-deps --format-version 1 >/dev/null
     cargo build --locked -p ch-plugin-sdk --example echo
     # Fail compile/lint mistakes before the expensive native/resource suites.
-    cargo clippy --locked --workspace --all-targets -- -D warnings
+    cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
     # Keep compilation outside the execution deadline so cold builds leave the
     # same time for tests as warm builds. Both phases remain bounded.
     timeout --signal=TERM --kill-after=30s 20m cargo test --locked --workspace --no-run
