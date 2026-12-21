@@ -40,8 +40,9 @@ case "${1:-}" in
     # Keep compilation outside the execution deadline so cold builds leave the
     # same time for tests as warm builds. Both phases remain bounded.
     timeout --signal=TERM --kill-after=30s 20m cargo test --locked --workspace --no-run
-    # A blocked native test must fail with its log instead of consuming the full job.
-    timeout --signal=TERM --kill-after=30s 15m cargo test --locked --workspace --no-fail-fast
+    # Leave room for the full storage and connector suites on shared runners,
+    # while bounding any blocked test independently of the job deadline.
+    timeout --signal=TERM --kill-after=30s 22m cargo test --locked --workspace --no-fail-fast
     dbus-run-session -- env CH_NATIVE_PORTAL_TEST_BUS=1 cargo test --locked -p contact-hub native_portal_private_bus_transport -- --ignored --test-threads=1
     # Required actual SDK/MTProtoSender -> Host boundary; ignored by workspace tests.
     bash tools/cloud/native-host-boundary.sh
