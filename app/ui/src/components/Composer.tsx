@@ -1,6 +1,7 @@
-import { BellOff, CalendarClock } from "lucide-react";
+import { BellOff, CalendarClock, ChevronDown, Paperclip } from "lucide-react";
 import { useLocale } from "../i18n";
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type Ref, type RefObject } from "react";
+import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type Ref, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import type { AccountSummary,ChatSummary, ComposerProps, CoreChange, CoreClient, OutboxItem,PluginSummary } from "../core";
 import { maxVideoNoteBytes, maxVoiceBytes } from "../core/fileImport";
 import { isScheduledFileOutboxItem, scheduledOutboxStatus, scheduledTime } from "../core/textSchedule";
@@ -52,6 +53,33 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
   const sendWithCtrlEnter = useSendWithCtrlEnter();
   const entry = draftFor(client, thread);
   const draft = useSyncExternalStore(entry.subscribe, entry.snapshot);
+  const [actions, setActions] = useState<"attach" | "send" | null>(null);
+  const [attachmentActions, setAttachmentActions] = useState<HTMLDivElement | null>(null);
+  const sendActions = useRef<HTMLDivElement>(null);
+  const attachButton = useRef<HTMLButtonElement>(null);
+  const sendOptions = useRef<HTMLButtonElement>(null);
+  const attachmentId = useId();
+  const sendActionsId = useId();
+  const dismissActions = useCallback(() => {
+    setActions(null);
+    (actions === "attach" ? attachButton : sendOptions).current?.focus({ preventScroll: true });
+  }, [actions]);
+  const closeAttachmentActions = useCallback(() => {
+    setActions(null);
+    attachButton.current?.focus({ preventScroll: true });
+  }, []);
+  useLayoutEffect(() => {
+    if (!actions) return;
+    const popup = actions === "attach" ? attachmentActions : sendActions.current;
+    if (!popup?.parentElement) return;
+    const control = popup.parentElement;
+    (popup.querySelector<HTMLButtonElement>("button:enabled") ?? popup).focus({ preventScroll: true });
+    function outside(event: PointerEvent) {
+      if (event.target instanceof Node && !control.contains(event.target)) setActions(null);
+    }
+    window.addEventListener("pointerdown", outside);
+    return () => window.removeEventListener("pointerdown", outside);
+  }, [actions, attachmentActions]);
   useImperativeHandle(dismissEscape, () => () => {
     const current = entry.snapshot();
     if (current.replyMessageId === null && !current.reply) return false;
@@ -70,7 +98,6 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
   const [scheduleReview, setScheduleReview] = useState<{ draft: ScheduledDraft; epoch: number } | null>(null);
   const [scheduleQueueOpen, setScheduleQueueOpen] = useState(false);
   const scheduleEpoch = useRef(0);
-  const scheduleButton = useRef<HTMLButtonElement>(null);
   const outboxGeneration = useRef(0);
   const [observedOutbox, setObservedOutbox] = useState(-1);
   const [confirmItem, setConfirmItem] = useState<string | null>(null);
@@ -237,7 +264,7 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
   useLayoutEffect(() => { if (!canReadScheduled) setScheduleQueueOpen(false); }, [canReadScheduled]);
   function closeSchedule() {
     setScheduleReview(null);
-    requestAnimationFrame(() => { if (scheduleButton.current?.isConnected) scheduleButton.current.focus(); });
+    requestAnimationFrame(() => { if (sendOptions.current?.isConnected) sendOptions.current.focus({ preventScroll: true }); });
   }
   function confirmSchedule(time: string) {
     if (!canSchedule || !scheduleReview || scheduleReview.epoch !== scheduleEpoch.current
@@ -272,13 +299,33 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
     });
   }
 
+  const hasSendOptions = supportsSilent || hasSchedule;
+  // Keep attachment controls in the toolbar while their reviews and receipts stay mounted above it.
+  const attachmentSlot = (name: "file" | "sticker" | "gif" | "poll") => attachmentActions?.querySelector<HTMLDivElement>(`[data-attachment-action="${name}"]`) ?? null;
+  const gifSlot = attachmentSlot("gif");
+  function dismissActionsOnEscape(event: React.KeyboardEvent) {
+    if (actions && event.key === "Escape" && !event.defaultPrevented) {
+      event.preventDefault();
+      dismissActions();
+    }
+  }
+
   const attention = items.filter(item => item.state === "failed" || item.state === "queued" || item.state === "sending").length;
   return <section ref={composer} className="thread-composer" aria-label={t("Message composer")}
+    onKeyDown={dismissActionsOnEscape}
+    onBlur={event => {
+      const control = actions === "attach" ? attachButton.current : sendOptions.current;
+      if (actions && event.relatedTarget && !control?.parentElement?.contains(event.relatedTarget)) setActions(null);
+    }}
     onDragOver={event => dragOverFiles(event.nativeEvent)} onDrop={event => dropFiles(event.nativeEvent)}>
     <div className="composer-auxiliary" role="region" tabIndex={0} aria-label={t("Composer details")}>
-    <StickerComposer client={client} chat={otherMediaChat} account={account} plugin={plugin} reply={draft.reply} onActivity={watchAttachmentActivity ? setStickerActive : undefined}/>
-    <PollComposer client={client} chat={otherMediaChat} account={account} plugin={plugin} onActivity={watchAttachmentActivity ? setPollActive : undefined}/>
-    {hasGifSend && <button type="button" className="composer-disclosure" disabled={!canSendGif} onClick={() => setGifsOpen(true)}>{t("GIFs")}</button>}
+    <StickerComposer client={client} chat={otherMediaChat} account={account} plugin={plugin} reply={draft.reply}
+      actions={attachmentSlot("sticker")} closeActions={closeAttachmentActions} onActivity={watchAttachmentActivity ? setStickerActive : undefined}/>
+    <PollComposer client={client} chat={otherMediaChat} account={account} plugin={plugin}
+      actions={attachmentSlot("poll")} closeActions={closeAttachmentActions} onActivity={watchAttachmentActivity ? setPollActive : undefined}/>
+    {gifSlot && hasGifSend && createPortal(
+      <button type="button" disabled={!canSendGif} onClick={() => { closeAttachmentActions(); setGifsOpen(true); }}>{t("GIFs")}</button>,
+      gifSlot)}
     {gifsOpen && account && plugin && <SavedGifsPanel client={client} account={account} available={canSendGif}
       close={() => setGifsOpen(false)} searchEnabled={plugin.capabilities?.["gifs.search"] === true}
       target={{thread, title:chat.title || t("Conversation")}}/>}
@@ -357,7 +404,8 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
     <FileComposer client={client} chat={chat} readReplySource={entry.fileScheduleReplySource} importEnabled={importEnabled} importInput={fileImportInput}
       nativeDropEnabled={connectedFiles && canEdit} composer={composer} pasteTarget={textarea} historyDropSurface={historyDropSurface}
       onActivity={watchAttachmentActivity ? setFileActive : undefined}
-      blocked={recordingBusy} onRecordingSession={recordingEnabled ? setRecordingSession : undefined} />
+      blocked={recordingBusy} actions={attachmentSlot("file")} closeActions={closeAttachmentActions}
+      onRecordingSession={recordingEnabled ? setRecordingSession : undefined} />
     {draft.reply && <div className="composer-reply" aria-label={t("Selected reply")}>
       <div><strong>{t("Reply to message")}</strong><div dir="auto"><MessagePreview>
         {draft.reply.previewLabel ? renderNotice(draft.reply.previewLabel) : draft.reply.preview}
@@ -385,7 +433,19 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
       limits={{ voice: voiceEnabled ? Math.min(recordingLimit, maxVoiceBytes) : null,
         video_note: videoNoteEnabled ? Math.min(recordingLimit, maxVideoNoteBytes) : null }}
       cancelRef={cancelRecording} onActivity={setRecordingBusy} onAccepted={() => { setOpen(true); outbox.reload(); }} />
-    <form className="composer-form" onSubmit={event => { event.preventDefault(); send(); }}>
+    <form className="composer-form" onSubmit={event => { event.preventDefault(); setActions(null); send(); }}>
+      <div className="composer-control">
+        <button type="button" ref={attachButton} className="composer-control-button" aria-label={t("Attach")}
+          aria-controls={attachmentId} aria-expanded={actions === "attach"} title={t("Attach")}
+          onClick={() => setActions(actions === "attach" ? null : "attach")}><Paperclip size={19} aria-hidden="true" /></button>
+        <div id={attachmentId} ref={setAttachmentActions} className="composer-actions" role="group"
+          aria-label={t("Attach")} tabIndex={-1} hidden={actions !== "attach"}>
+          <div data-attachment-action="file" />
+          <div data-attachment-action="sticker" />
+          <div data-attachment-action="gif" />
+          <div data-attachment-action="poll" />
+        </div>
+      </div>
       <textarea ref={textarea} rows={1} aria-label={t("Message")} placeholder={restricted ? t("Read-only conversation") : t("Write a message…")}
         disabled={restricted} readOnly={!canEdit}
         value={draft.text} {...suggestions.accessibility} onChange={event => {
@@ -414,18 +474,34 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
           event.preventDefault();
           if (!event.repeat) send();
         }} />
-      {supportsSilent && <button type="button" className="composer-send-silent" aria-label={t("Send without sound")}
-        title={t("Send without sound")} disabled={!canSendSilently} onClick={sendSilently}><BellOff size={17} aria-hidden="true"/></button>}
-      {hasSchedule && <button type="button" ref={scheduleButton} className="composer-send-schedule" aria-label={t("Schedule message")}
-        title={t(scheduleScope ? "Schedule message" : "Scheduling here supports plain text and plain replies.")}
-        disabled={!canSchedule} onClick={event => {
-          if (event.nativeEvent.isTrusted && canSchedule && observedOutbox === outboxGeneration.current) {
-            setScheduleReview({ draft: captureScheduledDraft(entry), epoch: scheduleEpoch.current });
-          }
-        }}><CalendarClock size={17} aria-hidden="true" /></button>}
-      <button type="submit" className="composer-send" disabled={!canSend || draft.uncertain !== null}>
-        {draft.pending ? t("Sending…") : t("Send")}
-      </button>
+      <div className="composer-control composer-send-control"
+        onContextMenu={event => {
+          if (!hasSendOptions || !(event.target instanceof Node) || sendActions.current?.contains(event.target)) return;
+          event.preventDefault();
+          setActions("send");
+        }}>
+        <button type="submit" className="composer-send" disabled={!canSend || draft.uncertain !== null}>
+          {draft.pending ? t("Sending…") : t("Send")}
+        </button>
+        {hasSendOptions && <>
+          <button type="button" ref={sendOptions} className="composer-control-button composer-send-options"
+            aria-label={t("Send options")} aria-controls={sendActionsId} aria-expanded={actions === "send"} title={t("Send options")}
+            onClick={() => setActions(actions === "send" ? null : "send")}><ChevronDown size={16} aria-hidden="true" /></button>
+          <div id={sendActionsId} className="composer-actions composer-send-actions" ref={sendActions} role="group"
+            aria-label={t("Send options")} tabIndex={-1} hidden={actions !== "send"}>
+            {supportsSilent && <button type="button" className="composer-send-silent" disabled={!canSendSilently}
+              onClick={() => { dismissActions(); sendSilently(); }}><BellOff size={17} aria-hidden="true" />{t("Send without sound")}</button>}
+            {hasSchedule && <button type="button" className="composer-send-schedule"
+              title={t(scheduleScope ? "Schedule message" : "Scheduling here supports plain text and plain replies.")}
+              disabled={!canSchedule} onClick={event => {
+                if (event.nativeEvent.isTrusted && canSchedule && observedOutbox === outboxGeneration.current) {
+                  dismissActions();
+                  setScheduleReview({ draft: captureScheduledDraft(entry), epoch: scheduleEpoch.current });
+                }
+              }}><CalendarClock size={17} aria-hidden="true" />{t("Schedule message")}</button>}
+          </div>
+        </>}
+      </div>
     </form>
     </div>
     {scheduleReview && <ScheduleTextDialog draft={scheduleReview.draft} title={chat.title ?? ""}

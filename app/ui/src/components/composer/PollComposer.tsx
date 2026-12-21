@@ -1,4 +1,5 @@
-import { useId, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AccountSummary, ChatSummary, CoreClient, PluginSummary } from "../../core";
 import { useLocale } from "../../i18n";
 import { notifyLocalHistory } from "../thread/historySignal";
@@ -43,12 +44,14 @@ function optionLimit(value: unknown): number {
 const validText = (value: string, chars: number, bytes: number) => value.trim().length > 0 && !value.includes("\0") &&
   Array.from(value).length <= chars && new TextEncoder().encode(value).length <= bytes;
 
-export function PollComposer({ client, chat, account, plugin, onActivity }: {
+export function PollComposer({ client, chat, account, plugin, actions, closeActions, onActivity }: {
   client: CoreClient; chat: ChatSummary; account?: AccountSummary | null; plugin?: PluginSummary | null;
+  actions: HTMLDivElement | null; closeActions: () => void;
   onActivity?: (active: boolean) => void;
 }) {
   const { t } = useLocale();
   const group = useId();
+  const questionInput = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [question, setQuestion] = useState("");
   const [options, setOptions] = useState(["", ""]);
@@ -109,13 +112,17 @@ export function PollComposer({ client, chat, account, plugin, onActivity }: {
 
   const pollActive = (accessible && open) || phase !== null;
   useLayoutEffect(() => { onActivity?.(pollActive); }, [pollActive, onActivity]);
+  useLayoutEffect(() => {
+    if (open) questionInput.current?.focus({ preventScroll: true });
+  }, [open]);
   if (phase === "unknown") return <div className="composer-warning" role="status">
     {t("The poll may have been sent. Check the conversation before creating another poll.")}
     <button type="button" onClick={() => { sends.update(key, null); close(); }}>{t("Dismiss")}</button>
   </div>;
   if (phase === "sending") return <p className="composer-status" role="status">{t("Sending poll…")}</p>;
   if (!accessible) return null;
-  if (!open) return <button type="button" className="composer-disclosure" disabled={!enabled} onClick={() => setOpen(true)}>{t("Create poll")}</button>;
+  if (!open) return actions && createPortal(
+    <button type="button" disabled={!enabled} onClick={() => { closeActions(); setOpen(true); }}>{t("Create poll")}</button>, actions);
   return <form className="composer-poll" aria-label={t("Create poll")} onSubmit={event => { event.preventDefault(); void send(); }}>
     {!publicVotes && !multiple && !quiz && <span>{t("Anonymous poll · one answer per voter")}</span>}
     {publicVotes && <label className="composer-poll-choice"><input type="checkbox" checked={anonymous} onChange={event=>setAnonymous(event.target.checked)} /> {t("Anonymous voting")}</label>}
@@ -131,7 +138,7 @@ export function PollComposer({ client, chat, account, plugin, onActivity }: {
       </select>
     </div>}
     <label htmlFor={`${group}-question`}>{t("Poll question")}</label>
-    <input id={`${group}-question`} value={question} onChange={event => setQuestion(event.target.value)} maxLength={512} required dir="auto" />
+    <input ref={questionInput} id={`${group}-question`} value={question} onChange={event => setQuestion(event.target.value)} maxLength={512} required dir="auto" />
     {options.map((option, index) => <div key={index} className="composer-poll-option">
       <label>{t("Option {number}", { number: index + 1 })}
         <input value={option} onChange={event => {
@@ -151,7 +158,7 @@ export function PollComposer({ client, chat, account, plugin, onActivity }: {
         if(correct===options.length-1)setCorrect(null);
         setOptions(rows => rows.slice(0, -1));
       }}>{t("Remove last option")}</button>
-      <button type="button" onClick={close}>{t("Cancel")}</button>
+      <button type="button" onClick={() => { close(); closeActions(); }}>{t("Cancel")}</button>
       <button type="submit" disabled={!enabled || !valid}>{t("Send poll")}</button>
     </div>
     {failed && <p role="alert">{t("Could not send this poll.")}</p>}

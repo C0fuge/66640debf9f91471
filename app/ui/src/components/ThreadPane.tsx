@@ -1,4 +1,4 @@
-import { AtSign, ChevronRight, Heart, MessageCircle } from "lucide-react";
+import { AtSign, CheckCheck, ChevronRight, Ellipsis, Heart, MessageCircle, Search } from "lucide-react";
 import { validHistoryGeneration } from "../core/clearHistory";
 import { cachedMediaByteLimit } from "../core/mediaSource";
 import { validServiceAction } from "../core/serviceActions";
@@ -7,7 +7,7 @@ import { chatActivityFor } from "../core/chatActivity";
 import { ChatActivityLabel, useChatActivities } from "./ChatActivity";
 import { forwardSelectionLimit, forwardSupported, type ForwardSource } from "../core/messageForward";
 import { ForwardMessageDialog } from "./thread/ForwardMessageDialog";
-import { ChatExportButton } from "./ChatExportButton";
+import { ChatExportDialog } from "./ChatExportButton";
 import { groupActionLedger } from "./groups/groupActionLedger";
 import { GroupJoinRequestsPanel } from "./groups/GroupJoinRequestsPanel";
 import { groupJoinRequestsAccess } from "./groups/groupJoinRequests";
@@ -16,7 +16,7 @@ import { AccountDialog } from "./accounts/AccountDialog";
 import { emojiId, emojiSupported, type EmojiSource } from "../core/emojiMedia";
 import { formatCommentCount, useLocale } from "../i18n";
 import { hasGhostMode, ThreadGhostMode } from "../preferences/GhostModeControl";
-import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref, type RefObject } from "react";
+import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref, type RefObject } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import type { AccountSummary, ChatSummary, CoreChange, CoreClient, HistoryItem, HistoryPage, MediaAccess, MentionSelection, Message, PluginSummary, ReplyOwnerContext, ReplySelection, ThreadKey, ThreadPaneProps, UnreadAttentionKind } from "../core";
 import { draftFor, replySelection } from "./composer/drafts";
@@ -33,7 +33,8 @@ import { claimOpenRead, foreground, paintedReadTarget, regularConversation, visi
 import { unreadAttentionSupport } from "../core/unreadAttention";
 import { unreadAttentionSession } from "./thread/unreadAttention";
 import { actionSession, messageActions, outcomeUnknown, type MessageAction } from "./thread/actions";
-import { MessageActionButtons, MessageActionDialog, type ActionSelection } from "./thread/MessageActionDialog";
+import { MessageActionDialog, type ActionSelection } from "./thread/MessageActionDialog";
+import { MessageActionMenu, type MessageMenuItem, type MessageMenuOrigin } from "./thread/MessageActionMenu";
 import { AlbumAttachments, AttachmentSummary, attachmentRevealKey } from "./thread/AttachmentSummary";
 import { MessagePreview } from "../preferences/MessagePreview";
 import { useStreamerMode } from "../preferences/PreferencesProvider";
@@ -41,7 +42,7 @@ import { EditHistoryPanel } from "./thread/EditHistoryPanel";
 import { albumAttachments, selectAlbumAttachment } from "./thread/albumAttachments";
 import { PollPanel, PollSummary, type PollSelection } from "./thread/PollCard";
 import { AttachmentActions, MediaJobsPanel, type MediaSelection } from "./thread/MediaJobsPanel";
-import { ReactionPanel, ReactionSummary, type ReactionSelection } from "./thread/ReactionPanel";
+import { ReactionPanel, ReactionSummary, reactionSummaryDetails, type ReactionSelection } from "./thread/ReactionPanel";
 import { MembersPanel } from "./thread/MembersPanel";
 import { SharedMediaPanel } from "./thread/SharedMediaPanel";
 import { mediaKinds } from "./thread/sharedMedia";
@@ -149,7 +150,57 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
   const reply = replySelection(thread, message, ownerContext);
   const draft = draftFor(client, thread);
   const comments = channelComments && message.topicId === null && channelCommentCount(message.commentCount) ? message.commentCount : null;
-  return <article className={'thread-bubble thread-bubble-' + message.direction} aria-label={sender || t("Incoming message")}>
+  const reaction = reactionSummaryDetails(client, plugin, message);
+  const openReactions = () => selectReactions({ thread: { ...thread, topicId: message.topicId }, message });
+  const actions = messageActions(client, plugin, message);
+  const choose = (kind: ActionSelection["kind"]) => select({
+    kind, message, deleteForMe: actions.deleteForMe, ...(kind === "edit" && actions.editCaption ? { caption: true } : {}),
+  });
+  const items: MessageMenuItem[] = [];
+  if (reply) items.push({ label: t("Reply"), select: () => {
+    const current = draft.snapshot();
+    if (!current.pending && !current.uncertain && current.storage !== "loading") draft.update({ reply, error: null });
+  } });
+  if (forward) items.push({ label: t("Forward"), select: forward });
+  if (forwardSource && toggleForwardSelection) items.push({
+    label: t("Select for forwarding"), checked: selected,
+    disabled: !selected && forwardSelections.length >= forwardSelectionLimit,
+    select: () => toggleForwardSelection(forwardSource),
+  });
+  if (profile && selectProfile) items.push({ label: t("View user profile"), select: () => selectProfile(profile) });
+  if (profile && selectReplies && comments === null) items.push({ label: t("Check replies"), select: () => selectReplies(profile, false) });
+  if (reaction?.canOpen && !reaction.shown.length) items.push({ label: t("View/refresh reactions"), select: openReactions });
+  if (readers && selectReaders) items.push({ label: t("Check readers"), select: () => selectReaders(readers) });
+  if (translation && selectTranslation) items.push({ label: t("Translate message"), select: () => selectTranslation(translation) });
+  if (transcription && selectTranscription) items.push({ label: t("Transcribe voice message"), select: () => selectTranscription(transcription) });
+  if (actions.showEdit) items.push({ label: t(actions.editCaption ? "Edit caption" : "Edit"), disabled: !actions.edit, select: () => choose("edit") });
+  if (message.isPinned ? actions.showUnpin : actions.showPin) items.push(message.isPinned
+    ? { label: t("Unpin"), disabled: !actions.unpin, select: () => choose("unpin") }
+    : { label: t("Pin"), disabled: !actions.pin, select: () => choose("pin") });
+  if (actions.showDelete) items.push({ label: t("Delete"), destructive: true, disabled: !actions.delete, select: () => choose("delete") });
+
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+  const [menu, setMenu] = useState<MessageMenuOrigin | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const hasActions = items.length > 0;
+  const menuOpen = hasActions && !disabled && menu !== null;
+  useEffect(() => {
+    if (disabled || !hasActions) closeMenu();
+  }, [disabled, hasActions, closeMenu]);
+
+  return <article className={'thread-bubble thread-bubble-' + message.direction} aria-label={sender || t("Incoming message")}
+    onContextMenu={event => {
+      if (!trigger.current || disabled || event.defaultPrevented || event.shiftKey) return;
+      if (event.target instanceof Element) {
+        const control = event.target.closest("button, a, summary, input, select, textarea, video, audio, [contenteditable]");
+        if (control && control !== trigger.current) return;
+      }
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed && selection.containsNode(event.currentTarget, true)) return;
+      event.preventDefault();
+      setMenu({ anchor: trigger.current, pointer: event.button === 2 ? { x: event.clientX, y: event.clientY } : undefined });
+    }}>
     {showSender && sender && <div className="thread-sender" dir="auto">{sender}</div>}
     {message.deleted ? <span className="thread-secondary">{t("Deleted message")}</span> : <>
       {message.replyTo && <div className="thread-secondary">{t("Reply to message {id}", { id: message.replyTo.messageId })}</div>}
@@ -171,7 +222,8 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
       {!streamerMode && selectEmoji && messageEmoji(thread, message, profileOwnerContext).map(item =>
         <button key={item.source.emojiId} type="button" className="thread-attachment-action" disabled={disabled || viewerBusy}
           onClick={() => selectEmoji(item)}>{t("Preview custom emoji {emoji}", {emoji:item.label})}</button>)}
-      <ReactionSummary client={client} thread={thread} message={message} plugin={plugin} disabled={disabled} select={selectReactions} />
+      {reaction?.cached && <ReactionSummary cached={reaction.cached} shown={reaction.shown}
+        disabled={disabled} open={reaction.canOpen && reaction.shown.length > 0 ? openReactions : undefined} />}
       {!album.length && !hasAlbumCount && !message.mediaKind && !message.attachment && !message.poll && !message.text && !buttons.length && <span className="thread-secondary">{t("Empty message")}</span>}
     </>}
     {selectBotButton&&buttons.length>0&&<div className="thread-message-actions" aria-label={t("Inline bot buttons")}>
@@ -188,29 +240,24 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
         : <span>{t("edited")}</span>)}
       {date ? <time dateTime={date.iso}>{date.time}</time> : <span>{t("Unknown time")}</span>}
       {message.direction === "out" && message.delivery && <span>{deliveryLabel(message.delivery, renderNotice)}</span>}
+      {hasActions && <button ref={trigger} type="button" className="thread-action-trigger" disabled={disabled}
+        aria-label={t("Message actions")} title={t("Message actions")} aria-haspopup="menu" aria-expanded={menuOpen}
+        aria-controls={menuOpen ? menuId : undefined} data-selected={selected || undefined}
+        onClick={event => setMenu(menuOpen ? null : { anchor: event.currentTarget })}
+        onKeyDown={event => {
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "ContextMenu"
+            && !(event.key === "F10" && event.shiftKey)) return;
+          event.preventDefault();
+          setMenu({ anchor: event.currentTarget, last: event.key === "ArrowUp" });
+        }}><Ellipsis size={16} aria-hidden="true" /></button>}
     </footer>
-    <MessageActionButtons client={client} plugin={plugin} message={message} disabled={disabled} select={select} forward={forward}
-      forwardSelection={forwardSource && toggleForwardSelection ? {
-        active: selected, disabled: !selected && forwardSelections.length >= forwardSelectionLimit,
-        toggle: () => toggleForwardSelection(forwardSource),
-      } : undefined}
-      profile={profile && selectProfile ? () => selectProfile(profile) : undefined} reply={reply ? () => {
-      const current = draft.snapshot();
-      if (!current.pending && !current.uncertain && current.storage !== "loading") draft.update({ reply, error: null });
-    } : undefined} />
-    {profile && selectReplies && (comments !== null
-      ? <button type="button" className="thread-comments" disabled={disabled} onClick={() => selectReplies(profile, true)}>
-        <MessageCircle size={16} aria-hidden="true"/>
-        {comments === 0 ? t("Leave a comment") : formatCommentCount(locale, comments)}
-        <ChevronRight size={16} aria-hidden="true"/>
-      </button>
-      : <div className="thread-message-actions"><button type="button" disabled={disabled}
-        onClick={() => selectReplies(profile, false)}>{t("Check replies")}</button></div>)}
-    {(readers||translation||transcription)&&<div className="thread-message-actions">
-      {readers&&selectReaders&&<button type="button" disabled={disabled} onClick={()=>selectReaders(readers)}>{t("Check readers")}</button>}
-      {translation&&selectTranslation&&<button type="button" disabled={disabled} onClick={()=>selectTranslation(translation)}>{t("Translate message")}</button>}
-      {transcription&&selectTranscription&&<button type="button" disabled={disabled} onClick={()=>selectTranscription(transcription)}>{t("Transcribe voice message")}</button>}
-    </div>}
+    {profile && selectReplies && comments !== null && <button type="button" className="thread-comments" disabled={disabled}
+      onClick={() => selectReplies(profile, true)}>
+      <MessageCircle size={16} aria-hidden="true"/>
+      {comments === 0 ? t("Leave a comment") : formatCommentCount(locale, comments)}
+      <ChevronRight size={16} aria-hidden="true"/>
+    </button>}
+    {menuOpen && <MessageActionMenu id={menuId} origin={menu} items={items} close={closeMenu} />}
   </article>;
 }
 
@@ -291,6 +338,28 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
   const [scheduledOpen, setScheduledOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const searchButton = useRef<HTMLButtonElement>(null);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const actionsId = useId();
+  const actionsRoot = useRef<HTMLDivElement>(null);
+  const actionsButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!actionsOpen) return;
+    const root = actionsRoot.current;
+    if (!root) return;
+    function closeOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !root?.contains(event.target)) setActionsOpen(false);
+    }
+    root.ownerDocument.addEventListener("pointerdown", closeOutside);
+    return () => root.ownerDocument.removeEventListener("pointerdown", closeOutside);
+  }, [actionsOpen]);
+  function closeActions() {
+    setActionsOpen(false);
+    actionsButton.current?.focus({ preventScroll: true });
+  }
+  function runAction(action: () => void) {
+    return () => { closeActions(); action(); };
+  }
   const focusSearchOnOpen = useRef(false);
   const [cachedFocus, setCachedFocus] = useState(false);
   useLayoutEffect(() => {
@@ -1310,6 +1379,10 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
   }
 
   useImperativeHandle(dismissEscape, () => () => {
+    if (actionsOpen) {
+      closeActions();
+      return true;
+    }
     if (searchOpen) {
       clearSearchHighlight();
       setSearchOpen(false);
@@ -1321,9 +1394,11 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
     return true;
   });
 
+  const canExportTopic = thread.topicId !== null && mediaAccess?.saveCopy === true && !!client.exportChat
+    && !thread.chatId.startsWith("local:");
   return <section className={"thread-pane"+(cachedFocus?" thread-pane-cached-focus":"")} aria-label={t("Conversation")}>
     {unknownClear&&<p role="status" className="thread-notice">{t("Cached messages may be stale after an unknown history clear.")}</p>}
-    <header className={'thread-header' + (typeof client.openCachedMessage === "function" || requestsAccess.read || hasMembers || hasMediaSearch || thread.topicId !== null && mediaAccess?.saveCopy === true || plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" ? ' thread-header-with-pins' : '')}>
+    <header className="thread-header">
       <ChatAvatar key={JSON.stringify([thread.accountId,thread.chatId])} client={client} thread={thread} initials={initials}
         available={account?.enabled===true&&account.state==="connected"&&!account.reconnecting
           &&plugin?.phase==="running"&&plugin.capabilities?.avatars===true} />
@@ -1334,20 +1409,34 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
           {contactStatus ?? chatKind(chat.kind, renderNotice)}{thread.topicId !== null && <> · {t("Topic")}</>}
         </>}</span>
       </div>
-      {hasGhostMode(client) && <ThreadGhostMode client={client}/>}
-      {readSupported && <button type="button" className="thread-action" disabled={!canMarkRead} onClick={markRead}>{t("Mark conversation read")}</button>}
-      {requestsAccess.read&&<button type="button" className="thread-action" onClick={()=>setRequestsOpen(true)}>{t("Requests")}</button>}
-      {hasMembers && <button type="button" className="thread-action" disabled={!canReadMembers} onClick={() => setMembersOpen(true)}>{t("Members")}</button>}
-      {hasMediaSearch && <button type="button" className="thread-action" disabled={!canSearchMedia} onClick={() => setSharedMediaOpen(true)}>{t("Shared media")}</button>}
-      {typeof client.search === "function" && typeof client.openCachedMessage === "function" && <button type="button" ref={searchButton} className="thread-action thread-search-button"
-        onClick={() => { if (searchOpen) clearSearchHighlight(); setSearchOpen(value => !value); }}>{t("Search saved messages")}</button>}
-      {typeof client.listMediaJobs === "function" && <button type="button" className="thread-action" onClick={() => setMedia({ thread, message: null })}>{t("Attachment jobs")}</button>}
-      {plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" &&
-        <button type="button" className="thread-action" disabled={!canReadPins} onClick={() => setPinned(true)}>{t("Pinned messages")}</button>}
-      {hasScheduled && <button type="button" className="thread-action" disabled={!canReadScheduled} onClick={() => setScheduledOpen(true)}>{t("Scheduled")}</button>}
-      <button type="button" className="thread-action" onClick={refresh} disabled={reads.busy || !reads.subscribed}>{t("Refresh")}</button>
-      {thread.topicId !== null && <ChatExportButton client={client} row={chat} className="thread-action" available={mediaAccess?.saveCopy === true}/>}
+      {readSupported && <button type="button" className="thread-header-button" aria-label={t("Mark conversation read")}
+        title={t("Mark conversation read")} disabled={!canMarkRead} onClick={markRead}><CheckCheck size={19} aria-hidden="true" /></button>}
+      {typeof client.search === "function" && typeof client.openCachedMessage === "function" && <button type="button" ref={searchButton}
+        className="thread-header-button thread-search-button" aria-label={t("Search saved messages")} title={t("Search saved messages")}
+        aria-expanded={searchOpen} onClick={() => { if (searchOpen) clearSearchHighlight(); setSearchOpen(value => !value); }}>
+        <Search size={19} aria-hidden="true" />
+      </button>}
+      <div className="thread-header-actions" ref={actionsRoot} onBlur={event => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setActionsOpen(false);
+      }}>
+        <button type="button" className="thread-header-button" ref={actionsButton} aria-expanded={actionsOpen}
+          aria-controls={actionsId} aria-label={t("More conversation actions")} title={t("More conversation actions")}
+          onClick={() => setActionsOpen(value => !value)}><Ellipsis size={20} aria-hidden="true" /></button>
+        <div className="thread-action-list" id={actionsId} hidden={!actionsOpen} role="group" aria-label={t("More conversation actions")}>
+          {hasMembers && <button type="button" disabled={!canReadMembers} onClick={runAction(() => setMembersOpen(true))}>{t("Members")}</button>}
+          {requestsAccess.read && <button type="button" onClick={runAction(() => setRequestsOpen(true))}>{t("Requests")}</button>}
+          {hasMediaSearch && <button type="button" disabled={!canSearchMedia} onClick={runAction(() => setSharedMediaOpen(true))}>{t("Shared media")}</button>}
+          {plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" &&
+            <button type="button" disabled={!canReadPins} onClick={runAction(() => setPinned(true))}>{t("Pinned messages")}</button>}
+          {hasScheduled && <button type="button" disabled={!canReadScheduled} onClick={runAction(() => setScheduledOpen(true))}>{t("Scheduled")}</button>}
+          {typeof client.listMediaJobs === "function" && <button type="button" onClick={runAction(() => setMedia({ thread, message: null }))}>{t("Attachment jobs")}</button>}
+          <button type="button" onClick={runAction(refresh)} disabled={reads.busy || !reads.subscribed}>{t("Refresh")}</button>
+          {canExportTopic && <button type="button" onClick={runAction(() => setExportOpen(true))}>{t("Export topic")}</button>}
+          {hasGhostMode(client) && <ThreadGhostMode client={client}/>}
+        </div>
+      </div>
     </header>
+    {canExportTopic && exportOpen && <ChatExportDialog client={client} row={chat} close={() => setExportOpen(false)} />}
     {typeof client.search === "function" && typeof client.openCachedMessage === "function" && <CachedSearchPanel client={client} thread={thread}
       serverHistory={extrasReady && thread.topicId === null && plugin?.capabilities?.["history.sample_before"] === true
         && typeof client.sampleHistoryBefore === "function"}
@@ -1400,7 +1489,13 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
               key={cell.key} data-index={cell.index} data-message-id={standaloneMessage?.messageId} data-message-row={standaloneMessage?.rowKey}
               onFocusCapture={() => setFocusedHistoryKey(String(cell.key))}
               onBlurCapture={event => {
-                if (!event.currentTarget.contains(event.relatedTarget)) setFocusedHistoryKey(current => current === String(cell.key) ? null : current);
+                const next = event.relatedTarget;
+                if (event.currentTarget.contains(next)) return;
+                // The popup is portaled out of the scroller, but focus in it still belongs to this row.
+                const menu = next?.closest(".thread-action-menu");
+                if (menu && Array.from(event.currentTarget.querySelectorAll(".thread-action-trigger[aria-controls]"))
+                  .some(trigger => trigger.getAttribute("aria-controls") === menu.id)) return;
+                setFocusedHistoryKey(current => current === String(cell.key) ? null : current);
               }}
               tabIndex={standaloneMessage && page?.target === standaloneMessage.messageId ? -1 : undefined} ref={virtual.measureElement}
               style={{ transform: 'translateY(' + cell.start + 'px)' }}>

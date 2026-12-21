@@ -1,3 +1,4 @@
+import { pressThreadAction } from "./threadActions.mjs";
 import assert from "node:assert/strict";
 import {join} from "node:path";
 export async function checkGroupMemberBan({page,screenshotDir,chooseTopic}){
@@ -9,7 +10,7 @@ export async function checkGroupMemberBan({page,screenshotDir,chooseTopic}){
  async function files(){const disclosure=page.locator('.composer-files .composer-disclosure');if(await disclosure.count()&&await disclosure.getAttribute('aria-expanded')!=='true')await disclosure.click();await page.getByRole('textbox',{name:'File caption',exact:true}).waitFor();}
  async function back(){if(await page.locator('.hub').getAttribute('data-thread-open')==='true'&&await page.locator('.back-to-chats').isVisible())await page.locator('.back-to-chats').click();}
  async function restoreAlpha(){await back();await page.locator('.chat-pane .chat-row').filter({hasText:'Alpha chat'}).click();await chooseTopic('Alpha Remote <topic>');await settled();await files();}
- async function open({pending=false}={}){await page.locator('.thread-header').getByRole('button',{name:'Members',exact:true}).click();await panel().waitFor();await page.waitForFunction(()=>document.querySelectorAll('.group-member-ban-choice input').length===2);if(!pending)await idle();}
+ async function open({pending=false}={}){await pressThreadAction(page,'Members');await panel().waitFor();await page.waitForFunction(()=>document.querySelectorAll('.group-member-ban-choice input').length===2);if(!pending)await idle();}
  async function close(){await button('Close members',panel()).click();await panel().waitFor({state:'hidden'});}
  async function check(){await radios().nth(1).check();await button('Check').click();await idle();await button('Review ban change').click();await review().waitFor();}
  async function geometry(scope){const result=await scope.evaluate(element=>{

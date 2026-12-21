@@ -79,7 +79,9 @@ try {
   assert.deepEqual(sent[1].params, { thread: { accountId: "Alpha", chatId: "chat", topicId: "topic-1" }, messageId: "older", optionIds: ["b:AA"] });
   assert.deepEqual(sent[4].params.optionIds, []);
   assert.equal(await page.locator("script").filter({ hasText: "Literal" }).count(), 0);
+  await button("Attach").click();
   assert.equal(await button("Create poll").count(), 0);
+  await page.keyboard.press("Escape");
   // A late Beta response cannot replace Alpha's new panel.
   await choose("Beta");
   await normal().getByRole("button", { name: "Open poll" }).click();
@@ -92,6 +94,7 @@ try {
   await dialog.getByRole("heading", { name: "Unanswered quiz", exact: true }).waitFor();
   await dialog.getByRole("button", { name: "Close panel", exact: true }).click();
   await page.evaluate(() => window.pollFixture.enableCreation());
+  await button("Attach").click();
   await button("Create poll").click();
   const form = page.getByRole("form", {name:"Create poll",exact:true});
   await form.getByLabel("Poll question",{exact:true}).fill("Quiz?");

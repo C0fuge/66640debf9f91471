@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState } from "react";
 import type { AccountSummary,ChatSummary,CoreClient,PluginSummary,ReplySelection,StickerChoice,StickerSendIntent,StickerSendReceipt,StickerSendTarget } from "../../core";
 import { useLocale } from "../../i18n";
@@ -20,9 +21,9 @@ function Receipt({record,checking,check,canCheck}:{record:StickerSendRecord;chec
 }
 type Selection={catalog:"choices"|"packs";target:StickerSendTarget;label:string|null;replyPreview:string|null};
 type Confirmation={intent:Readonly<StickerSendIntent>;item:StickerChoice;label:string|null;replyPreview:string|null;current:()=>boolean;previous:()=>void};
-export function StickerComposer({client,chat,account,plugin,reply,onActivity}:{client:CoreClient;chat:ChatSummary;account:AccountSummary|null|undefined;plugin:PluginSummary|null|undefined;reply:(ReplySelection&{preview:string})|null;onActivity?:(active:boolean)=>void}){
+export function StickerComposer({client,chat,account,plugin,reply,actions,closeActions,onActivity}:{client:CoreClient;chat:ChatSummary;account:AccountSummary|null|undefined;plugin:PluginSummary|null|undefined;reply:(ReplySelection&{preview:string})|null;actions:HTMLDivElement|null;closeActions:()=>void;onActivity?:(active:boolean)=>void}){
   const {t,renderNotice}=useLocale(),ledger=useMemo(()=>stickerSends(client),[client]),[,render]=useState(0),[selection,setSelection]=useState<Selection|null>(null),[confirmation,setConfirmation]=useState<Confirmation|null>(null),[notice,setNotice]=useState("");
-  const [watching,setWatching]=useState(false),[watchFailed,setWatchFailed]=useState(false),origin=useRef(0),mounted=useRef(false),watchingRef=useRef(false),opener=useRef<HTMLButtonElement>(null);
+  const [watching,setWatching]=useState(false),[watchFailed,setWatchFailed]=useState(false),origin=useRef(0),mounted=useRef(false),watchingRef=useRef(false);
   const confirmationGroup=useRef<HTMLElement>(null),confirmationCancel=useRef<HTMLButtonElement>(null);
   const target:StickerSendTarget={thread:{...chat.thread},replyTo:reply?{messageId:reply.messageId,rowKey:reply.rowKey,ownerContext:{...reply.ownerContext}}:null};
   const targetKey=sendTargetKey(target),scopeKey=JSON.stringify([targetKey,chat.kind,chat.title,chat.isForum]);
@@ -60,8 +61,8 @@ export function StickerComposer({client,chat,account,plugin,reply,onActivity}:{c
     catch{if(!disposed){setWatchFailed(true);watchingRef.current=false;setWatching(false);}}})();
     return()=>{disposed=true;mounted.current=false;watchingRef.current=false;++origin.current;ledger.historical(chat.thread.accountId);stop?.();};
   },[client,ledger,chat.thread.accountId]);
-  function open(catalog:"choices"|"packs",button:HTMLButtonElement){if(!available||!watching||state.busy)return;setNotice("");setConfirmation(null);opener.current=button;setSelection({catalog,target:structuredClone(target),label:chat.title,replyPreview:reply?.preview??null});}
-  function close(){setSelection(null);setConfirmation(null);opener.current?.focus();}
+  function open(catalog:"choices"|"packs"){if(!available||!watching||state.busy)return;closeActions();setNotice("");setConfirmation(null);setSelection({catalog,target:structuredClone(target),label:chat.title,replyPreview:reply?.preview??null});}
+  function close(){setSelection(null);setConfirmation(null);closeActions();}
   function choose(item:StickerChoice,context:string,current:()=>boolean,previous:()=>void){
     if(!selection||busy||!allowed.current||!current())return;
     try{const requestKey=crypto.randomUUID().replaceAll("-","");setConfirmation({intent:stickerIntent(selection.target,item.stickerId,context,requestKey),item:structuredClone(item),label:selection.label,replyPreview:selection.replyPreview,current,previous});}
@@ -79,8 +80,10 @@ export function StickerComposer({client,chat,account,plugin,reply,onActivity}:{c
   const Catalog=selection?.catalog==="packs"?StickerPacksPanel:StickerChoicesPanel;
   if(!available&&!records.length&&!state.busy)return null;
   return <div className="composer-stickers">
-    <button type="button" disabled={!available||!watching||state.busy} onClick={event=>open("choices",event.currentTarget)}>{t("Choose a sticker to send")}</button>
-    {plugin&&(stickerCapability(plugin,"stickers")||stickerCapability(plugin,"stickers.search"))&&typeof client.listInstalledStickerPacks==="function"&&typeof client.getStickerPackChoices==="function"&&<button type="button" disabled={!available||!watching||state.busy} onClick={event=>open("packs",event.currentTarget)}>{t("Choose from sticker packs")}</button>}
+    {actions&&createPortal(<>
+      <button type="button" disabled={!available||!watching||state.busy} onClick={()=>open("choices")}>{t("Choose a sticker to send")}</button>
+      {plugin&&(stickerCapability(plugin,"stickers")||stickerCapability(plugin,"stickers.search"))&&typeof client.listInstalledStickerPacks==="function"&&typeof client.getStickerPackChoices==="function"&&<button type="button" disabled={!available||!watching||state.busy} onClick={()=>open("packs")}>{t("Choose from sticker packs")}</button>}
+    </>,actions)}
     {watchFailed&&<p role="status">{t("Could not watch sticker sends. Reopen this conversation.")}</p>}
     {notice&&<p role="status">{renderNotice(notice)}</p>}{state.busy&&!records.length&&<p role="status">{t("A sticker admission is still pending for this account.")}</p>}
     {!selection&&receipt}

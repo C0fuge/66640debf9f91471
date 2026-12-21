@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { clickVisibleMessageAction } from "./visibleSender.mjs";
+import { messageItem, messageTrigger } from "./messageMenu.mjs";
 
 // Synthetic App DTO/History source coverage. Actual Telegram attestation and
 // native/App lifetime/storage fences are verified by their independent gates.
@@ -35,7 +36,10 @@ export async function checkMessageExtras({page,screenshotDir,chooseTopic}){
     const box=element.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
     return !element.disabled&&document.activeElement===element&&(hit===element||element.contains(hit));
   }),true,"real modal control accepts keyboard and pointer after ordinary scrolling");}
-  assert.equal(await button("Check readers").count(),0);assert.equal(await button("Translate message").count(),0);
+  await messageTrigger(page.locator(".thread-bubble").filter({ has: page.locator(".thread-action-trigger:enabled") }).last()).click();
+  assert.equal(await messageItem(page, "Check readers").count(), 0);
+  assert.equal(await messageItem(page, "Translate message").count(), 0);
+  await page.keyboard.press("Escape");
   await page.evaluate(()=>window.actionFixture.messageExtras(true));await chooseTopic("Alpha Remote <topic>");await ready();await files();
   const initialDraft=await composer.inputValue(),initialCaption=await caption().inputValue();await page.evaluate(scope=>window.actionFixture.crowdedComposer(scope,true),scope);
   await page.waitForFunction(()=>document.querySelectorAll('.composer-outbox-list > li').length===12);const original=await snapshot();let changedSource=null;

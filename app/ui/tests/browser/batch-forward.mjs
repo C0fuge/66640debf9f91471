@@ -1,3 +1,4 @@
+import { chooseMessageAction, messageTrigger } from "./messageMenu.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -25,7 +26,8 @@ try {
   const calls = () => page.evaluate(() => window.batchForwardFixture.calls());
   const forwards = async () => (await calls()).filter(call => call.method === "forwardMessage" || call.method === "forwardMessageToChats");
   const reviewCalls = async () => (await calls()).filter(call => call.method === "reviewMessageForward");
-  const opener = name => page.getByRole("button", { name, exact: true });
+  const source = page.locator('.thread-row[data-message-id="41"]');
+  const openForward = label => chooseMessageAction(page, label, source);
   async function selectSource() {
     await page.locator('.chat-row[data-chat-id="source"]').click();
     await page.getByText("Saved fixture message", { exact: true }).last().waitFor();
@@ -57,7 +59,7 @@ try {
 
   await page.goto(base);
   await selectSource();
-  await opener("Forward").click();
+  await openForward("Forward");
   await check("Shared name · alpha").waitFor();
   assert.equal(await button("Forward message").isDisabled(), true);
   assert.equal((await forwards()).length, 0);
@@ -110,10 +112,10 @@ try {
   assert.equal(await dialog.getByRole("searchbox").count(), 0);
   await button("Close").click();
   await dialog.waitFor({ state: "detached" });
-  assert.equal(await opener("Forward").evaluate(element => element === document.activeElement), true);
+  assert.equal(await messageTrigger(source).evaluate(element => element === document.activeElement), true);
 
   for (const mode of ["reorder", "lost"]) {
-    await opener("Forward").click();
+    await openForward("Forward");
     await check("Shared name · alpha").check();
     await check("Shared name · beta").check();
     await page.evaluate(mode => window.batchForwardFixture.next(mode, mode === "lost"), mode);
@@ -141,13 +143,13 @@ try {
     assert.equal((await forwards()).length, before + 1);
     await button("Close").click();
   }
-  await opener("Forward").click();
+  await openForward("Forward");
   await check("Shared name · alpha").check();
   const unused = (await forwards()).length;
   await page.evaluate(() => window.batchForwardFixture.reset());
   await dialog.waitFor({ state: "detached" });
   assert.equal((await forwards()).length, unused, "a transport reset revokes an unused review");
-  await opener("Forward").click();
+  await openForward("Forward");
   await check("Shared name · alpha").check();
   await page.evaluate(() => window.batchForwardFixture.connected(false));
   await dialog.getByText("Forwarding is unavailable for this account.", { exact: true }).waitFor();
@@ -157,7 +159,7 @@ try {
   assert.equal(await check("Shared name · alpha").isChecked(), false);
   await page.evaluate(() => window.batchForwardFixture.lifecycle());
   await dialog.waitFor({ state: "detached" });
-  await opener("Forward").click();
+  await openForward("Forward");
   await check("Shared name · alpha").check();
   await page.evaluate(() => window.batchForwardFixture.next("lost", true));
   await button("Forward message").click();
@@ -168,7 +170,7 @@ try {
 
   await page.goto(new URL("?ru", base).href);
   await selectSource();
-  await opener("Переслать").click();
+  await openForward("Переслать");
   await check("Shared name · alpha").check();
   await check("Shared name · beta").check();
   await snapshot("ru");
@@ -179,7 +181,7 @@ try {
 
   await page.goto(new URL("?single", base).href);
   await selectSource();
-  await opener("Forward").click();
+  await openForward("Forward");
   const legacy = dialog.getByRole("combobox", { name: "Recipient chat", exact: true });
   await legacy.selectOption("beta");
   assert.equal(await dialog.getByRole("checkbox").count(), 0);
@@ -190,8 +192,7 @@ try {
   } }]);
   await page.goto(new URL("?selection", base).href);
   await selectSource();
-  const selectForForwarding = id => page.locator(`.thread-row[data-message-id="${id}"]`)
-    .getByRole("button", { name: "Select for forwarding", exact: true }).click();
+  const selectForForwarding = id => chooseMessageAction(page, "Select for forwarding", page.locator(`.thread-row[data-message-id="${id}"]`), true);
   const selectedMessages = page.getByRole("group", { name: "Selected messages", exact: true });
   await selectForForwarding("42");
   await selectedMessages.waitFor();
@@ -229,7 +230,7 @@ try {
 
   await page.goto(new URL("?withLockBoundary", base).href);
   await selectSource();
-  await opener("Forward").click();
+  await openForward("Forward");
   await check("Shared name · alpha").check();
   await page.evaluate(() => window.batchForwardFixture.next("lost", true));
   await button("Forward message").click();

@@ -1,4 +1,4 @@
-"""Capture optional service numbers before the pinned MAX models coerce them."""
+"""Keep valid chat previews and capture service numbers before PyMax coerces them."""
 from dataclasses import dataclass
 
 _FIELD = "_ch_observed_service_numbers"
@@ -88,6 +88,18 @@ def _chat(row):
         return row
     field = "lastMessage" if "lastMessage" in row else "last_message"
     last = row.get(field)
+    if last is None:
+        return row
+
+    from pydantic import ValidationError
+    from pymax.types.domain.message import Message
+
+    try:
+        Message.model_validate(last)
+    except ValidationError:
+        # An unsupported preview must not invalidate its chat or the login.
+        # Keep the selected key so a shadowed alias cannot become the preview.
+        return {**row, field: None}
     marked = capture(last, parent_chat=row.get("id"))
     return {**row, field: marked} if marked is not last else row
 

@@ -47,8 +47,9 @@
   border-color: transparent;
   font-weight: 650;
 }
-.thread-composer .composer-send-silent,
-.thread-composer .composer-send-schedule {
+.composer-control { position: relative; flex: none; }
+.composer-send-control { display: flex; align-items: stretch; }
+.thread-composer .composer-control-button {
   display: grid;
   place-items: center;
   flex: none;
@@ -58,6 +59,42 @@
   background: var(--control-bg);
   color: var(--accent-text);
 }
+.thread-composer .composer-control-button[aria-expanded="true"] { background: var(--selected); }
+.thread-composer .composer-send:has(+ .composer-send-options) {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.thread-composer .composer-send-options {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+.composer-actions {
+  position: absolute;
+  z-index: 5;
+  inset-block-end: calc(100% + 6px);
+  inset-inline-start: 0;
+  width: max-content;
+  max-width: min(260px, calc(100vw - 32px));
+  max-height: min(250px, 50dvh);
+  padding: 4px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.composer-send-actions { inset-inline: auto 0; }
+.composer-actions > div:empty { display: none; }
+.thread-composer .composer-actions button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  border-color: transparent;
+  text-align: start;
+}
+.composer-actions button svg { flex: none; }
+.thread-composer .composer-actions button:enabled:hover { background: var(--selected); }
 .thread-composer button:disabled { opacity: .55; cursor: default; }
 .thread-composer .composer-disclosure { padding-inline: 0; border: 0; color: var(--muted); }
 .composer-outbox { margin-bottom: 4px; }
@@ -99,7 +136,7 @@
 /* The message form stays visible. Outbox, files, recovery and reply details
    scroll together above it without shrinking their own content or losing state.
    Even a 150px draft leaves a usable details viewport on a 375×667 screen. */
-.thread-column > .thread-composer { display: flex; flex-direction: column; min-height: 0; max-height: 40%; overflow: hidden; }
+.thread-column > .thread-composer { display: flex; flex-direction: column; min-height: 0; max-height: 40%; }
 .composer-auxiliary { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .composer-auxiliary:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 .composer-inputs { display: flex; flex: none; flex-wrap: wrap; align-items: flex-end; gap: 6px; min-width: 0; }

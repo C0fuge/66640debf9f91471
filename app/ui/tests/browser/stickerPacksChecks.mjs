@@ -18,7 +18,7 @@ export async function checkStickerPacks({page,screenshotDir,chooseTopic}){
     warning:document.querySelector('.composer-warning')?.textContent??null,sends:window.actionFixture.sends().length,writes:window.actionFixture.calls().length,media:window.actionFixture.mediaCalls().length,viewer:window.actionFixture.viewerCalls().length}));
   async function files(){const control=page.locator('.composer-files .composer-disclosure');if(await control.getAttribute('aria-expanded')!=='true')await control.click();await page.locator('.composer-file-review textarea').waitFor();}
   async function closePacks(){await packPanel().getByRole('button',{name:/^(Close stickers|Закрыть стикеры)$/}).click();await packPanel().waitFor({state:'hidden'});}
-  async function openPacks(composer=false){await button(composer?'Choose from sticker packs':'Sticker packs').click();await packPanel().waitFor();}
+  async function openPacks(composer=false){if(composer)await button("Attach").click();await button(composer?'Choose from sticker packs':'Sticker packs').click();await packPanel().waitFor();}
   async function load(){await read().click();await packs().getByRole('heading',{name:'Installed <pack> 0',exact:true}).waitFor();}
   async function openFirst(){await packs().first().getByRole('button',{name:'Open sticker pack',exact:true}).click();await choices().getByRole('heading',{name:'Actual pack sticker 0',exact:true}).waitFor();}
   async function detailReady(){await choices().getByRole('heading',{name:'Actual pack sticker 0',exact:true}).waitFor();}

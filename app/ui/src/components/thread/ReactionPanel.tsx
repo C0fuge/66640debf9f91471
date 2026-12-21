@@ -12,23 +12,27 @@ function Item({ item }: { item: ReactionItem }) {
   const { t, formatNumber } = useLocale();
   return <span><bdi>{reactionKeyLabel(item.key, id => t("Custom emoji {id}", { id }))}</bdi> · {item.count === null ? t("count unknown") : formatNumber(BigInt(item.count))} · {item.mine === null ? t("your choice unknown") : item.mine ? t("your choice") : t("not your choice")}</span>;
 }
-export function ReactionSummary({ client, thread, message, plugin, disabled, select }: {
-  client: CoreClient; thread: ThreadKey; message: Message; plugin?: PluginSummary | null; disabled: boolean; select: (selection: ReactionSelection) => void;
-}) {
-  const { t } = useLocale();
+export function reactionSummaryDetails(client: CoreClient, plugin: PluginSummary | null | undefined, message: Message) {
   if (message.deleted || message.messageId.startsWith("local:") || ["sending", "failed"].includes(message.delivery ?? "")) return null;
   const cached = message.reactions;
   const cap = plugin?.capabilities;
   if (!cached && !(cap?.["reactions.set"] || cap?.["reactions.who"] || cap?.["paid.react"] || cap?.["reactions.effects"])) return null;
-  const shown = cached?.items.filter(isReactionItem).slice(0, 8) ?? [];
+  return {
+    cached,
+    shown: cached?.items.filter(isReactionItem).slice(0, 8) ?? [],
+    canOpen: typeof client.refreshMessageReactions === "function",
+  };
+}
+
+export function ReactionSummary({ cached, shown, disabled, open }: {
+  cached: NonNullable<Message["reactions"]>; shown: ReactionItem[]; disabled: boolean; open?: () => void;
+}) {
+  const { t } = useLocale();
   return <div className="reaction-summary">
-    {cached && <>
-      <span className="thread-secondary">{t("Cached reactions · partial view")}</span>
-      <ul>{shown.map(item => <li key={reactionKeyId(item.key)}><Item item={item} /></li>)}</ul>
-      {cached.items.length === 0 && <span className="thread-secondary">{t("Cached snapshot reports no ordinary entries.")}</span>}
-    </>}
-    {typeof client.refreshMessageReactions === "function" && <button type="button" disabled={disabled}
-      onClick={() => select({ thread: { ...thread, topicId: message.topicId }, message })}>{t("View/refresh reactions")}</button>}
+    <span className="thread-secondary">{t("Cached reactions · partial view")}</span>
+    <ul>{shown.map(item => <li key={reactionKeyId(item.key)}><Item item={item} /></li>)}</ul>
+    {cached.items.length === 0 && <span className="thread-secondary">{t("Cached snapshot reports no ordinary entries.")}</span>}
+    {open && <button type="button" disabled={disabled} onClick={open}>{t("View/refresh reactions")}</button>}
   </div>;
 }
 

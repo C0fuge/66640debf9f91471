@@ -70,9 +70,7 @@ tags belong to the person linked to those chats.
 | Area | Work to verify or complete from the old UI |
 |---|---|
 | Composer and message actions | Paid, business, repeating and other unrecognized Telegram queue entries stay visible when available. They need a separately verified action before editing or sending through CH. |
-| Desktop and privacy | Verify primary tray activation in the packaged app. |
-| Files and backups | Verify the full profile archive and restore workflow in the packaged Linux app. Verify the standalone AppImage produced from a passing Linux artifact. |
-| Transition | Verify backups and an offline import from the owner's actual data. Confirm the remote identities before rebinding archived conversations. Test sign-in, sync, send and notifications on both actual accounts. |
+| Transition | Rebinding archived conversations requires independent confirmation of the remote account and conversation identities. Live sends and notifications need dedicated test targets. |
 
 Keep the old app and its sessions available during the transition. A passing
 synthetic run verifies the build and its exercised workflows.
@@ -80,6 +78,16 @@ The legacy import command accepts the old SQLite database. It creates a separate
 archive with disabled accounts. The new profile archive uses its own format.
 
 ## Verified Linux checkpoint
+
+AppImage run `50823540085` verified both bundled connector environments and
+started the desktop with a disposable offline profile. Its source matched
+Verify `50817165758` for `6063433c`. An isolated package test restored indexed
+MAX cache bytes, Telegram and MAX sessions, and synthetic credentials into a
+new private profile using GNOME Secret Service. Both accounts remained disabled
+after reopening. The test used a file chooser fixture. The native GTK chooser
+and App Lock restore were exercised separately with Linux package `50805315530`.
+The same Linux package passed primary tray activation, focus restoration,
+watcher recovery and Quit in a private X11 session.
 
 Run `49921740440` passed 837 UI tests and the Python, Rust and native WebKit
 checks for source `d3821c6a`. In the isolated packaged X11 demo, opening an

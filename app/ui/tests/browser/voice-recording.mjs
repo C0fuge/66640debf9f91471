@@ -1,3 +1,4 @@
+import { chooseMessageAction } from "./messageMenu.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createServer } from "vite";
@@ -80,7 +81,7 @@ try {
   await open();
   await button(en.start).evaluate(element => element.click());
   assert.equal(await page.evaluate(() => window.voiceMedia.calls), 0);
-  await page.getByRole("button", { name:"Reply", exact:true }).click();
+  await chooseMessageAction(page, "Reply");
   await field.fill("Keep the reply draft");
 
   await page.evaluate(() => { window.voiceMedia.hold = true; });

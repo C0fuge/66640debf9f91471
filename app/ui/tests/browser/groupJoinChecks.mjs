@@ -6,7 +6,8 @@ export async function checkGroupJoin({page,screenshotDir,chooseTopic}){
  const counts=()=>page.evaluate(()=>{const calls=window.actionFixture.groupJoinCalls();return {reviews:calls.filter(c=>c==='review').length,joins:calls.filter(c=>c==='join').length,opens:calls.filter(c=>c==='open').length};});
  const busy=value=>page.waitForFunction(value=>document.querySelector('.group-join-panel')?.getAttribute('aria-busy')===String(value),value),idle=()=>busy(false);
  const back=async()=>{if(await page.locator('.back-to-chats').isVisible())await page.locator('.back-to-chats').click();};
- const open=async({pending=false}={})=>{await back();await page.locator('.chat-pane').getByRole('button',{name:/^(Join by invite link|Вступить по приглашению)$/}).click();await panel().waitFor();await busy(pending);};
+ const groupActions=()=>page.locator('.chat-pane').getByRole('button',{name:/^(Group actions|Действия с группами)$/});
+ const open=async({pending=false}={})=>{await back();await groupActions().click();await page.locator('.chat-group-options').getByRole('button',{name:/^(Join by invite link|Вступить по приглашению)$/}).click();await panel().waitFor();await busy(pending);};
  const close=async()=>{await button(/^(Close|Закрыть)$/).click();await panel().waitFor({state:'hidden'});};
  const locale=async value=>{await page.evaluate(value=>window.actionFixture.externalPreferences({locale:value}),value);await panel().getByRole('heading',{name:value==='ru'?'Вступить по приглашению':'Join by invite link'}).waitFor();};
  const input=()=>panel().getByRole('textbox',{name:/^(Private invitation link|Закрытая ссылка-приглашение)$/});

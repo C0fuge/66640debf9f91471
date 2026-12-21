@@ -1,3 +1,4 @@
+import { chooseMessageAction } from "./messageMenu.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -20,6 +21,10 @@ try {
   const composer = page.locator(".thread-composer");
   const field = composer.locator(".composer-form textarea");
   const button = name => composer.getByRole("button", { name, exact: true });
+  const options = locale => button(locale === "ru" ? "Варианты отправки" : "Send options");
+  const openOptions = async (locale = "en") => {
+    if (await options(locale).getAttribute("aria-expanded") !== "true") await options(locale).click();
+  };
   const silent = (name = "Send without sound") => button(name);
   const sent = () => page.evaluate(() => window.silentTextFixture.calls().filter(call => call.method === "enqueueText").map(call => call.params));
   const owner = { accountId: "owner", sessionId: "a".repeat(32), contextToken: "b".repeat(32) };
@@ -29,20 +34,19 @@ try {
   const open = async (id = "source") => page.locator(`.chat-row[data-chat-id="${id}"]`).click();
   async function snapshot(locale) {
     if (process.env.CH_SCREENSHOT_DIR) await mkdir(process.env.CH_SCREENSHOT_DIR, { recursive: true });
-    const quiet = composer.locator(".composer-send-silent");
-    await page.waitForFunction(() => {
-      const button = document.querySelector(".composer-send-silent");
-      return button && !button.disabled;
-    });
     for (const width of [1280, 375]) {
       await page.setViewportSize({ width, height: width === 375 ? 667 : 900 });
-      assert.equal(await quiet.evaluate(element => {
+      await openOptions(locale);
+      assert.equal(await options(locale).evaluate(element => {
         const rect = element.getBoundingClientRect(), form = element.closest("form");
         const message = form.querySelector("textarea").getBoundingClientRect();
         const send = form.querySelector(".composer-send").getBoundingClientRect();
-        const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
-        return (hit === element || element.contains(hit)) && !element.disabled && rect.width >= 38 && rect.height >= 38
-          && message.right <= rect.left && rect.right <= send.left && send.right <= innerWidth && message.width >= 130;
+        const quiet = form.querySelector(".composer-send-silent");
+        const action = quiet.getBoundingClientRect();
+        const hit = document.elementFromPoint(action.x + action.width / 2, action.y + action.height / 2);
+        return quiet.contains(hit) && !quiet.disabled && action.height >= 36 && rect.width >= 38 && rect.height >= 38
+          && message.right <= send.left && send.right <= rect.left && rect.right <= innerWidth && message.width >= 130
+          && action.left >= 0 && action.right <= innerWidth && action.top >= 0 && action.bottom <= rect.top;
       }), true);
       if (process.env.CH_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.CH_SCREENSHOT_DIR, `silent-text-${locale}-${width}.png`) });
     }
@@ -50,7 +54,11 @@ try {
 
   await page.goto(base);
   await open();
+  assert.equal(await silent().count(), 0);
+  await openOptions();
   assert.equal(await silent().isDisabled(), true);
+  await page.keyboard.press("Escape");
+  assert.equal(await options("en").evaluate(element => document.activeElement === element), true);
   await field.fill("Ordinary keyboard");
   await field.press("Enter");
   await body("");
@@ -65,9 +73,10 @@ try {
   assert.deepEqual((await sent()).at(-1), { thread, text: "Quiet bold", entities: [{ type: "bold", offset: 6, length: 4 }], silent: true });
   await page.setViewportSize({ width: 1280, height: 900 });
 
-  await page.getByRole("button", { name: "Reply", exact: true }).click();
+  await chooseMessageAction(page, "Reply");
   await field.fill("Quiet reply");
   const messages = (await sent()).length;
+  await openOptions();
   await silent().click();
   await body("");
   assert.deepEqual((await sent()).at(-1), { thread, text: "Quiet reply", replyTo: scopeReply, silent: true });
@@ -83,6 +92,7 @@ try {
   assert.equal((await sent()).length, messages + 1);
   await page.evaluate(() => window.silentTextFixture.releaseOutbox());
   await page.waitForFunction(() => !document.querySelector(".composer-send-silent").disabled);
+  await button("Attach").click();
   await button("Create poll").click();
   await page.waitForFunction(() => document.querySelector(".composer-send-silent").disabled);
   await composer.locator(".composer-poll").getByRole("button", { name: "Cancel", exact: true }).click();
@@ -96,9 +106,10 @@ try {
   await page.waitForFunction(() => !document.querySelector(".composer-send-silent").disabled);
   assert.equal((await sent()).length, messages + 1);
 
-  await page.getByRole("button", { name: "Reply", exact: true }).click();
+  await chooseMessageAction(page, "Reply");
   await field.fill("Keep reply on refusal");
   await page.evaluate(() => window.silentTextFixture.next("unsupported"));
+  await openOptions();
   await silent().click();
   await composer.getByText("Silent text is unavailable in this conversation. Your draft was kept.", { exact: true }).waitFor();
   assert.equal(await field.inputValue(), "Keep reply on refusal");
@@ -108,10 +119,12 @@ try {
 
   await field.fill("Keep reply on loss");
   await page.evaluate(() => window.silentTextFixture.next("lost"));
+  await openOptions();
   await silent().click();
   await composer.getByText("The silent send may have been accepted. Check the conversation and outbox.", { exact: true }).waitFor();
   await button("Discard draft").waitFor();
   assert.equal(await button("Send again anyway").count(), 0);
+  await openOptions();
   assert.equal(await silent().isDisabled(), true);
   assert.equal(await button("Send").isDisabled(), true);
   assert.equal(await field.inputValue(), "Keep reply on loss");
@@ -124,6 +137,7 @@ try {
   await field.fill("Held original");
   await page.waitForFunction(() => window.silentTextFixture.ownerDraft() === "Held original");
   await page.evaluate(() => window.silentTextFixture.next("hold"));
+  await openOptions();
   await silent().click();
   await page.waitForFunction(() => window.silentTextFixture.heldSend());
   await page.getByRole("button", { name: "Beta, MAX, connected", exact: true }).click();
@@ -138,7 +152,6 @@ try {
   await page.goto(new URL("?ru&ctrl", base).href);
   await open();
   await field.fill("Тихий текст");
-  await silent("Отправить без звука").waitFor();
   await snapshot("ru");
   await field.press("Enter");
   await body("Тихий текст\n");
@@ -147,6 +160,7 @@ try {
   await body("");
   assert.deepEqual(await sent(), [{ thread, text: "Тихий текст\n" }]);
   await field.fill("Отправка без звука");
+  await openOptions("ru");
   await silent("Отправить без звука").click();
   await body("");
   assert.deepEqual((await sent()).at(-1), { thread, text: "Отправка без звука", silent: true });
@@ -156,6 +170,7 @@ try {
     await page.goto(new URL("?" + flag, base).href);
     await open();
     await field.fill("Legacy ordinary");
+    assert.equal(await options("en").count(), 0);
     assert.equal(await silent().count(), 0);
     await button("Send").click();
     await body("");

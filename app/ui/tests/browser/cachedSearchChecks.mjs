@@ -1,3 +1,4 @@
+import { pressThreadAction } from "./threadActions.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { checkNamedPalettes } from "./namedPaletteChecks.mjs";
@@ -135,7 +136,7 @@ export async function checkCachedSearch({ page, screenshotDir, chooseTopic, show
   await page.evaluate(() => window.actionFixture.nextCachedOpen("hold"));
   const beforeRefreshOpen = (await opens()).length; await results().first().click();
   await page.waitForFunction(count => window.actionFixture.cachedOpenCalls().length === count + 1, beforeRefreshOpen);
-  await page.locator('.thread-header').getByRole("button", { name: "Refresh", exact: true }).click();
+  await pressThreadAction(page, "Refresh");
   await page.locator('.thread-search-target').waitFor({ state: "hidden" });
   assert.equal((await histories()).at(-1).params.window.kind, "refresh");
   assert.equal(await submit().isDisabled(), true, "Refresh leaves actual open admission occupied");

@@ -1,3 +1,4 @@
+import { pressThreadAction } from "./threadActions.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
@@ -23,7 +24,7 @@ export async function checkPreviewNavigation({page,screenshotDir,chooseTopic}){
     const element=document.querySelector(selector),name=selector==='.pinned-panel'?'Refresh pinned messages':'Search media';
     return element&&[...element.querySelectorAll('button')].some(button=>button.textContent===name&&!button.disabled);
   },source.panel);}
-  async function open(source){await button(source.name).scrollIntoViewIfNeeded();await button(source.name).click();await ready(source);
+  async function open(source){await pressThreadAction(page,source.name);await ready(source);
     if(source.read==="media")await panel(source).getByRole("button",{name:"Search media",exact:true}).click();
     await panel(source).getByText("Remote-only preview",{exact:true}).waitFor();await page.waitForFunction(selector=>{
       const element=document.querySelector(selector);return element&&[...element.querySelectorAll('button')].some(button=>button.textContent==='Open saved message'&&!button.disabled);
@@ -98,7 +99,7 @@ export async function checkPreviewNavigation({page,screenshotDir,chooseTopic}){
     // The shared actual-open slot belongs to SelectedThread, not either modal.
     await open(sources[0]);await page.evaluate(()=>window.actionFixture.nextCachedOpen("hold"));const heldBefore=(await calls()).length;
     await openButtons(sources[0]).first().click();await page.waitForFunction(count=>window.actionFixture.cachedOpenCalls().length===count+1,heldBefore);
-    await close(sources[0]);await button(sources[1].name).click();await ready(sources[1]);
+    await close(sources[0]);await pressThreadAction(page,sources[1].name);await ready(sources[1]);
     await panel(sources[1]).getByRole("button",{name:"Search media",exact:true}).click();await panel(sources[1]).getByText("Remote-only preview",{exact:true}).waitFor();
     assert.equal(await openButtons(sources[1]).first().isDisabled(),true);assert.equal((await calls()).length,heldBefore+1);
     await page.evaluate(()=>window.actionFixture.releaseCachedOpen());await page.waitForFunction(()=>[...document.querySelectorAll('.shared-media-panel button')].some(button=>button.textContent==='Open saved message'&&!button.disabled));
@@ -109,7 +110,7 @@ export async function checkPreviewNavigation({page,screenshotDir,chooseTopic}){
       await open(source);await page.evaluate(read=>read==="pinned"?window.actionFixture.nextPinned("hold"):window.actionFixture.nextMedia("hold"),source.read);
       const count=await reads(source);await panel(source).getByRole("button",{name:source.refresh,exact:true}).click();
       await page.waitForFunction(({read,count})=>(read==="pinned"?window.actionFixture.pinnedCalls().length:window.actionFixture.mediaCalls().length)===count+1,{read:source.read,count});
-      await close(source);await button(source.name).click();
+      await close(source);await pressThreadAction(page,source.name);
       assert.equal(await panel(source).getByRole("button",{name:source.refresh,exact:true}).isDisabled(),true);assert.equal(await reads(source),count+1);
       await page.evaluate(read=>read==="pinned"?window.actionFixture.releasePinned():window.actionFixture.releaseMedia(),source.read);
       await ready(source);assert.equal(await panel(source).getByRole("listitem").count(),0,"old page cannot refill reopened modal");
@@ -121,9 +122,9 @@ export async function checkPreviewNavigation({page,screenshotDir,chooseTopic}){
       await open(sources[0]);await openButtons(sources[0]).first().click();await target(sources[0],"forum-remote");
       await open(sources[0]);await page.evaluate(()=>window.actionFixture.nextCachedOpen("hold"));const count=(await calls()).length;
       await openButtons(sources[0]).last().click();await page.waitForFunction(count=>window.actionFixture.cachedOpenCalls().length===count+1,count);await close(sources[0]);
-      const control=intent==="Refresh"?page.locator('.thread-header').getByRole("button",{name:intent,exact:true}):button(intent);
-      await control.scrollIntoViewIfNeeded();await control.click();await page.locator('.thread-search-target').waitFor({state:"hidden"});
-      await page.evaluate(()=>window.actionFixture.releaseCachedOpen());await button("Pinned messages").click();await ready(sources[0]);
+      if(intent==="Refresh")await pressThreadAction(page,intent);
+      else await button(intent).click();await page.locator('.thread-search-target').waitFor({state:"hidden"});
+      await page.evaluate(()=>window.actionFixture.releaseCachedOpen());await pressThreadAction(page,"Pinned messages");await ready(sources[0]);
       await page.waitForFunction(()=>[...document.querySelectorAll('.pinned-panel button')].some(button=>button.textContent==='Open saved message'&&!button.disabled));
       assert.equal(await page.locator('.thread-search-target').count(),0,`late open cannot overwrite ${intent}`);await close(sources[0]);
     }
@@ -134,16 +135,16 @@ export async function checkPreviewNavigation({page,screenshotDir,chooseTopic}){
     assert.equal(await panel(sources[1]).getByText("This message is not saved here.",{exact:true}).count(),0);assert.equal(await openButtons(sources[1]).count(),0);
     assert.equal(await page.locator('.thread-search-target').count(),0);await close(sources[1]);
     // Malformed and expired proof are distinct from successful empty results.
-    await page.evaluate(()=>window.actionFixture.nextPreviewProof("malformed"));await button("Pinned messages").click();
+    await page.evaluate(()=>window.actionFixture.nextPreviewProof("malformed"));await pressThreadAction(page,"Pinned messages");
     await panel(sources[0]).getByText(/Refresh pinned messages before loading more/).waitFor();assert.equal(await openButtons(sources[0]).count(),0);
     await page.evaluate(()=>window.actionFixture.nextPreviewProof("expired"));await refresh(sources[0]);await openButtons(sources[0]).first().click();
     await panel(sources[0]).getByText("This saved-message link expired or changed. Refresh previews.",{exact:true}).waitFor();
     assert.equal(await openButtons(sources[0]).first().isDisabled(),true);await close(sources[0]);
     // Actual pending/rejected watch does not issue a preview request or open.
-    const watched=await reads(sources[0]);await page.evaluate(()=>window.actionFixture.subscriptionMode("hold"));await button("Pinned messages").click();
+    const watched=await reads(sources[0]);await page.evaluate(()=>window.actionFixture.subscriptionMode("hold"));await pressThreadAction(page,"Pinned messages");
     await panel(sources[0]).getByText("Watching account changes…",{exact:true}).waitFor();assert.equal(await reads(sources[0]),watched);await close(sources[0]);
     await page.evaluate(()=>window.actionFixture.releaseSubscriptions());assert.equal(await reads(sources[0]),watched);
-    await page.evaluate(()=>window.actionFixture.subscriptionMode("error"));await button("Pinned messages").click();
+    await page.evaluate(()=>window.actionFixture.subscriptionMode("error"));await pressThreadAction(page,"Pinned messages");
     await panel(sources[0]).getByText("Could not watch account changes. Close and reopen pinned messages.",{exact:true}).waitFor();
     assert.equal(await reads(sources[0]),watched);assert.equal(await openButtons(sources[0]).count(),0);await close(sources[0]);await page.evaluate(()=>window.actionFixture.subscriptionMode("normal"));
     // Cross-account late response never replaces the other account's real page.
@@ -164,8 +165,7 @@ export async function checkPreviewNavigation({page,screenshotDir,chooseTopic}){
     // Both short RU modals have a genuinely reachable keyboard Open control.
     await page.evaluate(()=>window.actionFixture.externalPreferences({locale:"ru"}));await page.setViewportSize({width:375,height:667});
     for(const source of sources){
-      await button(source.read==="pinned"?"Закреплённые сообщения":"Общие вложения").scrollIntoViewIfNeeded();
-      await button(source.read==="pinned"?"Закреплённые сообщения":"Общие вложения").click();
+      await pressThreadAction(page,source.read==="pinned"?"Закреплённые сообщения":"Общие вложения");
       if(source.read==="media"){const search=panel(source).getByRole("button",{name:"Найти вложения",exact:true});await search.click();}
       const control=panel(source).getByRole("button",{name:"Открыть сохранённое сообщение",exact:true}).first();await control.waitFor();
       await page.waitForFunction(selector=>{const element=document.querySelector(selector);return element&&[...element.querySelectorAll('button')].some(button=>button.textContent==='Открыть сохранённое сообщение'&&!button.disabled);},source.panel);
@@ -176,7 +176,7 @@ export async function checkPreviewNavigation({page,screenshotDir,chooseTopic}){
       const beforeKeyboardOpen=(await calls()).length;await page.keyboard.press("Enter");
       await page.waitForFunction(count=>window.actionFixture.cachedOpenCalls().length===count+1,beforeKeyboardOpen);
       await panel(source).waitFor({state:"hidden"});
-      assert.ok(await page.locator('.thread-stage').evaluate(element=>element.clientHeight)>=80,"real saved-message navigation retains a nonzero History viewport beside wrapped RU tools and expanded files");
+      assert.ok(await page.locator('.thread-stage').evaluate(element=>element.clientHeight)>=80,"real saved-message navigation retains a nonzero History viewport with the compact RU header and expanded files");
       await target(source,"forum-remote");
       await button("К последним сохранённым сообщениям").click();await page.locator('.thread-search-target').waitFor({state:"hidden"});
     }

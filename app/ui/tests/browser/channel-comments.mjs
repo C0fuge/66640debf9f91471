@@ -1,3 +1,4 @@
+import { clickVisibleMessageAction } from "./visibleSender.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -136,14 +137,14 @@ try {
 
   await chat("group");
   assert.equal(await page.locator(".thread-comments").count(), 0);
-  await button("Check replies").first().click();
+  await clickVisibleMessageAction(page, "Check replies");
   await dialog.getByRole("heading", { name: "Reply preview" }).waitFor();
   assert.equal(await field.count(), 0);
   await dialog.getByRole("button", { name: "Close replies", exact: true }).click();
   await button("Beta, MAX, connected").click();
   await chat("max-channel");
   assert.equal(await page.locator(".thread-comments").count(), 0);
-  await button("Check replies").first().click();
+  await clickVisibleMessageAction(page, "Check replies");
   await dialog.getByRole("heading", { name: "Reply preview" }).waitFor();
   assert.equal(await field.count(), 0);
 

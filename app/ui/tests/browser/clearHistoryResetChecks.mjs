@@ -1,3 +1,4 @@
+import { pressThreadAction } from "./threadActions.mjs";
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 
@@ -20,7 +21,7 @@ export async function checkClearHistoryReset({page,screenshotDir,chooseTopic}){
   assert.equal(await pane().locator('.preview').filter({hasText:/Synthetic reset generation/}).count(),0,'old inbox/folder preview text never restores');
  }
  async function settleFailed(){await page.evaluate(()=>window.actionFixture.resetFixtureRelease());await thread().getByText('History unavailable',{exact:true}).waitFor();await absent();}
- async function pins(){await button('Pinned messages').click();await page.locator('.pinned-panel').getByRole('button',{name:'Open saved message',exact:true}).waitFor();await page.waitForFunction(()=>[...document.querySelectorAll('.pinned-panel button')].some(element=>element.textContent==='Open saved message'&&!element.disabled));}
+ async function pins(){await pressThreadAction(page,'Pinned messages');await page.locator('.pinned-panel').getByRole('button',{name:'Open saved message',exact:true}).waitFor();await page.waitForFunction(()=>[...document.querySelectorAll('.pinned-panel button')].some(element=>element.textContent==='Open saved message'&&!element.disabled));}
  async function openSaved(){await page.locator('.pinned-panel').getByRole('button',{name:'Open saved message',exact:true}).click();}
  let phase='initial reset projections',failed=false;
  async function diagnose(){

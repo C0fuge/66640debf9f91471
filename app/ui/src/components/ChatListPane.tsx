@@ -12,7 +12,7 @@ import type { PrepareCreationNavigation } from "./groups/groupCreate";
 import { GroupCreatePanel } from "./groups/GroupCreatePanel";
 import { useLocale, type Locale } from "../i18n";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Archive, AtSign, ChevronRight, Heart, MessageCircle, MoreHorizontal, Pin, Search, VolumeX, X } from "lucide-react";
+import { Archive, AtSign, ChevronRight, Heart, MessageCircle, MoreHorizontal, Pin, Plus, Search, VolumeX, X } from "lucide-react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ChatListPaneProps, ChatSummary, CoreChange, PluginSummary, AccountSummary, MediaAccess, Inventory } from "../core";
 import { useSnapshot } from "./useSnapshot";
@@ -126,8 +126,15 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
   const namedActivity = !streamerMode && account?.accountId === accountId && account.pluginId === "telegram" && plugin?.pluginId === "telegram";
   const activities = useChatActivities();
   const rowHeight = useChatAppearance().compactChatList ? 60 : 78;
-  const [joinOpen,setJoinOpen]=useState(false),joinOpener=useRef<HTMLButtonElement|null>(null);
-  const [creationOpen,setCreationOpen]=useState(false),creationOpener=useRef<HTMLButtonElement|null>(null);
+  const [groupAction, setGroupAction] = useState<"create" | "join" | null>(null);
+  const [groupActionsOpen, setGroupActionsOpen] = useState(false);
+  const groupActionsButton = useRef<HTMLButtonElement>(null);
+  function openGroupAction(action: "create" | "join") {
+    groupActionsButton.current?.focus();
+    setGroupActionsOpen(false);
+    setGroupAction(action);
+  }
+  const closeGroupAction = () => setGroupAction(null);
   const [rulesOpen,setRulesOpen]=useState(false),rulesOpener=useRef<HTMLButtonElement|null>(null);
   const [manualOpen,setManualOpen]=useState(false),manualOpener=useRef<HTMLButtonElement|null>(null);
   const [menu, setMenu] = useState<string | null>(null);
@@ -333,9 +340,25 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
 
   return <section className="chat-pane" aria-label={t("Chats")}>
     <header className="chats-heading">
-      <h1>{t("Chats")}</h1>
-      {account&&plugin&&prepareOpenThread&&<button className="group-join-entry" type="button" aria-haspopup="dialog" onClick={event=>{joinOpener.current=event.currentTarget;setJoinOpen(true);}}>{t("Join by invite link")}</button>}
-      {account&&plugin&&prepareOpenThread&&<button className="group-create-entry" type="button" aria-haspopup="dialog" onClick={event=>{creationOpener.current=event.currentTarget;setCreationOpen(true);}}>{t("New group")}</button>}
+      <div className="chats-title-row">
+        <h1>{t("Chats")}</h1>
+        {account && plugin && prepareOpenThread && <div className="chat-group-actions"
+          onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setGroupActionsOpen(false); }}
+          onKeyDown={event => {
+            if (event.key !== "Escape" || !groupActionsOpen) return;
+            event.stopPropagation();
+            setGroupActionsOpen(false);
+            groupActionsButton.current?.focus();
+          }}>
+          <button type="button" className="chat-group-toggle" ref={groupActionsButton}
+            aria-label={t("Group actions")} title={t("Group actions")} aria-expanded={groupActionsOpen}
+            onClick={() => setGroupActionsOpen(open => !open)}><Plus size={19} aria-hidden="true" /></button>
+          {groupActionsOpen && <div className="chat-group-options">
+            <button type="button" aria-haspopup="dialog" onClick={() => openGroupAction("create")}>{t("New group")}</button>
+            <button type="button" aria-haspopup="dialog" onClick={() => openGroupAction("join")}>{t("Join by invite link")}</button>
+          </div>}
+        </div>}
+      </div>
       <div className="account-caption"><span>{accountName || accountId}</span>{platformName && platformName !== accountName && <span className="platform-name">{platformName}</span>}</div>
       <div className="chat-search">
         <Search size={16} aria-hidden="true" />
@@ -498,8 +521,8 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
     {inLocalFolder && local.chats.more && !local.chats.pageError && <div className="folder-cache-controls local-folder-pages">
       <button type="button" disabled={local.chats.busy} onClick={() => void local.chats.loadMore()}>{t("Load more chats")}</button>
     </div>}
-    {joinOpen&&account&&plugin&&prepareOpenThread&&<GroupJoinPanel key={account.accountId} client={client} account={account} plugin={plugin} prepareOpenThread={prepareOpenThread} close={()=>{setJoinOpen(false);joinOpener.current?.focus();}}/>}
-    {creationOpen&&account&&plugin&&prepareOpenThread&&<GroupCreatePanel client={client} account={account} plugin={plugin} prepareOpenThread={prepareOpenThread} close={()=>{setCreationOpen(false);creationOpener.current?.focus();}}/>}
+    {groupAction === "join" && account && plugin && prepareOpenThread && <GroupJoinPanel key={account.accountId} client={client} account={account} plugin={plugin} prepareOpenThread={prepareOpenThread} close={closeGroupAction} />}
+    {groupAction === "create" && account && plugin && prepareOpenThread && <GroupCreatePanel client={client} account={account} plugin={plugin} prepareOpenThread={prepareOpenThread} close={closeGroupAction} />}
     {rulesOpen&&account&&plugin&&<FolderRulesPanel client={client} account={account} candidates={folders.state.cacheStale?[]:definitions} available={canEditRules} close={()=>{setRulesOpen(false);rulesOpener.current?.focus();}}/>}
     {manualOpen&&account&&plugin&&<ManualFoldersPanel client={client} account={account} plugin={plugin} close={()=>{setManualOpen(false);manualOpener.current?.focus();}}/>}
     {target && targetOrigin?.plugin && targetOrigin.account && !error && <ChatFlagsPanel key={threadId(target.thread)} client={client} row={target}

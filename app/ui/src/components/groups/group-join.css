@@ -7,5 +7,4 @@
 .group-join-review dd { margin:4px 0 12px; }
 .group-join-review dt { color:var(--muted); }
 .group-join-review .group-new-intent { display:flex; gap:8px; align-items:flex-start; min-height:44px; }
-.group-join-entry { min-height:44px; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
 @media (max-width:600px) { .group-join-review button { display:block; width:100%; max-width:100%; margin-right:0; } }

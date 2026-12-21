@@ -45,7 +45,7 @@ export async function checkFeatureContrast({ page, setPreferences, getPreference
         assert.ok(contrast(text.fill, text.after) >= 4.5, `${theme}/${direction}: visible ::after label follows actual bubble fill`);
         const concealed = bubble.locator(".thread-attachment-reveal").first();
         await concealed.waitFor({ state: "visible" });
-        const action = bubble.locator(".thread-message-actions button:enabled").first();
+        const action = bubble.locator(".thread-action-trigger:enabled").first();
         await action.waitFor({ state: "visible" });
         // Include the native summary control and both formerly raw-accent
         // selectors. A keyboard event establishes :focus-visible modality;

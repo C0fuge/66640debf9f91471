@@ -3,8 +3,8 @@ import type { ChatSummary, CoreClient } from "../core";
 import { useLocale } from "../i18n";
 import { AccountDialog } from "./accounts/AccountDialog";
 
-export function ChatExportButton({client, row, available, className}: {
-  client:CoreClient; row:ChatSummary; available:boolean; className?:string;
+export function ChatExportButton({client, row, available}: {
+  client:CoreClient; row:ChatSummary; available:boolean;
 }) {
   const { t } = useLocale();
   const opener = useRef<HTMLButtonElement>(null);
@@ -18,7 +18,7 @@ export function ChatExportButton({client, row, available, className}: {
   }, [open]);
   if (!available || !client.exportChat || row.thread.chatId.startsWith("local:")) return null;
   return <>
-    <button ref={opener} type="button" className={className} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+    <button ref={opener} type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
       {t(row.thread.topicId === null ? "Export chat" : "Export topic")}
     </button>
     {open && <ChatExportDialog client={client} row={row} close={() => {
@@ -28,7 +28,7 @@ export function ChatExportButton({client, row, available, className}: {
   </>;
 }
 
-function ChatExportDialog({client, row, close}: {client:CoreClient; row:ChatSummary; close:()=>void}) {
+export function ChatExportDialog({client, row, close}: {client:CoreClient; row:ChatSummary; close:()=>void}) {
   const {t, formatNumber} = useLocale();
   const [format, setFormat] = useState<"html"|"json">("html");
   const [status, setStatus] = useState<"saving"|"cancelled"|"failed"|"unknown"|{count:number}|null>(null);

@@ -1,3 +1,4 @@
+import { chooseMessageAction } from "./messageMenu.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -92,7 +93,7 @@ try {
 
   await page.goto(new URL("?import&videoNote&fixtureEncoder", base).href);
   await open();
-  await page.getByRole("button", { name:"Reply", exact:true }).click();
+  await chooseMessageAction(page, "Reply");
   await control(english.start).evaluate(button => button.click());
   assert.deepEqual(await page.evaluate(() => window.videoNoteMedia.inputs), []);
   await control(english.start).click();

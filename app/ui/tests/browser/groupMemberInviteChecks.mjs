@@ -1,3 +1,4 @@
+import { pressThreadAction } from "./threadActions.mjs";
 import assert from "node:assert/strict";
 import {join} from "node:path";
 
@@ -10,7 +11,7 @@ export async function checkGroupMemberInvite({page,screenshotDir,chooseTopic}){
   async function files(){const disclosure=page.locator('.composer-files .composer-disclosure');if(await disclosure.count()&&await disclosure.getAttribute('aria-expanded')!=='true')await disclosure.click();await page.getByRole('textbox',{name:'File caption',exact:true}).waitFor();}
   async function back(){if(await page.locator('.hub').getAttribute('data-thread-open')==='true'&&await page.locator('.back-to-chats').isVisible())await page.locator('.back-to-chats').click();}
   async function restoreAlpha(){await back();await page.locator('.chat-pane .chat-row').filter({hasText:'Alpha chat'}).click();await chooseTopic('Alpha Remote <topic>');await settled();await files();}
-  async function open({readable=true}={}){await page.locator('.thread-header').getByRole('button',{name:'Members',exact:true}).click();await panel().waitFor();if(readable)await page.waitForFunction(()=>[...document.querySelectorAll('.group-member-invite-panel button')].some(element=>element.textContent==='Choose contact'&&!element.disabled));}
+  async function open({readable=true}={}){await pressThreadAction(page,'Members');await panel().waitFor();if(readable)await page.waitForFunction(()=>[...document.querySelectorAll('.group-member-invite-panel button')].some(element=>element.textContent==='Choose contact'&&!element.disabled));}
   async function close(){await button('Close members',panel()).click();await panel().waitFor({state:'hidden'});}
   async function choose(){const before=await counts();await button('Choose contact').click();await idle();assert.deepEqual(await counts(),{...before,choices:before.choices+1});assert.equal(await action().getByRole('radio').count(),2);assert.equal(await action().getByRole('radio',{checked:true}).count(),0,'no automatic first or retained selection');assert.equal(await button('Check').isDisabled(),true);}
   async function check(){await action().getByRole('radio').nth(1).check();await button('Check').click();await idle();await button('Review addition').click();await review().waitFor();}

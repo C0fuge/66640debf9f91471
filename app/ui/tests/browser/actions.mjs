@@ -1,3 +1,6 @@
+import { pressThreadAction, threadAction } from "./threadActions.mjs";
+import { checkThreadHeader } from "./threadHeaderChecks.mjs";
+import { chooseMessageAction, messageItem, messageMenu, messageTrigger } from "./messageMenu.mjs";
 import { checkAccountSignOut } from "./accountSignOutChecks.mjs";
 import { checkConversationRead } from "./conversationReadChecks.mjs";
 import { checkSavedGifs } from "./savedGifsChecks.mjs";
@@ -64,11 +67,37 @@ try {
   const incoming = () => page.getByRole("article", { name: "Fixture sender", exact: true });
   const calls = () => page.evaluate(() => window.actionFixture.calls());
   await page.getByRole("button").filter({ hasText: "Alpha chat" }).click();
+  await checkThreadHeader({ page, screenshotDir });
   const composer = page.getByRole("textbox", { name: "Message", exact: true });
   await composer.fill("Alpha draft stays");
   const leftEdges = await page.locator(".thread-bubble").evaluateAll(bubbles => bubbles.map(bubble => bubble.getBoundingClientRect().left));
   assert.equal(new Set(leftEdges.map(left => Math.round(left))).size, 1, "incoming and outgoing messages stay left aligned");
-  await outgoing().getByRole("button", { name: "Edit", exact: true }).click();
+  const messageActions = messageTrigger(outgoing());
+  const body = outgoing().locator(".thread-message-body");
+  assert.equal(await outgoing().getByRole("button", { name: /^(Reply|Edit|Delete|Pin)$/ }).count(), 0);
+  await messageActions.press("ArrowUp");
+  assert.equal(await messageItem(page, "Delete").evaluate(el => el === document.activeElement), true);
+  await page.keyboard.press("Home");
+  assert.equal(await messageItem(page, "Reply").evaluate(el => el === document.activeElement), true);
+  await page.keyboard.press("Escape");
+  assert.equal(await messageActions.evaluate(el => el === document.activeElement), true);
+  await messageActions.press("Shift+F10");
+  await messageMenu(page).waitFor({ state: "visible" });
+  await page.keyboard.press("Tab");
+  await messageMenu(page).waitFor({ state: "detached" });
+  await messageActions.click();
+  await messageActions.click();
+  await messageMenu(page).waitFor({ state: "detached" });
+  await body.click({ button: "right" });
+  await messageMenu(page).waitFor({ state: "visible" });
+  await composer.click();
+  await messageMenu(page).waitFor({ state: "detached" });
+  await body.click({ button: "right" });
+  if (screenshotDir) {
+    await mkdir(screenshotDir, { recursive: true });
+    await page.screenshot({ path: join(screenshotDir, "message-context-menu.png") });
+  }
+  await messageItem(page, "Edit").click();
   await page.getByRole("textbox", { name: "Message text", exact: true }).fill("Alpha replacement 😀");
   if (screenshotDir) {
     await mkdir(screenshotDir, { recursive: true });
@@ -80,31 +109,35 @@ try {
   assert.equal(await composer.inputValue(), "Alpha draft stays");
   assert.deepEqual((await calls())[0], { method: "editText", params: { thread: { accountId: "Alpha", chatId: "chat", topicId: null }, messageId: "outgoing", text: "Alpha replacement 😀", entities: [] } });
 
-  await outgoing().getByRole("button", { name: "Pin", exact: true }).click();
+  await chooseMessageAction(page, "Pin", outgoing());
   await page.getByLabel("Pin silently", { exact: true }).check();
   await dialog.getByRole("button", { name: "Pin message", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
-  await outgoing().getByRole("button", { name: "Unpin", exact: true }).click();
+  await chooseMessageAction(page, "Unpin", outgoing());
   await dialog.getByRole("button", { name: "Unpin message", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
   assert.equal((await calls())[1].params.silent, true);
   assert.equal((await calls())[2].method, "unpinMessage");
 
   const provisional = page.getByRole("article", { name: "You", exact: true }).filter({ hasText: "Provisional" });
-  assert.equal(await provisional.getByRole("button", { name: "Edit", exact: true }).isDisabled(), true);
-  assert.equal(await provisional.getByRole("button", { name: "Delete", exact: true }).isDisabled(), true);
-  assert.equal(await incoming().getByRole("button", { name: "Edit", exact: true }).count(), 0);
-  await incoming().getByRole("button", { name: "Delete", exact: true }).click();
+  await messageTrigger(provisional).click();
+  assert.equal(await messageItem(page, "Edit").isDisabled(), true);
+  assert.equal(await messageItem(page, "Delete").isDisabled(), true);
+  await page.keyboard.press("Escape");
+  await messageTrigger(incoming()).click();
+  assert.equal(await messageItem(page, "Edit").count(), 0);
+  await page.keyboard.press("Escape");
+  await chooseMessageAction(page, "Delete", incoming());
   assert.equal(await page.getByLabel("Only me", { exact: true }).count(), 0);
   assert.equal(await dialog.getByRole("button", { name: "Delete message", exact: true }).isDisabled(), true);
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
-  assert.equal(await incoming().getByRole("button", { name: "Delete", exact: true }).evaluate(el => el === document.activeElement), true);
+  assert.equal(await messageTrigger(incoming()).evaluate(el => el === document.activeElement), true);
 
   // A pending Alpha mutation survives a programmatic account switch; its late
   // completion cannot close Beta's dialog or overwrite either composer draft.
   await page.evaluate(() => window.actionFixture.next("hold"));
-  await outgoing().getByRole("button", { name: "Pin", exact: true }).click();
+  await chooseMessageAction(page, "Pin", outgoing());
   await dialog.getByRole("button", { name: "Pin message", exact: true }).click();
   await page.waitForFunction(() => window.actionFixture.calls().length === 4);
   assert.equal(await dialog.getByRole("button", { name: "Applying…", exact: true }).isDisabled(), true);
@@ -113,7 +146,7 @@ try {
   await page.getByRole("button").filter({ hasText: "Beta chat" }).click();
   await composer.fill("Beta draft stays");
   const betaOutgoing = page.getByRole("article", { name: "You", exact: true }).filter({ hasText: "Beta original" });
-  await betaOutgoing.getByRole("button", { name: "Edit", exact: true }).click();
+  await chooseMessageAction(page, "Edit", betaOutgoing);
   await page.evaluate(() => window.actionFixture.release());
   assert.equal(await dialog.isVisible(), true);
   assert.equal(await page.getByRole("textbox", { name: "Message text", exact: true }).inputValue(), "Beta original 😀");
@@ -124,18 +157,18 @@ try {
   assert.equal(await composer.inputValue(), "Alpha draft stays");
 
   await page.evaluate(() => { window.actionFixture.capability("delete.for_me", true); window.actionFixture.next("unknown"); });
-  await incoming().getByRole("button", { name: "Delete", exact: true }).click();
+  await chooseMessageAction(page, "Delete", incoming());
   await page.getByLabel("Only me", { exact: true }).check();
   await dialog.getByRole("button", { name: "Delete message", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
   await page.getByText(/The action may have completed/).waitFor();
   assert.equal((await page.locator("body").textContent()).includes("sensitive fixture"), false);
   assert.deepEqual((await calls())[4], { method: "deleteMessages", params: { thread: { accountId: "Alpha", chatId: "chat", topicId: "topic-1" }, messageIds: ["incoming"], revoke: false } });
-  assert.equal(await outgoing().getByRole("button", { name: "Edit", exact: true }).isDisabled(), true);
+  assert.equal(await messageTrigger(outgoing()).isDisabled(), true);
   await page.evaluate(() => window.actionFixture.historyAvailable(false));
   await button("Reload before another action").click();
   await page.getByText("The connection is unavailable.", { exact: true }).waitFor();
-  assert.equal(await outgoing().getByRole("button", { name: "Edit", exact: true }).isDisabled(), true);
+  assert.equal(await messageTrigger(outgoing()).isDisabled(), true);
   await page.evaluate(() => window.actionFixture.historyAvailable(true));
   await button("Reload before another action").click();
   await page.getByText("History reloaded. Review the message before choosing another action.", { exact: true }).waitFor();
@@ -143,8 +176,9 @@ try {
   assert.equal((await calls()).length, 5, "reload must not replay the deletion");
   assert.equal(await composer.inputValue(), "Alpha draft stays");
   await page.evaluate(() => window.actionFixture.capability("send.entities", false));
-  await page.waitForFunction(() => [...document.querySelectorAll('.thread-message-actions button')].every(el => el.textContent !== "Edit"));
-  await outgoing().getByRole("button", {name:"Reply",exact:true}).click();
+  await messageTrigger(outgoing()).click();
+  assert.equal(await messageItem(page, "Edit").count(), 0);
+  await messageItem(page, "Reply").click();
   await page.getByLabel("Selected reply", {exact:true}).waitFor();
   assert.equal(await composer.inputValue(),"Alpha draft stays");
   await composer.focus();
@@ -152,10 +186,10 @@ try {
   await page.getByLabel("Selected reply", {exact:true}).waitFor({state:"hidden"});
   assert.equal(await composer.inputValue(),"Alpha draft stays");
   assert.equal(await composer.evaluate(element => element === document.activeElement), true);
-  await outgoing().getByRole("button", {name:"Reply",exact:true}).click();
+  await chooseMessageAction(page, "Reply", outgoing());
   await button("Remove reply").click();
   assert.equal(await composer.inputValue(),"Alpha draft stays");
-  await outgoing().getByRole("button", {name:"Reply",exact:true}).click();
+  await chooseMessageAction(page, "Reply", outgoing());
   await composer.fill("Reply body <safe> 😀");
   if(screenshotDir)await page.screenshot({path:join(screenshotDir,"message-reply-selected.png"),fullPage:true});
   await page.setViewportSize({width:390,height:844});
@@ -171,7 +205,7 @@ try {
   const sent=await page.evaluate(()=>window.actionFixture.sends());
   assert.equal(sent.length,1);assert.equal(sent[0].params.replyTo.messageId,"outgoing");
   assert.equal("preview" in sent[0].params.replyTo,false);
-  await outgoing().getByRole("button", {name:"Reply",exact:true}).click();
+  await chooseMessageAction(page, "Reply", outgoing());
   await composer.fill("Uncertain reply stays");
   await page.evaluate(()=>window.actionFixture.next("unknown"));
   await button("Send").click();
@@ -185,10 +219,10 @@ try {
   const pins = () => page.getByRole("dialog", {name:"Pinned messages",exact:true});
   const pinCalls = () => page.evaluate(()=>window.actionFixture.pinnedCalls());
   const firstPin = account => `${account} pinned <script> & literal 😀`;
-  const pinHeader = () => button("Pinned messages");
+  const pinHeader = () => threadAction(page, "Pinned messages");
   assert.equal(await pinHeader().count(),0,"a missing capability hides the collection");
   await page.evaluate(()=>window.actionFixture.capability("pins.list",true));
-  await pinHeader().click();
+  await pressThreadAction(page,"Pinned messages");
   await pins().getByText(firstPin("Alpha"),{exact:true}).waitFor();
   assert.deepEqual((await pinCalls())[0],{method:"listPinnedMessages",params:{thread:{accountId:"Alpha",chatId:"chat",topicId:null},limit:32,cursor:null}});
   assert.equal(await pins().locator("script").count(),0);
@@ -223,7 +257,7 @@ try {
   await page.evaluate(()=>document.querySelector('[aria-label="Beta, Fixture, connected"]').click());
   await pins().waitFor({state:"hidden"});
   await page.getByRole("button").filter({hasText:"Beta chat"}).click();
-  await pinHeader().click();
+  await pressThreadAction(page,"Pinned messages");
   await pins().getByText(firstPin("Beta"),{exact:true}).waitFor();
   await page.evaluate(()=>window.actionFixture.releasePinned());
   assert.equal(await pins().getByText(firstPin("Alpha"),{exact:true}).count(),0);
@@ -253,7 +287,7 @@ try {
   assert.equal(await pinHeader().count(),0);
 
   await page.evaluate(()=>{window.actionFixture.capability("pins.list",true);window.actionFixture.nextPinned("foreign");});
-  await pinHeader().click();
+  await pressThreadAction(page,"Pinned messages");
   await pins().getByText(/Refresh pinned messages before loading more/).waitFor();
   assert.equal(await pins().getByText("No pinned messages were returned.",{exact:true}).count(),0);
   await page.evaluate(()=>window.actionFixture.nextPinned("empty"));
@@ -264,7 +298,7 @@ try {
   const secretName="secret <spoiler>.txt";
   const revealPin=()=>pins().getByRole("button",{name:"Reveal attachment details",exact:true});
   await page.evaluate(name=>window.actionFixture.pinnedAttachment("Beta",name,true),secretName);
-  await pinHeader().click();
+  await pressThreadAction(page,"Pinned messages");
   await revealPin().waitFor();
   assert.equal(await pins().getByText(secretName,{exact:true}).count(),0,"spoiler filenames are absent until explicit reveal");
   assert.equal(await pins().getByText(firstPin("Beta"),{exact:true}).count(),1,"ordinary captions remain readable");
@@ -289,7 +323,7 @@ try {
   assert.equal(await pins().getByText(secretName,{exact:true}).count(),0,"restoring spoiler status hides previously revealed details");
   await revealPin().click();
   await pins().getByRole("button",{name:"Close panel",exact:true}).click();
-  await pinHeader().click();
+  await pressThreadAction(page,"Pinned messages");
   await revealPin().waitFor();
   assert.equal(await pins().getByText(secretName,{exact:true}).count(),0,"closing and reopening does not retain a reveal");
   await revealPin().click();
@@ -314,7 +348,9 @@ try {
   const profileCalls = () => page.evaluate(()=>window.actionFixture.profileCalls());
   const profileName = (account,kind) => account+" "+kind+" <profile>";
   assert.equal(await ownProfile().count(),0);
-  assert.equal(await page.getByRole("button",{name:"View user profile",exact:true}).count(),0);
+  await messageTrigger(outgoing()).click();
+  assert.equal(await messageItem(page, "View user profile").count(), 0);
+  await page.keyboard.press("Escape");
   await page.evaluate(()=>{window.actionFixture.capability("profile",true);window.actionFixture.capability("contacts.info",true);});
   await ownProfile().click();
   await profile().getByRole("heading",{name:profileName("Alpha","owner"),exact:true}).waitFor();
@@ -363,9 +399,11 @@ try {
   await profile().getByRole("button",{name:"Close profile",exact:true}).click();
   assert.equal(await composer.inputValue(),"Beta draft stays");
 
-  assert.equal(await page.getByRole("article").filter({hasText:"Provisional"}).getByRole("button",{name:"View user profile",exact:true}).count(),0);
+  await messageTrigger(page.getByRole("article").filter({ hasText: "Provisional" })).click();
+  assert.equal(await messageItem(page, "View user profile").count(), 0);
+  await page.keyboard.press("Escape");
   // Whole-chat History can select an actual topic message without supplying its sender ID.
-  await incoming().getByRole("button",{name:"View user profile",exact:true}).click();
+  await chooseMessageAction(page, "View user profile", incoming());
   await profile().getByRole("heading",{name:profileName("Beta","sender"),exact:true}).waitFor();
   const senderRequest=(await profileCalls()).at(-1);
   assert.deepEqual(senderRequest,{method:"getSenderProfile",params:{thread:{accountId:"Beta",chatId:"chat",topicId:null},
@@ -395,7 +433,7 @@ try {
   await profile().getByRole("button",{name:"Close profile",exact:true}).click();
   assert.equal(await composer.inputValue(),"Beta draft stays");
   await page.evaluate(()=>window.actionFixture.capability("contacts.info",true));
-  await betaOutgoing.getByRole("button",{name:"View user profile",exact:true}).click();
+  await chooseMessageAction(page, "View user profile", betaOutgoing);
   await profile().getByRole("heading",{name:profileName("Beta","sender"),exact:true}).waitFor();
   await page.evaluate(()=>window.actionFixture.invalidateSender("Beta"));
   await profile().getByText("The account or message changed. Refresh the profile.",{exact:true}).waitFor();
@@ -438,7 +476,7 @@ try {
   await profile().getByRole("button",{name:"Close profile",exact:true}).click();
   assert.equal(await composer.inputValue(),"Uncertain reply stays");
   const mediaReplyBefore=await page.getByLabel("Selected reply",{exact:true}).textContent();
-  const mediaHeader=()=>page.getByRole("button",{name:"Shared media",exact:true});
+  const mediaHeader=()=>threadAction(page,"Shared media");
   const mediaPanel=()=>page.locator(".shared-media-panel");
   const mediaCalls=()=>page.evaluate(()=>window.actionFixture.mediaCalls());
   const mediaSearch=()=>mediaPanel().getByRole("button",{name:"Search media",exact:true});
@@ -447,7 +485,7 @@ try {
   const mediaText=account=>account+" shared <script> & literal 😀";
   assert.equal(await mediaHeader().count(),0);
   await page.evaluate(()=>window.actionFixture.mediaCapability(true));
-  await mediaHeader().click();
+  await pressThreadAction(page,"Shared media");
   await page.waitForFunction(()=>[...document.querySelectorAll('.shared-media-panel button')].some(element=>element.textContent==="Search media"&&!element.disabled));
   assert.equal((await mediaCalls()).length,0,"opening discovery does not search implicitly");
   assert.deepEqual(await mediaType().locator("option").evaluateAll(options=>options.map(option=>option.value)),["photo","video","music","voice","document","link"]);
@@ -499,7 +537,7 @@ try {
   await page.evaluate(()=>window.actionFixture.nextMedia("hold"));await mediaSearch().click();
   await page.evaluate(()=>document.querySelector('[aria-label="Beta, Fixture, connected"]').click());
   await mediaPanel().waitFor({state:"hidden"});await page.getByRole("button").filter({hasText:"Beta chat"}).click();
-  await mediaHeader().click();await page.waitForFunction(()=>[...document.querySelectorAll('.shared-media-panel button')].some(element=>element.textContent==="Search media"&&!element.disabled));
+  await pressThreadAction(page,"Shared media");await page.waitForFunction(()=>[...document.querySelectorAll('.shared-media-panel button')].some(element=>element.textContent==="Search media"&&!element.disabled));
   await mediaSearch().click();await mediaPanel().getByText(mediaText("Beta"),{exact:true}).waitFor();
   await page.evaluate(()=>window.actionFixture.releaseMedia());assert.equal(await mediaPanel().getByText(mediaText("Alpha"),{exact:true}).count(),0);
   await page.evaluate(()=>window.actionFixture.accountPhase("Beta","stopped"));
@@ -519,18 +557,18 @@ try {
   await mediaPanel().getByRole("button",{name:"Close shared media",exact:true}).click();
   assert.equal(await mediaHeader().count(),0);assert.equal(await composer.inputValue(),"Beta draft stays");
   await page.evaluate(()=>{window.actionFixture.mediaCapability({kinds:null});window.actionFixture.subscriptionMode("hold");});
-  await mediaHeader().click();await mediaPanel().getByText("Watching account changes…",{exact:true}).waitFor();
+  await pressThreadAction(page,"Shared media");await mediaPanel().getByText("Watching account changes…",{exact:true}).waitFor();
   const beforeMediaWatch=(await mediaCalls()).length;assert.equal(await mediaSearch().isDisabled(),true);
   await page.evaluate(()=>window.actionFixture.releaseSubscriptions());
   await page.waitForFunction(()=>[...document.querySelectorAll('.shared-media-panel button')].some(element=>element.textContent==="Search media"&&!element.disabled));
   assert.equal((await mediaCalls()).length,beforeMediaWatch,"watch activation never submits an implicit search");
   await mediaPanel().getByRole("button",{name:"Close shared media",exact:true}).click();
-  await page.evaluate(()=>window.actionFixture.subscriptionMode("error"));await mediaHeader().click();
+  await page.evaluate(()=>window.actionFixture.subscriptionMode("error"));await pressThreadAction(page,"Shared media");
   await mediaPanel().getByText("Could not watch account changes. Close and reopen shared media.",{exact:true}).waitFor();
   assert.equal(await mediaSearch().isDisabled(),true);assert.equal((await mediaCalls()).length,beforeMediaWatch);
   await mediaPanel().getByRole("button",{name:"Close shared media",exact:true}).click();
   await page.evaluate(()=>{window.actionFixture.subscriptionMode("normal");window.actionFixture.mediaCaption("spoiler");});
-  await mediaHeader().click();
+  await pressThreadAction(page,"Shared media");
   await page.waitForFunction(()=>[...document.querySelectorAll('.shared-media-panel button')].some(element=>element.textContent==="Search media"&&!element.disabled));
   await mediaSearch().click();
   const revealMediaText=()=>mediaPanel().getByRole("button",{name:"Reveal spoiler",exact:true});
@@ -559,7 +597,7 @@ try {
   assert.equal(await page.getByLabel("Selected reply",{exact:true}).textContent(),mediaReplyBefore,"shared media preserves the selected reply");
   assert.equal((await calls()).length,5,"media discovery does not mutate messages");
   assert.equal((await page.evaluate(()=>window.actionFixture.sends())).length,2,"media discovery does not submit drafts");
-  const memberHeader=()=>page.getByRole("button",{name:"Members",exact:true});
+  const memberHeader=()=>threadAction(page,"Members");
   const membersPanel=()=>page.locator(".members-panel");
   const memberCalls=()=>page.evaluate(()=>window.actionFixture.memberCalls());
   const memberRefresh=()=>membersPanel().getByRole("button",{name:"Refresh members",exact:true});
@@ -567,7 +605,7 @@ try {
   const memberName=account=>account+" <member> 😀";
   const memberReplyBefore=await page.getByLabel("Selected reply",{exact:true}).textContent();
   assert.equal(await memberHeader().count(),0);
-  await page.evaluate(()=>window.actionFixture.capability("members",true));await memberHeader().click();
+  await page.evaluate(()=>window.actionFixture.capability("members",true));await pressThreadAction(page,"Members");
   await membersPanel().getByRole("heading",{name:memberName("Alpha"),exact:true}).waitFor();
   assert.deepEqual((await memberCalls())[0],{method:"listChatMembers",params:{thread:{accountId:"Alpha",chatId:"chat",topicId:null},filter:"all",limit:32,cursor:null}});
   assert.deepEqual(await memberFilter().locator("option").evaluateAll(options=>options.map(option=>option.value)),["all","admins","banned","restricted","bots"]);
@@ -619,7 +657,7 @@ try {
   await page.evaluate(()=>window.actionFixture.nextMembers("hold"));await memberRefresh().click();
   await page.evaluate(()=>document.querySelector('[aria-label="Beta, Fixture, connected"]').click());
   await membersPanel().waitFor({state:"hidden"});await page.getByRole("button").filter({hasText:"Beta chat"}).click();
-  await memberHeader().click();await membersPanel().getByRole("heading",{name:memberName("Beta"),exact:true}).waitFor();
+  await pressThreadAction(page,"Members");await membersPanel().getByRole("heading",{name:memberName("Beta"),exact:true}).waitFor();
   await page.evaluate(()=>window.actionFixture.releaseMembers());assert.equal(await membersPanel().getByText(memberName("Alpha"),{exact:true}).count(),0);
   await page.evaluate(()=>window.actionFixture.nextMembers("hold"));await memberRefresh().click();
   await page.evaluate(()=>window.actionFixture.accountPhase("Beta","stopped"));
@@ -636,13 +674,13 @@ try {
   await membersPanel().getByRole("button",{name:"Close members",exact:true}).click();
   assert.equal(await memberHeader().count(),0);assert.equal(await composer.inputValue(),"Beta draft stays");
   await page.evaluate(()=>{window.actionFixture.capability("members",true);window.actionFixture.subscriptionMode("hold");});
-  const beforeMemberWatch=(await memberCalls()).length;await memberHeader().click();
+  const beforeMemberWatch=(await memberCalls()).length;await pressThreadAction(page,"Members");
   await membersPanel().getByText("Watching account changes…",{exact:true}).waitFor();
   assert.equal(await memberRefresh().isDisabled(),true);assert.equal((await memberCalls()).length,beforeMemberWatch);
   await page.evaluate(()=>window.actionFixture.releaseSubscriptions());
   await membersPanel().getByRole("heading",{name:memberName("Beta"),exact:true}).waitFor();
   await membersPanel().getByRole("button",{name:"Close members",exact:true}).click();
-  await page.evaluate(()=>window.actionFixture.subscriptionMode("error"));await memberHeader().click();
+  await page.evaluate(()=>window.actionFixture.subscriptionMode("error"));await pressThreadAction(page,"Members");
   await membersPanel().getByText("Could not watch account changes. Close and reopen members.",{exact:true}).waitFor();
   assert.equal(await memberRefresh().isDisabled(),true);assert.equal((await memberCalls()).length,beforeMemberWatch+1);
   await membersPanel().getByRole("button",{name:"Close members",exact:true}).click();
@@ -650,7 +688,7 @@ try {
   await page.waitForFunction(()=>![...document.querySelectorAll('.thread-header button')].some(element=>element.textContent==="Members"));
   await page.evaluate(()=>window.actionFixture.chatScope("Beta","group","topic-1"));
   await page.getByRole("button",{name:"Chat preferences for Beta chat",exact:true}).waitFor({state:"hidden"});
-  await page.getByRole("button").filter({hasText:"Beta chat"}).click();await memberHeader().click();
+  await page.getByRole("button").filter({hasText:"Beta chat"}).click();await pressThreadAction(page,"Members");
   await membersPanel().getByRole("heading",{name:memberName("Beta"),exact:true}).waitFor();
   assert.equal((await memberCalls()).at(-1).params.thread.topicId,null,"topic entry explicitly lists the parent whole group");
   await membersPanel().getByText("Members of the whole group or channel.",{exact:true}).waitFor();
@@ -696,7 +734,7 @@ try {
   await page.waitForFunction(()=>!document.querySelector('[aria-label="Message"]').disabled);
   await page.getByText("Alpha real topic message 0",{exact:true}).waitFor();
   assert.equal(await composer.inputValue(),"");await composer.fill("Open topic draft");
-  await page.getByRole("article",{name:"Topic sender",exact:true}).getByRole("button",{name:"Reply",exact:true}).click();
+  await chooseMessageAction(page, "Reply", page.getByRole("article",{name:"Topic sender",exact:true}));
   const topicReply=await page.getByLabel("Selected reply",{exact:true}).textContent();
   await showFiles();await fileCaption().fill("Open topic file caption");
   assert.equal((await page.evaluate(()=>window.actionFixture.topicHistoryCalls())).at(-1).topicId,"forum-open","real History receives the selected cached thread");

@@ -59,7 +59,9 @@ export async function checkStickerPackManagement({page,screenshotDir,chooseTopic
     // One real pending write persists across dialog/account removal; neither the
     // reopened metadata panel nor composer can admit a concurrent new write.
     await openSource();await load();await inspect();await detail();await choose();await submit('hold');await pack().getByText('A sticker write is still pending for this account.',{exact:true}).waitFor();const heldWrite=(await writes()).length;await closePack();await closeSource();
-    assert.equal(await page.locator('.composer-stickers').getByRole('button',{name:'Choose a sticker to send',exact:true}).isDisabled(),true);
+    await button("Attach").click();
+    assert.equal(await button("Choose a sticker to send").isDisabled(),true);
+    await page.keyboard.press("Escape");
     await button('Beta, Fixture, connected').click();await button('Alpha, Fixture, connected').click();await button('Sticker packs').click();await pack().getByText('A sticker write is still pending for this account.',{exact:true}).waitFor();assert.equal(await readInstalled().isDisabled(),true);
     await page.evaluate(()=>window.actionFixture.releasePackManagement());await page.waitForFunction(()=>[...document.querySelectorAll('.sticker-packs-panel button')].some(element=>element.textContent==='Read installed packs'&&!element.disabled));assert.equal((await writes()).length,heldWrite);assert.equal(await pack().getByText('Requested pack state confirmed. Read installed packs for current observations.',{exact:true}).count(),0,'old closed writer result is not adopted by replacement view');await closePack();
     await page.getByRole('button').filter({hasText:'Alpha chat'}).click();await chooseTopic('Alpha Remote <topic>');await ready();await files();assert.deepEqual(await snapshot(),original);
@@ -69,7 +71,7 @@ export async function checkStickerPackManagement({page,screenshotDir,chooseTopic
       await pack().getByText(mode==='refused'?'This account does not support this action. Read installed packs before another change.':'The pack state may have changed. Read installed packs before another change.',{exact:true}).waitFor();assert.equal((await associated()).length,before);await closePack();await closeSource();}
     // Composer-origin discovery preserves the genuine reply/destination and
     // renders one shared confirmation, never a second inert parent copy.
-    await page.locator('.composer-stickers').getByRole('button',{name:'Choose a sticker to send',exact:true}).click();await source().waitFor();await load();await inspect();await detail();
+    await button('Attach').click();await button('Choose a sticker to send').click();await source().waitFor();await load();await inspect();await detail();
     const composerRead=(await associated()).at(-1).params;assert.deepEqual(composerRead.sendTarget.thread,scope);assert.ok(composerRead.sendTarget.replyTo.ownerContext);
     await pack().getByRole('list',{name:'Pack sticker observations',exact:true}).locator('li').first().getByRole('button',{name:'Send this sticker',exact:true}).click();
     await page.locator('.sticker-send-confirmation').waitFor();assert.equal(await page.locator('.sticker-send-confirmation').count(),1);await page.waitForFunction(()=>document.querySelector('.sticker-send-confirmation button')===document.activeElement);

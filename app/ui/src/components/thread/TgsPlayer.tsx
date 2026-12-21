@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useChatAppearance } from "../../preferences/PreferencesProvider";
 
 // Deliberately limited shape-only Lottie player. Unknown drawing operations fail
 // closed instead of displaying an apparently successful, incomplete animation.
@@ -172,32 +173,59 @@ export function renderTgsFrame(ctx: CanvasRenderingContext2D, a: Obj, frame: num
 }
 
 export function TgsPlayer({ data, label, onError }: { data: unknown; label: string; onError?: () => void }) {
-  const canvas=useRef<HTMLCanvasElement>(null);
-  const errorCallback=useRef(onError); errorCallback.current=onError;
-  const [status,setStatus]=useState<"loading"|"ready"|"error">("loading");
-  useEffect(()=>{
-    let raf=0, stopped=false;
-    const motion=window.matchMedia("(prefers-reduced-motion: reduce)");
-    let restart=()=>{};
-    const failed=()=>{ if(stopped)return; cancelAnimationFrame(raf); setStatus("error"); errorCallback.current?.(); };
-    setStatus("loading");
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const errorCallback = useRef(onError);
+  errorCallback.current = onError;
+  const allowMotion = useChatAppearance().animationDuration > 0;
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  useEffect(() => {
+    let frameRequest = 0;
+    let failed = false;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const element = canvas.current;
+    function showError() {
+      failed = true;
+      cancelAnimationFrame(frameRequest);
+      setStatus("error");
+      errorCallback.current?.();
+    }
     try {
-      const a=validateTgs(data);
-      const element=canvas.current, ctx=element?.getContext("2d"); if(!element||!ctx)throw unsupported();
-      element.width=a.w; element.height=a.h;
-      restart=()=>{
-        cancelAnimationFrame(raf); if(stopped)return;
-        const began=performance.now();
-        const draw=(now:number)=>{ if(stopped)return; try { const f=a.ip+Math.min(a.op-a.ip-0.001,(now-began)*a.fr/1000); renderTgsFrame(ctx,a,f); if(!motion.matches && f<a.op-0.001)raf=requestAnimationFrame(draw); }catch{failed();} };
-        renderTgsFrame(ctx,a,a.ip);
-        if (!motion.matches) raf=requestAnimationFrame(draw);
+      const context = element?.getContext("2d");
+      if (!element || !context) throw unsupported();
+      const animation = validateTgs(data);
+      const firstFrame: number = animation.ip;
+      const endFrame: number = animation.op;
+      const frameRate: number = animation.fr;
+      const lastFrame = Math.max(firstFrame, endFrame - 0.001);
+      element.width = animation.w;
+      element.height = animation.h;
+      const restart = () => {
+        if (failed) return;
+        cancelAnimationFrame(frameRequest);
+        try {
+          renderTgsFrame(context, animation, firstFrame);
+          if (!allowMotion || motion.matches) return;
+          const startTime = performance.now();
+          const draw = (now: number) => {
+            try {
+              const frame = firstFrame + Math.max(0, now - startTime) * frameRate / 1000;
+              renderTgsFrame(context, animation, Math.min(frame, lastFrame));
+              if (frame < lastFrame) frameRequest = requestAnimationFrame(draw);
+            } catch { showError(); }
+          };
+          frameRequest = requestAnimationFrame(draw);
+        } catch { showError(); }
       };
-      restart(); setStatus("ready");
-    } catch { failed(); }
-    const changed=()=>{try{restart();}catch{failed();}}; motion.addEventListener("change",changed);
-    return ()=>{stopped=true;cancelAnimationFrame(raf);motion.removeEventListener("change",changed);const c=canvas.current; c?.getContext("2d")?.clearRect(0,0,c.width,c.height);};
-  },[data]);
-  return <div aria-busy={status==="loading"}>
-    <canvas ref={canvas} role="img" aria-label={label} hidden={status!=="ready"} style={{maxWidth:"100%",maxHeight:"100%"}}/>
+      restart();
+      if (!failed) setStatus("ready");
+      motion.addEventListener("change", restart);
+      return () => {
+        cancelAnimationFrame(frameRequest);
+        motion.removeEventListener("change", restart);
+      };
+    } catch { showError(); }
+  }, [allowMotion, data]);
+  return <div aria-busy={status === "loading"}>
+    <canvas ref={canvas} role="img" aria-label={label} hidden={status !== "ready"} />
   </div>;
 }

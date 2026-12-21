@@ -75,7 +75,7 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 
 .reaction-effect {border:1px solid var(--border);padding:12px;max-width:100%;overflow:hidden}
-.reaction-effect canvas,.reaction-effect img,.reaction-effect video {display:block;max-width:min(100%,320px);max-height:320px;object-fit:contain}
+.reaction-effect canvas:not([hidden]),.reaction-effect img,.reaction-effect video {display:block;max-width:min(100%,320px);max-height:320px;object-fit:contain}
 .paid-reaction-controls {border-top:1px solid var(--border);padding-top:12px}
 .paid-reaction-controls label {display:block;margin:8px 0}
 .paid-reaction-controls input:not([type=checkbox]) {max-width:12em}

@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useLocale, translate, type Locale } from "../../i18n";
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { ChatSummary, CoreChange, CoreClient, FileStage, FileStagePage, Inventory, ReplySelection } from "../../core";
@@ -133,12 +134,13 @@ function StageRow({ client, stage, access, restricted, busy, mutate, album, sche
 }
 
 export function FileComposer({ client, chat, readReplySource, importEnabled = false, importInput, nativeDropEnabled, composer, pasteTarget, historyDropSurface, onActivity,
-  blocked = false, onRecordingSession }: {
+  blocked = false, onRecordingSession, actions, closeActions }: {
   client: CoreClient; chat: ChatSummary; readReplySource: () => FileScheduleReplySource; importEnabled?: boolean; importInput?: RefObject<FileImportInput | null>;
   nativeDropEnabled?: boolean; composer?: RefObject<HTMLElement | null>; pasteTarget?: RefObject<HTMLTextAreaElement | null>;
   historyDropSurface?: RefObject<HTMLElement | null>;
   onActivity?: (active: boolean) => void;
   blocked?: boolean;
+  actions: HTMLDivElement | null; closeActions: () => void;
   onRecordingSession?: (sessionId: string | null) => void;
 }) {
   const { t, renderNotice, formatNumber } = useLocale();
@@ -412,8 +414,9 @@ export function FileComposer({ client, chat, readReplySource, importEnabled = fa
   function move(next: string | null) { cursor.current = next; reads.reload(); }
   const visibleNotice = reads.error || notice;
   return <div className="composer-files" data-thread={threadId(thread)}>
+    {actions && createPortal(<button type="button" disabled={!choose}
+      onClick={() => { closeActions(); begin(); }}>{t("Choose file")}</button>, actions)}
     <div className="composer-file-toolbar">
-      <button type="button" disabled={!choose} onClick={begin}>{t("Choose file")}</button>
       <button type="button" className="composer-disclosure" aria-expanded={open} onClick={() => setOpen(!open)}>{t("Files")}{page?.items.length ? ` · ${formatNumber(page.items.length)}` : ""} {open ? "▴" : "▾"}</button>
     </div>
     {open && <div className="composer-file-panel" aria-label={t("Files for this conversation")}>

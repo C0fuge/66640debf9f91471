@@ -57,10 +57,10 @@ export async function checkStickerChoices({page,screenshotDir,chooseTopic}){
     await read("readonly");await panel().getByText("These sticker observations are read-only.",{exact:true}).waitFor();assert.equal(await rows().getByRole("button").count(),0);
     await read();await confirmFirst(true);const capReads=(await lists()).length,capWrites=(await writes()).length;
     await page.evaluate(()=>window.actionFixture.capability("stickers.favorites",false));
-    // The fixture emits inventory; the App separately reads and adopts that
-    // snapshot. isDisabled() alone does not wait for the new plugin props.
+    // Wait for the App to adopt the new inventory. Checking the native option
+    // avoids Playwright retargeting the check to the enclosing label's select.
     await page.waitForFunction(()=>document.querySelector('.sticker-choices-panel option[value="favorites"]')?.disabled===true);
-    assert.equal(await source().locator('option[value="favorites"]').isDisabled(),true);assert.equal((await lists()).length,capReads);
+    assert.equal(await source().locator('option[value="favorites"]').evaluate(option=>option.matches(':disabled')),true);assert.equal((await lists()).length,capReads);
     assert.equal(await confirmation().count(),0,"capability loss invalidates the live immutable confirmation");assert.equal((await writes()).length,capWrites);
     await read();await panel().getByText("These sticker observations are read-only.",{exact:true}).waitFor();assert.equal(await rows().getByRole("button").count(),0);
     const restoreReads=(await lists()).length;await page.evaluate(()=>window.actionFixture.capability("stickers.favorites",true));

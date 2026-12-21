@@ -7,8 +7,9 @@ export async function checkGroupCreate({page,screenshotDir,chooseTopic}){
  const waitForBusy=busy=>page.waitForFunction(busy=>document.querySelector('.group-create-panel')?.getAttribute('aria-busy')===String(busy),busy);
  const idle=()=>waitForBusy(false);
  const back=async()=>{if(await page.locator('.back-to-chats').isVisible())await page.locator('.back-to-chats').click();};
- const open=async({busy=false}={})=>{await back();await page.locator('.chat-pane').getByRole('button',{name:/^(New group|Новая группа)$/,exact:true}).click();await panel().waitFor();await waitForBusy(busy);};
- const close=async()=>{await button(/^(Close|Закрыть)$/).click();await panel().waitFor({state:'hidden'});};
+ const groupActions=()=>page.locator('.chat-pane').getByRole('button',{name:/^(Group actions|Действия с группами)$/});
+ const open=async({busy=false}={})=>{await back();await groupActions().click();await page.locator('.chat-group-options').getByRole('button',{name:/^(New group|Новая группа)$/}).click();await panel().waitFor();await waitForBusy(busy);};
+ const close=async()=>{await button(/^(Close|Закрыть)$/).click();await panel().waitFor({state:'hidden'});assert.equal(await groupActions().evaluate(element=>element===document.activeElement),true,'closing restores the group actions button');};
  const locale=async value=>{await page.evaluate(value=>window.actionFixture.externalPreferences({locale:value}),value);await panel().getByRole('heading',{name:value==='ru'?'Новая группа':'New group',exact:true}).waitFor();};
  const title='  Литерал <script> & exact title 😀 '+ 'длинно'.repeat(10)+'  ';
  const titleInput=()=>panel().getByRole('textbox',{name:/^(Group title|Название группы)$/,exact:true});
@@ -24,7 +25,11 @@ export async function checkGroupCreate({page,screenshotDir,chooseTopic}){
  const baselineWrites=await page.evaluate(()=>({sends:window.actionFixture.sends().length,writes:window.actionFixture.calls().length}));
  await page.evaluate(()=>window.actionFixture.groupCreate(true));
  try{
-  const initial=await counts();await open();assert.deepEqual(await counts(),initial,'opening has no read or mutation');await locale('ru');await titleInput().fill(title);await titleInput().press('Enter');assert.deepEqual(await counts(),initial,'title Enter cannot submit');await choose();
+  const initial=await counts();await back();await groupActions().focus();await page.keyboard.press('Enter');
+  const createOption=page.locator('.chat-group-options').getByRole('button',{name:'New group',exact:true});
+  await createOption.waitFor();await page.keyboard.press('Tab');assert.equal(await createOption.evaluate(element=>element===document.activeElement),true);
+  await page.keyboard.press('Escape');await createOption.waitFor({state:'hidden'});assert.equal(await groupActions().evaluate(element=>element===document.activeElement),true);
+  await open();assert.deepEqual(await counts(),initial,'opening has no read or mutation');await locale('ru');await titleInput().fill(title);await titleInput().press('Enter');assert.deepEqual(await counts(),initial,'title Enter cannot submit');await choose();
   const beforeFilter=await counts();await panel().getByRole('searchbox',{name:'Фильтр контактов',exact:true}).fill('second_person');assert.equal(await panel().getByRole('radio').count(),1);await panel().getByRole('searchbox').fill('');assert.equal(await panel().getByRole('radio').nth(1).isChecked(),true);assert.deepEqual(await counts(),beforeFilter,'local filter performs no RPC');
   await capture('group-create-FIRST-RUdesktop-form',panel());await check();assert.equal(await review().locator('dd').nth(1).textContent(),title);assert.equal(await review().locator('dd').last().textContent(),'Выключено');await capture('group-create-FIRST-RUdesktop-review',review());
   await page.keyboard.press('Shift+Tab');assert.equal(await button('Создать группу',review()).evaluate(e=>document.activeElement===e),true);await page.keyboard.press('Tab');assert.equal(await button('Отмена',review()).evaluate(e=>document.activeElement===e),true);

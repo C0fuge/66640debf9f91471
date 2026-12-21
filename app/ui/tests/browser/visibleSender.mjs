@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { messageItem, messageMenu } from "./messageMenu.mjs";
 
 export async function clickVisibleMessageAction(page,label="View user profile",{checkFocusRetention=false}={}){
   // A mounted first row may be offscreen overscan. Responsive remeasurement can
@@ -11,22 +12,23 @@ export async function clickVisibleMessageAction(page,label="View user profile",{
   },undefined,{timeout:remaining()});
   const history=historyObserved.asElement();assert.ok(history,"ready History is a DOM element");
   let historyError;
+  const checkedRows = [];
   try{
     for(;;){
-      const observed=await page.waitForFunction(({history,label})=>{
+      const observed=await page.waitForFunction(({history,checkedRows})=>{
         if(!history.isConnected||document.querySelector('.thread-scroll')!==history)throw new Error("History selection changed before message action focus");
         if(history.getAttribute('aria-busy')!=="false")return false;
         const clip=history.getBoundingClientRect();
-        for(const control of history.querySelectorAll('.thread-message-actions button')){
-          if(control.disabled||control.textContent.trim()!==label)continue;
+        for(const control of history.querySelectorAll('.thread-action-trigger')){
+          if(control.disabled)continue;
           const box=control.getBoundingClientRect(),x=box.x+box.width/2,y=box.y+box.height/2;
           if(box.width<=0||box.height<=0||box.left<Math.max(clip.left,0)||box.right>Math.min(clip.right,innerWidth)
             ||box.top<Math.max(clip.top,0)||box.bottom>Math.min(clip.bottom,innerHeight))continue;
           const hit=document.elementFromPoint(x,y),row=control.closest('[data-message-id]');
-          if(row?.dataset.messageId&&(hit===control||control.contains(hit)))return control;
+          if(row?.dataset.messageRow&&!checkedRows.includes(row.dataset.messageRow)&&(hit===control||control.contains(hit)))return control;
         }
         return false;
-      },{history,label},{timeout:remaining()});
+      },{history,checkedRows},{timeout:remaining()});
       const control=observed.asElement();assert.ok(control,"observed visible History action is a DOM element");
       let probe,actionError;
       try{
@@ -71,7 +73,17 @@ export async function clickVisibleMessageAction(page,label="View user profile",{
         },history);assert.equal(actual.connected&&actual.enabled&&actual.focused&&actual.unobstructed&&actual.historyReady&&actual.historyCurrent,true,
           "actual visible History action is enabled, keyboard focused and unobstructed: "+JSON.stringify({label,...actual}));
         await probe.evaluate(probe=>probe.sample('after-focus'));
+        const rowKey = await control.evaluate(element => element.closest('[data-message-row]').dataset.messageRow);
+        await control.click();
+        await messageMenu(page).waitFor({ timeout: remaining() });
+        const action = messageItem(page, label);
+        if (!await action.count()) {
+          checkedRows.push(rowKey);
+          await page.keyboard.press("Escape");
+          continue;
+        }
         if(checkFocusRetention){
+          await page.keyboard.press("Escape");
           // A real wheel scroll moves the virtual range beyond this focused row's
           // overscan. Before focus retention, that React commit removes this exact
           // DOM control and drops focus to body, even though its trial had passed.
@@ -87,8 +99,9 @@ export async function clickVisibleMessageAction(page,label="View user profile",{
           await control.scrollIntoViewIfNeeded({timeout:remaining()});
           assert.equal(await control.evaluate(element=>element.isConnected&&document.activeElement===element),true,'ordinary scrolling returns to the same focused control');
           await probe.evaluate(probe=>probe.sample('returned-to-control'));
+          await control.click();
         }
-        await control.click();
+        await action.click({timeout:remaining()});
         if(checkFocusRetention)console.info('History focus retention passed: original DOM control survived scrolling beyond overscan, returned and accepted an ordinary click.');
         return;
       }catch(error){

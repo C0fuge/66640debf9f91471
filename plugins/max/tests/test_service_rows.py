@@ -6,16 +6,20 @@ from unittest.mock import AsyncMock
 import pytest
 from contact_hub_sdk import PluginError
 from contact_hub_sdk.wire import to_wire
+from pydantic import ValidationError
 from pymax.fsm.storage import InMemoryFSMStorage
 from pymax.protocol import Command, InboundFrame, Opcode, OutboundFrame
 from pymax.protocol.tcp import TcpProtocol
+from pymax.session.models import SessionInfo
+from pymax.transport import websocket
 from pymax.types.domain.attachments import CallAttachment, ControlAttachment
+from pymax.types.domain.login import LoginResponse
 
-from max_plugin import mapping
+from max_plugin import mapping, service_receive
 from max_plugin.adapter import PyMaxAdapter, native_message
 from max_plugin.settings import Settings
 from max_plugin.state import PrivateState
-from test_discovery import install_pinned_dispatch_client
+from test_discovery import chat, install_pinned_dispatch_client
 
 STAMP = 1767225600000
 
@@ -31,6 +35,88 @@ def reply(opcode, payload, command=Command.RESPONSE):
     protocol = TcpProtocol()
     return protocol.decode(protocol.encode(OutboundFrame(ver=protocol.version, opcode=opcode,
         cmd=command, seq=1, payload=payload)))
+
+
+def test_web_login_and_chat_paging_omit_only_invalid_previews(tmp_path, monkeypatch):
+    malformed = row({"_type": "FILE", "fileId": 17, "name": "fixture.txt", "size": 13})
+    valid = row({"_type": "CALL", "duration": 19, "contactIds": [1, 42]}, id=72, chatId=12, sender=1)
+    initial = chat(10, text="shadowed alias").model_dump(by_alias=False, exclude_none=True)
+    listed = [chat(index).model_dump(by_alias=True, exclude_none=True) for index in (11, 12)]
+    login = {"chatMarker": 100, "profile": {"contact": {"id": 1}}, "token": "fixture-rotated-token",
+             "chats": [initial | {"lastMessage": malformed, "new_messages": 3}],
+             "messages": {10: [row(id=73, text="Retained history")]}}
+    page = {"chats": [listed[0] | {"last_message": malformed}, listed[1] | {"lastMessage": valid}], "marker": 0}
+
+    # Confirm that the pinned decoder rejects the unmodified synthetic reply.
+    with pytest.raises(ValidationError) as err:
+        LoginResponse.model_validate(login)
+    assert all(error["loc"][:4] == ("chats", 0, "lastMessage", "attaches") for error in err.value.errors())
+
+    async def scenario():
+        protocol = TcpProtocol()
+        responses = asyncio.Queue()
+
+        async def send(data):
+            request = protocol.decode(data)
+            if request.opcode == Opcode.LOGIN:
+                assert request.payload["token"] == "fixture-original-token"
+            elif request.opcode == Opcode.CHATS_LIST:
+                assert request.payload == {"marker": 100}
+            payload = {Opcode.SESSION_INIT: {"callsSeed": 1}, Opcode.PING: {}, Opcode.LOGIN: login,
+                       Opcode.CHATS_LIST: page}[request.opcode]
+            await responses.put(protocol.encode(OutboundFrame(ver=protocol.version, opcode=request.opcode,
+                cmd=Command.RESPONSE, seq=request.seq, payload=payload)))
+
+        async def recv(*, decode):
+            return await responses.get()
+
+        socket = SimpleNamespace(close_code=None, send=send, recv=recv,
+                                 close=AsyncMock(), wait_closed=AsyncMock())
+        monkeypatch.setattr(websocket.client, "connect", AsyncMock(return_value=socket))
+        store = PrivateState(tmp_path / "state", "max")
+        account = SimpleNamespace(plugin=SimpleNamespace(_redact=set()))
+        adapter = PyMaxAdapter(account, store, Settings(2, None), AsyncMock(), sleep=AsyncMock())
+        try:
+            await store.save_session(SessionInfo(token="fixture-original-token", phone="",
+                                                 device_id=store.identity["device_id"]))
+            await adapter.connect("qr", False)
+            assert adapter.client.chats[0].model_extra["last_message"] == initial["last_message"]
+            assert (await store.load_session()).token == "fixture-rotated-token"
+            me, _, chats, messages = await adapter.snapshot()
+            assert me.id == "1"
+            assert [(item.id, item.unread_count) for item in chats] == [("10", 3), ("11", 0), ("12", 0)]
+            result = {item.id: to_wire(item) for item in messages}
+            assert result.keys() == {"72", "73"}
+            assert result["73"]["text"] == "Retained history"
+            assert result["72"]["action"] == {"kind": "call", "actor_id": "1", "seconds": 19,
+                                               "target_ids": ["42"]}
+        finally:
+            await adapter.close()
+            store.release()
+
+    asyncio.run(scenario())
+
+
+def test_preview_compatibility_leaves_other_validation_boundaries_intact():
+    malformed = row({"_type": "FILE"})
+    conversation = {"id": 10, "type": "DIALOG", "status": "ACTIVE", "lastMessage": malformed,
+                    "pinnedMessage": malformed}
+    payload = {"chats": [conversation], "profile": {"contact": {}}, "messages": {10: [malformed]}}
+    login = reply(Opcode.LOGIN, payload)
+    service_receive.observe(login)
+    with pytest.raises(ValidationError) as err:
+        LoginResponse.model_validate(login.payload)
+    locations = {error["loc"][:3] for error in err.value.errors()}
+    assert locations == {("chats", 0, "owner"), ("chats", 0, "pinnedMessage"),
+                         ("profile", "contact", "id"), ("messages", "10", 0)}
+    assert login.raw["chats"][0]["lastMessage"] == malformed
+
+    for opcode, command in [(Opcode.LOGIN, Command.ERROR), (Opcode.MSG_SEND, Command.RESPONSE),
+                            (Opcode.CHATS_LIST, Command.EVENT)]:
+        frame = reply(opcode, payload, command)
+        original = frame.payload
+        service_receive.observe(frame)
+        assert frame.payload is original
 
 
 @pytest.mark.parametrize("event,title,expected", [
@@ -132,9 +218,7 @@ def test_ordinary_native_text_file_and_reply_still_project_without_service_actio
 def test_original_receive_binds_only_uncoerced_service_metadata_in_snapshot_and_live(tmp_path, monkeypatch, pinned):
     import pymax
     from pymax.app import App
-    from pymax.types.domain.login import LoginResponse
     from pymax.types.domain.user import User
-    from test_discovery import chat
 
     valid = row({"_type": "CALL", "callType": "VIDEO", "duration": 19, "contactIds": [1, 42]}, sender=1)
     malformed = row({"_type": "CALL", "callType": "VIDEO", "duration": True, "contactIds": ["42", True]},

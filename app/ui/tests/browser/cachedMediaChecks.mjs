@@ -1,3 +1,4 @@
+import { pressThreadAction, threadAction } from "./threadActions.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { checkCachedAudioPlaylist } from "./cachedAudioPlaylistChecks.mjs";
@@ -35,7 +36,7 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
     const spoiler=row("spoiler");assert.equal(await spoiler.getByRole("button",{name:"Open saved media",exact:true}).count(),0);
     await spoiler.getByRole("button",{name:"Reveal attachment details",exact:true}).click();assert.equal((await calls()).length,0,"reveal is metadata-only");
     await spoiler.getByRole("button",{name:"Open saved media",exact:true}).waitFor();
-    if(await button("Pinned messages").count()){await button("Pinned messages").scrollIntoViewIfNeeded();await button("Pinned messages").click();
+    if(await threadAction(page,"Pinned messages").count()){await pressThreadAction(page,"Pinned messages");
       await page.locator('.pinned-panel').waitFor();assert.equal(await page.locator('.pinned-panel').getByRole("button",{name:"Open saved media",exact:true}).count(),0,"a remote preview has no media IO authority");
       await page.locator('.pinned-panel').getByRole("button",{name:"Close panel",exact:true}).click();}
     for(const [kind,tag] of [["image","img"],["audio","audio"],["video","video"]]){

@@ -72,7 +72,7 @@ export function ThreadGhostMode({client}: {client: GhostClient}) {
     : value?.enabled && value.limitedPlatforms.length > 0
       ? t("You may still appear online on {platforms}.", {platforms:value.limitedPlatforms.join(", ")})
       : t("Ghost mode");
-  return <button type="button" className="thread-action" aria-pressed={value?.enabled ?? false} title={detail}
+  return <button type="button" aria-pressed={value?.enabled ?? false} title={detail}
     disabled={busy || !value && !error} onClick={() => error ? retry() : value && void toggle(!value.enabled)}>
     {t("Ghost mode")}
   </button>;

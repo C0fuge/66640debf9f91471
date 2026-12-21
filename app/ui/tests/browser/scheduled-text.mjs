@@ -1,3 +1,4 @@
+import { chooseMessageAction } from "./messageMenu.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createServer } from "vite";
@@ -19,10 +20,13 @@ try {
   const composer = page.locator(".thread-composer"), field = composer.locator("textarea[aria-label]");
   const dialog = page.locator(".schedule-text-dialog"), scope = { accountId:"owner", chatId:"source", topicId:"42" };
   const subsequent = { accountId:"other", chatId:"max-chat", topicId:null };
-  const en = { schedule:"Schedule message", confirm:"Confirm scheduled send", datetime:"Planned local date and time", send:"Send" };
-  const ru = { schedule:"Запланировать сообщение", confirm:"Подтвердить отложенную отправку",
+  const en = { options:"Send options", schedule:"Schedule message", confirm:"Confirm scheduled send", datetime:"Planned local date and time", send:"Send" };
+  const ru = { options:"Варианты отправки", schedule:"Запланировать сообщение", confirm:"Подтвердить отложенную отправку",
     datetime:"Местные дата и время отправки", send:"Отправить" };
   const button = name => composer.getByRole("button", { name, exact:true });
+  async function openOptions(labels) {
+    if (await button(labels.options).getAttribute("aria-expanded") !== "true") await button(labels.options).click();
+  }
   const confirm = labels => dialog.getByRole("button", { name:labels.confirm, exact:true });
   const calls = method => page.evaluate(name => window.silentTextFixture.calls().filter(call => call.method === name).map(call => call.params), method);
   const actualDraft = text => page.waitForFunction(value => document.querySelector(".composer-form textarea")?.value === value, text);
@@ -45,6 +49,7 @@ try {
     return times;
   }
   async function review(labels) {
+    await openOptions(labels);
     await button(labels.schedule).click();
     await dialog.waitFor();
     return setTime(labels);
@@ -53,11 +58,13 @@ try {
 
   await page.goto(new URL("?schedule", base).href);
   await open();
-  await page.getByRole("button", { name:"Reply", exact:true }).click();
+  await chooseMessageAction(page, "Reply");
   const text = "😀 Review bold";
   await field.fill(text);
   await field.evaluate(input => input.setSelectionRange(10, 14));
   await field.press("Control+B");
+  await button(en.send).click({ button:"right" });
+  await button(en.schedule).waitFor();
   await button(en.schedule).focus();
   await page.keyboard.down("Enter");
   await dialog.waitFor();
@@ -101,6 +108,7 @@ try {
   assert.equal(await confirm(en).isDisabled(), true);
   await page.keyboard.press("Escape");
   await dialog.waitFor({state:"detached"});
+  await page.waitForFunction(() => document.activeElement?.classList.contains("composer-send-options"));
   await actualDraft("Cancel this schedule");
   await review(en);
   await page.evaluate(() => window.silentTextFixture.revokeScheduleSource());
@@ -135,6 +143,7 @@ try {
   await actualDraft("Другой черновик");
   await field.evaluate(input => input.setSelectionRange(0, 6));
   await field.press("Control+B");
+  await openOptions(ru);
   assert.equal(await button(ru.schedule).isDisabled(), true);
   await field.press("Control+B");
   await review(ru);
@@ -145,6 +154,7 @@ try {
   await open();
   await composer.getByText("Не удалось подтвердить отложенную отправку. Черновик сохранён.", { exact:true }).waitFor();
   await actualDraft("Черновик отложенного сообщения");
+  await openOptions(ru);
   assert.equal(await button(ru.schedule).isDisabled(), true);
   assert.equal(await button(ru.send).isDisabled(), true);
   await field.press("Enter");
@@ -155,7 +165,9 @@ try {
     await page.goto(new URL("?schedule&" + flag, base).href);
     await open();
     await field.fill("Older account can still send");
+    await openOptions(en);
     assert.equal(await button(en.schedule).count(), 0);
+    await page.keyboard.press("Escape");
     await button(en.send).click();
     await actualDraft("");
     assert.deepEqual(await scheduledCalls(), [{ thread:scope, text:"Older account can still send" }]);

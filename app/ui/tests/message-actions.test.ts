@@ -6,7 +6,7 @@ import type { CoreClient, CoreRequest, Message, PluginSummary, ThreadKey } from 
 import { createNativeClient } from "../src/core/adapters/native";
 import { createBrowserClient } from "../src/core/adapters/browser";
 import { actionSession, messageActions, type MessageAction } from "../src/components/thread/actions";
-import { MessageActionButtons, MessageActionDialog } from "../src/components/thread/MessageActionDialog";
+import { MessageActionDialog } from "../src/components/thread/MessageActionDialog";
 import { draftFor } from "../src/components/composer/drafts";
 
 const thread: ThreadKey = { accountId: "fixture-account", chatId: "chat", topicId: null };
@@ -135,17 +135,20 @@ test("pending action cannot double mutate and keeps account/topic composer draft
   assert.equal(first.snapshot().text, "keep main draft"); assert.equal(other.snapshot().text, "keep other account draft");
 });
 
-test("visible action buttons respect live capabilities and disable provisional IDs", () => {
+test("action availability respects live capabilities and disables provisional IDs", () => {
   const core = createNativeClient(async () => ({ ok: true, value: null }));
-  const markup = (m: Message, p: PluginSummary = plugin) => renderToStaticMarkup(createElement(MessageActionButtons, { client: core, plugin: p, message: m, disabled: false, select() {} }));
-  assert.match(markup(message), />Edit</); assert.match(markup(message), />Delete</); assert.match(markup(message), />Pin</);
-  assert.match(markup({ ...message, isPinned: true }), />Unpin</);
-  assert.doesNotMatch(markup({ ...message, direction: "in" }), />Edit</);
-  const provisional = markup({ ...message, messageId: "local:fixture", delivery: "sending", replyTo: null });
-  assert.equal((provisional.match(/disabled=""/g) ?? []).length, 3);
-  assert.doesNotMatch(markup(message, { ...plugin, capabilities: { edit: true, "send.entities": false } }), />Edit</);
-  assert.doesNotMatch(markup(message, { ...plugin, phase: "stopped" }), /<button/);
-  assert.equal(messageActions(core, { ...plugin, capabilities: { delete: {}, "delete.for_me": false } }, message).deleteForMe, false);
+  const permissions = (m: Message, p: PluginSummary = plugin) => messageActions(core, p, m);
+  const confirmed = permissions(message);
+  assert.equal(confirmed.edit && confirmed.delete && confirmed.pin, true);
+  assert.equal(permissions({ ...message, isPinned: true }).unpin, true);
+  assert.equal(permissions({ ...message, direction: "in" }).showEdit, false);
+  const provisional = permissions({ ...message, messageId: "local:fixture", delivery: "sending", replyTo: null });
+  assert.equal(provisional.showEdit && provisional.showDelete && provisional.showPin, true);
+  assert.equal(provisional.edit || provisional.delete || provisional.pin, false);
+  assert.equal(permissions(message, { ...plugin, capabilities: { edit: true, "send.entities": false } }).showEdit, false);
+  const stopped = permissions(message, { ...plugin, phase: "stopped" });
+  assert.equal(stopped.showEdit || stopped.showDelete || stopped.showPin || stopped.showUnpin, false);
+  assert.equal(permissions(message, { ...plugin, capabilities: { delete: {}, "delete.for_me": false } }).deleteForMe, false);
 });
 
 test("delete dialog requires an explicit supported scope and edit text stays outside composer", () => {
@@ -176,9 +179,7 @@ test("Telegram caption editing is limited to confirmed outgoing media and accept
   }
   assert.equal(messageActions(core, { ...plugin, pluginId: "max" }, photo).showEdit, false);
   assert.equal(messageActions(core, { ...telegram, capabilities: { edit: true } }, photo).showEdit, false);
-  assert.match(renderToStaticMarkup(createElement(MessageActionButtons, {
-    client: core, plugin: telegram, message: photo, disabled: false, select() {},
-  })), />Edit caption</);
+
 
   const dialog = (source: Message, caption?: true) => renderToStaticMarkup(createElement(MessageActionDialog, {
     selection: { kind: "edit", message: source, deleteForMe: false, caption }, busy: false, close() {}, submit() {},

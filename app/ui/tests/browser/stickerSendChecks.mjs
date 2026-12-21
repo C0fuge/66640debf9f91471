@@ -3,8 +3,8 @@ import { join } from "node:path";
 
 // Synthetic immutable journal + one synthetic frame count, not MTProto proof.
 export async function checkStickerSends({page,screenshotDir,chooseTopic}){
-  const panel=()=>page.locator('.sticker-choices-panel'),rows=()=>panel().locator('.sticker-choice-list > li'),sender=()=>page.locator('.composer-stickers');
-  const button=name=>page.getByRole('button',{name,exact:true}),openButton=()=>sender().getByRole('button',{name:'Choose a sticker to send',exact:true});
+  const panel=()=>page.locator('.sticker-choices-panel'),rows=()=>panel().locator('.sticker-choice-list > li');
+  const button=name=>page.getByRole('button',{name,exact:true}),openButton=()=>button('Choose a sticker to send');
   const readButton=()=>panel().getByRole('button',{name:/^(Read stickers|Refresh stickers)$/}),sendButton=()=>rows().first().getByRole('button',{name:'Send this sticker',exact:true});
   const confirm=()=>panel().getByRole('group',{name:'Confirm sticker send',exact:true}),receipts=()=>page.locator('.sticker-send-receipt'),receipt=()=>receipts().last();
   const status=text=>receipt().getByRole('status').filter({hasText:text}),scope={accountId:'Alpha',chatId:'chat',topicId:'forum-remote'};
@@ -13,7 +13,7 @@ export async function checkStickerSends({page,screenshotDir,chooseTopic}){
   const lists=()=>page.evaluate(()=>window.actionFixture.stickerListCalls()),preferences=await page.evaluate(()=>structuredClone(window.actionFixture.preferences().preferences));
   const ready=()=>page.waitForFunction(()=>{const element=document.querySelector('.composer-form textarea');return element&&!element.disabled;});
   async function files(){const disclosure=page.locator('.composer-files .composer-disclosure');if(await disclosure.getAttribute('aria-expanded')!=='true')await disclosure.click();await caption().waitFor();}
-  async function open(){await openButton().scrollIntoViewIfNeeded();await openButton().click();await panel().waitFor();}
+  async function open(){await button("Attach").click();await openButton().click();await panel().waitFor();}
   async function close(){await panel().getByRole('button',{name:/^(Close stickers|Закрыть стикеры)$/}).click();await panel().waitFor({state:'hidden'});}
   async function read(mode='normal'){await page.evaluate(mode=>window.actionFixture.nextStickerList(mode),mode);await readButton().click();await rows().getByRole('heading').filter({hasText:mode==='long'?'Long literal <sticker>':'Literal <sticker> 😀'}).waitFor();}
   async function choose({long=false}={}){await sendButton().click();await confirm().waitFor();
@@ -75,8 +75,8 @@ export async function checkStickerSends({page,screenshotDir,chooseTopic}){
     // An actual reservation is visible as pending, remains admitted while the
     // caller/view disappears, and never frees the per-client account lane early.
     await open();await read();await choose();const heldFrames=await frames();await submit('hold');assert.equal(await frames(),heldFrames);beforeSends=(await sends()).length;await status('Submitting one sticker attempt…').waitFor();await check();await status('One sticker admission is still pending.').waitFor();assert.equal(await frames(),heldFrames);request=(await sends()).at(-1);assert.deepEqual((await checks()).at(-1).params,request.params);await close();
-    await button('Beta, Fixture, connected').click();await button('Alpha, Fixture, connected').click();await page.getByRole('button').filter({hasText:'Alpha chat'}).click();await chooseTopic('Alpha Remote <topic>');await ready();await files();assert.equal(await openButton().isDisabled(),true);assert.equal((await sends()).length,beforeSends);
-    await page.evaluate(()=>window.actionFixture.releaseStickerSend());await page.waitForFunction(()=>[...document.querySelectorAll('.composer-stickers > button')].some(element=>element.textContent==='Choose a sticker to send'&&!element.disabled));await check('sent');await status('Sticker send confirmed.').waitFor();assert.equal(await frames(),heldFrames+1);assert.equal((await sends()).length,beforeSends);assert.deepEqual(await snapshot(),original);
+    await button('Beta, Fixture, connected').click();await button('Alpha, Fixture, connected').click();await page.getByRole('button').filter({hasText:'Alpha chat'}).click();await chooseTopic('Alpha Remote <topic>');await ready();await files();await button("Attach").click();assert.equal(await openButton().isDisabled(),true);assert.equal((await sends()).length,beforeSends);
+    await page.evaluate(()=>window.actionFixture.releaseStickerSend());await page.waitForFunction(()=>[...document.querySelectorAll('.composer-actions [data-attachment-action=sticker] > button')].some(element=>element.textContent==='Choose a sticker to send'&&!element.disabled));await page.keyboard.press('Escape');await check('sent');await status('Sticker send confirmed.').waitFor();assert.equal(await frames(),heldFrames+1);assert.equal((await sends()).length,beforeSends);assert.deepEqual(await snapshot(),original);
     // A held read survives UI removal but late data is not adopted by the new
     // scope. Only another explicit lookup can establish a current observation.
     await page.evaluate(()=>window.actionFixture.nextStickerReceipt('hold'));await receipt().getByRole('button',{name:'Check sticker status',exact:true}).click();beforeChecks=(await checks()).length;

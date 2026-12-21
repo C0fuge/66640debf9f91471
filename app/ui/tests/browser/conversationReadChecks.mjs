@@ -1,3 +1,4 @@
+import { openThreadActions, pressThreadAction } from "./threadActions.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
@@ -18,7 +19,7 @@ export async function checkConversationRead({ browser, url, screenshotDir }) {
   const done = () => page.evaluate(() => window.actionFixture.completedConversationRead());
   const seed = () => page.evaluate(scope => window.actionFixture.seedConversationRead(scope), scope);
   const ready = () => page.waitForFunction(() => Array.from(document.querySelectorAll(".thread-header button"))
-    .some(element => element.textContent === "Mark conversation read" && !element.disabled));
+    .some(element => element.getAttribute("aria-label") === "Mark conversation read" && !element.disabled));
   const picker = page.locator(".topic-picker");
   async function remoteTopic(refresh = false) {
     await button("Topics").click();
@@ -143,6 +144,7 @@ export async function checkConversationRead({ browser, url, screenshotDir }) {
     await page.waitForFunction(() => [...document.querySelectorAll(".thread-header button")].some(
       candidate => candidate.textContent === "Ghost mode" && !candidate.disabled));
     await page.keyboard.press("Control+Shift+g");
+    await openThreadActions(page);
     await page.getByRole("button", { name: "Ghost mode", pressed: true, exact: true }).waitFor();
     const topicProof = await page.evaluate(thread => window.actionFixture.conversationReadProof(thread), scope);
     await mark.click(); await ack.waitFor();
@@ -151,14 +153,14 @@ export async function checkConversationRead({ browser, url, screenshotDir }) {
     assert.equal(await mark.isDisabled(), true, "a cleared topic count also vetoes a fresh proof");
     assert.equal(await remoteCount() - topicRemoteStart, 0, "ghost keeps the explicit operation local in the Core fixture");
     assert.equal((await topicCalls()).length, 2);
-    await button("Ghost mode").click();
+    await pressThreadAction(page, "Ghost mode");
     await page.getByRole("button", { name: "Ghost mode", pressed: false, exact: true }).waitFor();
     await seed(); await ready();
     const unknownProof = await page.evaluate(thread => window.actionFixture.conversationReadProof(thread), scope);
     await page.evaluate(() => window.actionFixture.nextConversationRead("unknown"));
     await mark.click(); await unknown.waitFor();
     assert.equal(await ack.count(), 0);
-    await button("Refresh").click();
+    await pressThreadAction(page, "Refresh");
     await waitForNewProof(scope, unknownProof.ownerContext.contextToken);
     await page.waitForFunction(() => document.querySelector('.thread-scroll')?.getAttribute('aria-busy') === 'false');
     const afterUnknown = await page.evaluate(thread => window.actionFixture.conversationReadProof(thread), scope);

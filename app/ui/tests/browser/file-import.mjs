@@ -1,3 +1,4 @@
+import { chooseMessageAction } from "./messageMenu.mjs";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -93,7 +94,7 @@ try {
 
   await page.goto(new URL("?import&silentAlbum", base).href);
   await open();
-  await page.getByRole("button", {name:"Reply", exact:true}).click();
+  await chooseMessageAction(page, "Reply");
   await field.fill("Hello ");
   await page.evaluate(() => navigator.clipboard.writeText("world"));
   await field.focus();
@@ -205,7 +206,7 @@ try {
 
   await page.goto(new URL("?import&silentAlbum&scheduleAlbum", base).href);
   await open();
-  await page.getByRole("button", { name: "Reply", exact: true }).click();
+  await chooseMessageAction(page, "Reply");
   await field.fill("Keep the separate draft");
   const readyAlbumFiles = () => panel.locator(".composer-file-stage").filter({ hasText: "Ready to send" });
   async function prepareAlbum() {
@@ -285,7 +286,9 @@ try {
   await open();
   await pasteImage();
   assert.deepEqual(await calls("beginFileImport"), []);
+  await page.getByRole("button", {name:"Attach",exact:true}).click();
   assert.equal(await page.getByRole("button", {name:"Choose file",exact:true}).isEnabled(), true);
+  await page.keyboard.press("Escape");
   assert.deepEqual(errors, []);
   console.log("Trusted clipboard, browser file drop, scoped cancellation and explicit file review passed Chromium.");
 } finally {

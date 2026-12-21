@@ -1,3 +1,4 @@
+import { chooseMessageAction } from "./messageMenu.mjs";
 // Run only in remote Chromium against typed synthetic receipts.
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
@@ -19,6 +20,12 @@ try {
     await page.getByRole("button").filter({ hasText: `${account} files` }).click();
     await page.getByRole("heading", { name: `${account} files`, exact: true }).waitFor();
   };
+  const attach = page.getByRole("button", { name: "Attach", exact: true });
+  const fileOption = page.getByRole("button", { name: "Choose file", exact: true });
+  const openAttachments = async () => {
+    if (await attach.getAttribute("aria-expanded") !== "true") await attach.click();
+  };
+  const chooseFile = async () => { await openAttachments(); await fileOption.click(); };
   const files = () => page.getByLabel("Files for this conversation", { exact: true });
   const count = method => page.evaluate(m => window.fileFixture.requests().filter(r => r.method === m).length, method);
   const snapshot = async name => {
@@ -30,7 +37,15 @@ try {
   await chooseChat("Alpha");
   await page.getByLabel("Message", { exact: true }).fill("Preserve this text draft");
   assert.equal(await count("startFileSelection"), 0); assert.equal(await count("enqueueFile"), 0);
-  await page.getByRole("button", { name: "Choose file", exact: true }).click();
+  assert.equal(await fileOption.count(), 0);
+  await attach.press("Enter");
+  await fileOption.waitFor();
+  assert.equal(await fileOption.evaluate(element => document.activeElement === element), true);
+  await page.keyboard.press("Escape");
+  assert.equal(await attach.getAttribute("aria-expanded"), "false");
+  assert.equal(await attach.evaluate(element => document.activeElement === element), true);
+  assert.equal(await count("startFileSelection"), 0);
+  await chooseFile();
   await files().getByText("Copying file…", { exact: true }).waitFor();
   assert.match(await files().textContent(), /Copied 3 bytes of 12 bytes/);
   await page.getByRole("button").filter({ hasText: /^Outbox/ }).click();
@@ -56,7 +71,7 @@ try {
   assert.equal(await files().getByRole("button", { name: "Send file", exact: true }).count(), 0);
   await snapshot("files-admission-unknown.png");
   await page.evaluate(() => window.fileFixture.mode("consumed"));
-  await page.getByRole("button", { name: "Choose file", exact: true }).click();
+  await chooseFile();
   await page.evaluate(() => window.fileFixture.ready("Alpha"));
   await files().getByRole("button", { name: "Send file", exact: true }).click();
   await files().getByText("Added to outbox. Delivery record unavailable.", { exact: true }).waitFor();
@@ -64,11 +79,11 @@ try {
   assert.equal(await page.evaluate(() => "silent" in window.fileFixture.requests().filter(r => r.method === "enqueueFile").at(-1).params), false);
   assert.equal(await page.evaluate(() => "scheduleAt" in window.fileFixture.requests().filter(r => r.method === "enqueueFile").at(-1).params), false);
   await chooseChat("Beta"); await page.evaluate(() => window.fileFixture.hold());
-  await page.getByRole("button", { name: "Choose file", exact: true }).click();
+  await chooseFile();
   await chooseChat("Alpha"); await page.evaluate(() => window.fileFixture.release());
   await page.getByRole("button").filter({ hasText: /^Files/ }).click();
   assert.equal(await files().getByText("Ready to send", { exact: true }).count(), 0, "late Beta receipt cannot enter Alpha");
-  await page.getByRole("button", { name: "Choose file", exact: true }).click();
+  await chooseFile();
   await page.evaluate(() => window.fileFixture.ready("Alpha"));
   await files().getByLabel("File caption", { exact: true }).fill("keep caption after unknown removal");
   await page.evaluate(() => window.fileFixture.removalUnknown());
@@ -78,11 +93,15 @@ try {
   assert.equal(await count("enqueueFile"), 2);
   assert.equal(await files().getByRole("button", { name: "Send file", exact: true }).count(), 0);
   assert.equal(await files().getByRole("button", { name: "Remove unsent file", exact: true }).count(), 0);
-  assert.equal(await page.getByRole("button", { name: "Choose file", exact: true }).isDisabled(), true);
+  await openAttachments();
+  assert.equal(await fileOption.isDisabled(), true);
+  await page.keyboard.press("Escape");
   await files().getByRole("button", { name: "Reload file status", exact: true }).click();
   await files().getByText(/This copy remains counted/).waitFor();
   assert.equal(await count("cancelFileSelection"), 1, "reload cannot repeat an unknown removal");
-  assert.equal(await page.getByRole("button", { name: "Choose file", exact: true }).isDisabled(), true);
+  await openAttachments();
+  assert.equal(await fileOption.isDisabled(), true);
+  await page.keyboard.press("Escape");
   assert.equal(await page.evaluate(() => window.fileFixture.removalCaption()), "keep caption after unknown removal");
   assert.equal(await page.getByLabel("Message", { exact: true }).inputValue(), "Preserve this text draft");
   await snapshot("files-removal-unknown.png");
@@ -90,7 +109,7 @@ try {
   await snapshot("files-removal-unknown-mobile.png");
   await page.setViewportSize({ width: 1280, height: 1000 });
   await page.evaluate(() => window.fileFixture.clearRemovalFixture());
-  await page.getByRole("button", { name: "Choose file", exact: true }).click();
+  await chooseFile();
   await files().getByText("Copying file…", { exact: true }).waitFor();
   await page.evaluate(() => { window.fileFixture.ready("Alpha"); window.fileFixture.capacity(); });
   await files().getByText(/Some copies still count toward storage/).waitFor();
@@ -124,7 +143,7 @@ try {
   const message = page.getByLabel("Message", { exact: true });
   await message.fill("Separate text draft");
   const prepare = async () => {
-    await page.getByRole("button", { name: "Choose file", exact: true }).click();
+    await chooseFile();
     await files().getByText("Copying file…", { exact: true }).waitFor();
     await page.evaluate(() => window.fileFixture.ready("Alpha"));
     return files().locator(".composer-file-stage").filter({ hasText: "Ready to send" });
@@ -215,7 +234,7 @@ try {
 
   await page.goto(new URL("?import&scheduleFileReply", server.resolvedUrls.local[0]).href);
   await chooseChat("Alpha");
-  const chooseReply = () => page.getByRole("button", { name: "Reply", exact: true }).click();
+  const chooseReply = () => chooseMessageAction(page, "Reply");
   await chooseReply();
   const replyStage = await prepare();
   const scheduleReply = replyStage.getByRole("button", { name: "Schedule file", exact: true });

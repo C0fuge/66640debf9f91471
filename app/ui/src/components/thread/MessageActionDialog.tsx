@@ -1,32 +1,9 @@
 import { useLocale } from "../../i18n";
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import type { CoreClient, Message, PluginSummary } from "../../core";
-import { messageActions, type MessageAction } from "./actions";
+import type { Message } from "../../core";
+import type { MessageAction } from "./actions";
 
 export type ActionSelection = { kind: "edit" | "delete" | "pin" | "unpin"; message: Message; deleteForMe: boolean; caption?: true };
-
-export function MessageActionButtons({ client, plugin, message, disabled, select, reply, profile, forward, forwardSelection }: {
-  client: CoreClient; plugin?: PluginSummary | null; message: Message; disabled: boolean; select: (action: ActionSelection) => void;
-  reply?: () => void; profile?: () => void; forward?: () => void;
-  forwardSelection?: { active: boolean; disabled: boolean; toggle: () => void };
-}) {
-  const { t } = useLocale();
-  const actions = messageActions(client, plugin, message);
-  const choose = (kind: ActionSelection["kind"]) => select({
-    kind, message, deleteForMe: actions.deleteForMe, ...(kind === "edit" && actions.editCaption ? { caption: true } : {}),
-  });
-  return <div className="thread-message-actions" aria-label={t("Message actions")}>
-    {profile && <button type="button" disabled={disabled} onClick={profile}>{t("View user profile")}</button>}
-    {reply && <button type="button" disabled={disabled} onClick={reply}>{t("Reply")}</button>}
-    {forward && <button type="button" disabled={disabled} onClick={forward}>{t("Forward")}</button>}
-    {forwardSelection && <button type="button" aria-pressed={forwardSelection.active}
-      disabled={disabled || forwardSelection.disabled} onClick={forwardSelection.toggle}>{t("Select for forwarding")}</button>}
-    {actions.showEdit && <button type="button" disabled={disabled || !actions.edit} onClick={() => choose("edit")}>{t(actions.editCaption ? "Edit caption" : "Edit")}</button>}
-    {actions.showDelete && <button type="button" disabled={disabled || !actions.delete} onClick={() => choose("delete")}>{t("Delete")}</button>}
-    {message.isPinned ? actions.showUnpin && <button type="button" disabled={disabled || !actions.unpin} onClick={() => choose("unpin")}>{t("Unpin")}</button>
-      : actions.showPin && <button type="button" disabled={disabled || !actions.pin} onClick={() => choose("pin")}>{t("Pin")}</button>}
-  </div>;
-}
 
 export function MessageActionDialog({ selection, busy, unavailable = false, close, submit }: {
   selection: ActionSelection; busy: boolean; unavailable?: boolean; close: () => void; submit: (action: MessageAction) => void;

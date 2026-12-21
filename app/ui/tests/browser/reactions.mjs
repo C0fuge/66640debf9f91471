@@ -1,5 +1,6 @@
 // Remote Chromium only. Real App/ThreadPane and synthetic proof/receipt provider.
 import assert from "node:assert/strict";
+import { chooseMessageAction } from "./messageMenu.mjs";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
@@ -23,7 +24,12 @@ try {
   };
   const bubble = caption => page.getByRole("article").filter({ hasText: caption });
   const panel = () => page.getByRole("dialog");
-  const open = caption => bubble(caption).getByRole("button", { name: "View/refresh reactions", exact: true }).click();
+  async function open(caption) {
+    const scope = bubble(caption);
+    const summary = scope.getByRole("button", { name: "View/refresh reactions", exact: true });
+    if (await summary.count()) await summary.click();
+    else await chooseMessageAction(page, "View/refresh reactions", scope);
+  }
   const close = () => panel().getByRole("button", { name: "Close panel", exact: true }).click();
   const requests = () => page.evaluate(() => window.reactionFixture.requests());
   const count = async method => (await requests()).filter(request => request.method === method).length;

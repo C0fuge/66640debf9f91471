@@ -3,7 +3,7 @@ import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AccountSummary, CoreClient, Message, OrdinaryReactionKey, PluginSummary, ReactionContext, ReactionSnapshot } from "../src/core";
-import { ReactionPanel, ReactionSummary } from "../src/components/thread/ReactionPanel";
+import { ReactionPanel, ReactionSummary, reactionSummaryDetails } from "../src/components/thread/ReactionPanel";
 import { isReactionKey, isReactionSnapshot, reactionKeyId, reactionPermissions, reactionSession, type ReactionPermissions, type ReactionPlan } from "../src/components/thread/reactions";
 
 const heart: OrdinaryReactionKey = { kind: "emoji", emoji: "❤️" }, plain: OrdinaryReactionKey = { kind: "emoji", emoji: "❤" };
@@ -26,7 +26,9 @@ test("cached component chips are bounded/inert and mounting the real panel makes
   const client = core({ refreshMessageReactions: async () => { calls++; return fresh(); }, setMessageReactions: async () => { calls++; return { snapshot: null }; },
     listMessageReactors: async () => { calls++; return { items: [], nextCursor: null }; } });
   const values = Array.from({ length: 12 }, (_, i) => ({ key: { kind: "custom" as const, id: i === 0 ? '<img src=x onerror="fixture">' : `id-${i}` }, count: null, mine: null }));
-  const markup = renderToStaticMarkup(createElement(ReactionSummary, { client, thread, message: { ...message, reactions: { items: values } }, plugin, disabled: false, select: () => {} }));
+  const details = reactionSummaryDetails(client, plugin, { ...message, reactions: { items: values } });
+  assert.ok(details?.cached && details.canOpen);
+  const markup = renderToStaticMarkup(createElement(ReactionSummary, { cached: details.cached, shown: details.shown, disabled: false, open: () => {} }));
   assert.equal((markup.match(/<li>/g) ?? []).length, 8);
   assert.match(markup, /partial view|View\/refresh reactions/); assert.match(markup, /count unknown.*your choice unknown/);
   assert.match(markup, /&lt;img/); assert.doesNotMatch(markup, /<img|src=\"|href=|checked/);
@@ -34,7 +36,7 @@ test("cached component chips are bounded/inert and mounting the real panel makes
   assert.match(panel, /Caption &lt;svg/); assert.match(panel, /refresh required/); assert.doesNotMatch(panel, /<svg|checked|reorder|chosen.order/i);
   assert.equal(calls, 0);
   for (const value of [{ ...message, deleted: true }, { ...message, messageId: "local:echo" }, { ...message, delivery: "failed", replyTo: null }]) {
-    assert.equal(renderToStaticMarkup(createElement(ReactionSummary, { client, thread, message: value, plugin, disabled: false, select: () => {} })), "");
+    assert.equal(reactionSummaryDetails(client, plugin, value), null);
   }
 });
 

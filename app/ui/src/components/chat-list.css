@@ -1,6 +1,17 @@
 .chat-pane { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .chats-heading { padding: 19px 18px 0; border-bottom: 1px solid var(--border); }
 .chats-heading h1 { margin: 0; font-size: 27px; line-height: 1.2; letter-spacing: -.9px; font-weight: 650; }
+.chats-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.chat-group-actions { position: relative; }
+.chat-group-toggle { display: grid; place-items: center; width: 36px; min-height: 36px; border: 0; background: transparent; color: var(--muted); }
+.chat-group-toggle:hover, .chat-group-toggle[aria-expanded="true"] { color: var(--accent-text); background: var(--rail-hover); }
+.chat-group-options {
+  position: absolute; z-index: 3; inset-inline-end: 0; top: calc(100% + 4px);
+  display: grid; min-width: max-content; max-width: calc(100vw - 36px); padding: 4px;
+  border: 1px solid var(--border); border-radius: 9px; background: var(--surface); box-shadow: 0 6px 18px #0003;
+}
+.chat-group-options button { min-height: 40px; padding: 8px 12px; border: 0; background: transparent; text-align: start; }
+.chat-group-options button:hover, .chat-group-options button:focus-visible { background: var(--selected); }
 .account-caption { display: flex; align-items: baseline; gap: 7px; margin: 5px 0 18px; color: var(--muted); font-size: 12px; }
 .account-caption span:first-child { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .platform-name::before { content: "·"; margin-right: 7px; }

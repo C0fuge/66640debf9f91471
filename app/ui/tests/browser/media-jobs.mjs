@@ -1,3 +1,4 @@
+import { pressThreadAction } from "./threadActions.mjs";
 // Remote Chromium only. Real App/ThreadPane; all accounts, jobs and copies are synthetic.
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
@@ -127,7 +128,7 @@ try {
   assert.equal(await page.getByText("Alpha download caption", { exact: true }).count(), 0, "fresh history does not restore the deleted attachment row");
   assert.deepEqual(await starts(), writes, "reset never automatically downloads or saves the discarded attachment");
   assert.equal(await page.evaluate(() => window.mediaJobsFixture.copies()), 1);
-  await page.getByRole("button", { name: "Attachment jobs", exact: true }).click();
+  await pressThreadAction(page, "Attachment jobs");
   await panel().getByLabel("Job scope").selectOption({ label: "Topic 42" });
   await panel().getByRole("button", { name: "Earlier jobs", exact: true }).click();
   const deletedJob = panel().locator("[data-job-id=Alpha-old-1]");
@@ -213,7 +214,7 @@ try {
     if (older) {
       await page.getByText("Mixed album caption", { exact: true }).waitFor();
       assert.equal(await viewerPhoto().count(), 0, "the older target is outside the latest History window");
-      await page.getByRole("button", { name: "Shared media", exact: true }).click();
+      await pressThreadAction(page, "Shared media");
       await panel().getByRole("button", { name: "Search media", exact: true }).click();
       await panel().getByRole("button", { name: "Open saved message", exact: true }).click();
       await page.getByRole("button", { name: "Back to latest saved messages", exact: true }).waitFor();
