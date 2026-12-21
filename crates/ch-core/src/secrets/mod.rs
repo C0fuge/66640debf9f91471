@@ -435,9 +435,10 @@ mod tests {
             let lock = Arc::new(DataDirectoryLock::acquire(&profile).unwrap());
             let store = KeyringSecretStore::open_profile_backend(lock.clone(), backend.clone()).await.unwrap();
             let authority = store.keyring_profile().unwrap();
+            let startup = authority.before_database(lock).unwrap();
             let live = ch_db::Db::open(profile.join("hub.db")).unwrap();
             assert!(authority.check_admitted_database(live.conn()).is_err());
-            authority.before_database(lock).unwrap().authorize(live.conn(), &[]).unwrap();
+            startup.authorize(live.conn(), &[]).unwrap();
             authority.check_admitted_database(live.conn()).unwrap();
             let calls = backend.1.load(Ordering::Relaxed);
 
