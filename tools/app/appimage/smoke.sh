@@ -2,10 +2,26 @@
 # Actions smoke with no platform accounts, credentials or network access.
 set -euo pipefail
 if [[ "${1:-}" == --desktop ]]; then
-  gnome-keyring-daemon --foreground --components=secrets > "$HOME/keyring.log" 2>&1 &
+  gnome-keyring-daemon --foreground --components=secrets --unlock \
+    < <(printf '%s' 'fixture-only-keyring') > "$HOME/keyring.log" 2>&1 &
   keyring_pid=$!
   trap 'kill "$keyring_pid" 2>/dev/null || true' EXIT
   gdbus wait --session --timeout=10 org.freedesktop.secrets
+  service=/org/freedesktop/secrets
+  collection=$service/collection/login
+  default_alias=$(gdbus call --session --dest org.freedesktop.secrets --object-path "$service" \
+    --method org.freedesktop.Secret.Service.ReadAlias default)
+  if [[ "$default_alias" != "(objectpath '$collection',)" ]]; then
+    printf '%s\n' 'The disposable Secret Service default collection is missing.' >&2
+    cat "$HOME/keyring.log" >&2
+    exit 1
+  fi
+  locked=$(gdbus call --session --dest org.freedesktop.secrets --object-path "$collection" \
+    --method org.freedesktop.DBus.Properties.Get org.freedesktop.Secret.Collection Locked)
+  if [[ "$locked" != '(<false>,)' ]]; then
+    printf '%s\n' 'The disposable Secret Service default collection is locked.' >&2
+    exit 1
+  fi
   "$2" > "$HOME/desktop.log" 2>&1 &
   desktop_pid=$!
   trap 'kill "$desktop_pid" "$keyring_pid" 2>/dev/null || true; wait "$desktop_pid" 2>/dev/null || true' EXIT
