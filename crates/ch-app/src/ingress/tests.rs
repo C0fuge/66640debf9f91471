@@ -2,7 +2,7 @@ use super::*;
 use crate::{App, SaveDialogCallback};
 use ch_core::{
     host::MemorySecretStore,
-    outbox::OutboxState,
+    outbox::{OutboxChange, OutboxItem, OutboxKind, OutboxState},
     runtime::{CoreConfig, NewAccount},
 };
 use ch_db::{ConversationRow, TopicRow};
@@ -72,19 +72,12 @@ async fn staged_file_schedule_sends_only_the_exact_cached_bare_reply() {
         assert!(!crate::wire::valid_scheduled_text_transport_frame(&duplicate));
         assert!(f.calls().is_empty());
         if !confirmed { std::fs::write(f.root.path().join("missing-scheduled-file-reply"), b"").unwrap(); }
+        let mut changes = app.outbox.subscribe();
         assert_eq!(call(&app, "enqueueFile", request.clone()).await["ok"], true);
+        let final_item = f.settled_file_schedule(&mut changes, date).await;
         let accepted = f.state(&app, "scheduled-reply", "enqueued").await;
         let cid = accepted["outboxId"].as_str().unwrap();
-        let final_item = tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                if let Some(item) = app.outbox.get_by_client_id(cid).unwrap()
-                    && matches!(item.state, OutboxState::Sent | OutboxState::Failed)
-                {
-                    break item;
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        }).await.unwrap();
+        assert_eq!(final_item.client_id, cid);
         assert_eq!(final_item.echo_message_id, None);
         assert_eq!(final_item.schedule_at, Some(date));
         if confirmed {
@@ -163,20 +156,13 @@ async fn staged_file_schedule_retires_only_confirmed_sources_and_preserves_same_
         silent["silent"] = json!(true);
         assert_eq!(call(&app, "enqueueFile", silent).await["ok"], false);
         assert!(f.calls().is_empty());
+        let mut changes = app.outbox.subscribe();
         assert_eq!(call(&app, "enqueueFile", request.clone()).await["ok"], true);
+        let final_item = f.settled_file_schedule(&mut changes, date).await;
         let accepted = f.state(&app, "schedule-file", "enqueued").await;
         let cid = accepted["outboxId"].as_str().unwrap();
+        assert_eq!(final_item.client_id, cid);
         let expected = if confirmed { OutboxState::Sent } else { OutboxState::Failed };
-        let final_item = tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                if let Some(item) = app.outbox.get_by_client_id(cid).unwrap()
-                    && matches!(item.state, OutboxState::Sent | OutboxState::Failed)
-                {
-                    break item;
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        }).await.unwrap();
         assert_eq!(final_item.state, expected);
         assert_eq!(final_item.schedule_at, Some(date));
         assert_eq!(final_item.echo_message_id, None);
@@ -517,6 +503,28 @@ impl Fixture {
         )
         .await["value"]
             .clone()
+    }
+    async fn settled_file_schedule(
+        &self,
+        changes: &mut broadcast::Receiver<OutboxChange>,
+        date: i64,
+    ) -> OutboxItem {
+        // Polling the outbox or reconciling the stage would contend with the
+        // original ingest guard needed for the first native pipe write.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let OutboxChange::Item(item) = changes.recv().await.unwrap()
+                    && item.account_id == self.thread.account_id
+                    && item.chat_id == self.thread.chat_id
+                    && item.topic_id == self.thread.topic_id
+                    && item.kind == OutboxKind::SendFile
+                    && item.schedule_at == Some(date)
+                    && matches!(item.state, OutboxState::Sent | OutboxState::Failed)
+                {
+                    break item;
+                }
+            }
+        }).await.expect("scheduled file did not reach a terminal state")
     }
     async fn state(&self, app: &App, key: &str, want: &str) -> Value {
         let mut last=Value::Null;
