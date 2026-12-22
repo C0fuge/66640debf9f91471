@@ -24,7 +24,25 @@ async fn fixture_for(mode:&str, plugin: &str)->(App,Thread) {
     let account=app.core.accounts().add(NewAccount::new(plugin)).await.unwrap().account_id;
     let thread=Thread{account_id:account.clone(),chat_id:"chat".into(),topic_id:None};
     let root=app.core.host().config().cache_dir(&account);let cached=root.join("cached.bin");std::fs::write(&cached,b"isolated attachment").unwrap();
-    if mode.starts_with("automatic") { return (app, thread); }
+    if mode.starts_with("automatic") {
+        // account.start can return before the separate status notification is
+        // committed. Live media must see both the Host run and its saved status.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let row = app.account(&thread.account_id).await.unwrap();
+                if row.enabled
+                    && row.state == "connected"
+                    && !row.reconnecting
+                    && row.me_user_id.as_deref() == Some("900")
+                    && app.core.host().connected_account_token(plugin, &thread.account_id).is_some()
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.expect("automatic media fixture did not commit its original connected status");
+        return (app, thread);
+    }
     app.read(move|db|{let c=ch_db::insert_conversation(db.conn(),&ConversationRow{account_id:account.clone(),chat_id:"chat".into(),kind:"group".into(),..Default::default()})?;
         ch_db::insert_conversation(db.conn(),&ConversationRow{account_id:account,chat_id:"other".into(),kind:"group".into(),..Default::default()})?;
         ch_db::insert_topic(db.conn(),&TopicRow{conversation_id:c,topic_id:"topic".into(),title:"Topic".into(),..Default::default()})?;
@@ -53,7 +71,7 @@ async fn wait_state(app:&App,thread:&Thread,key:&str,state:&str)->Value {
     tokio::time::timeout(Duration::from_secs(8),async {loop {let j=job(app,thread,key).await;if j["state"]==state{return j;}tokio::time::sleep(Duration::from_millis(5)).await;}}).await.unwrap_or_else(|_|panic!("job did not reach {state}"))
 }
 fn trace(app:&App)->Vec<Value> {std::fs::read_to_string(app.core.data_dir().join("trace.jsonl")).unwrap_or_default().lines().map(|l|serde_json::from_str(l).unwrap()).collect()}
-async fn wait_rpc(app:&App) {tokio::time::timeout(Duration::from_secs(5),async{while !trace(app).iter().any(|r|r["method"]=="media.download"){tokio::time::sleep(Duration::from_millis(5)).await;}}).await.unwrap();}
+async fn wait_rpc(app:&App) {tokio::time::timeout(Duration::from_secs(5),async{while !trace(app).iter().any(|r|r["method"]=="media.download"){tokio::time::sleep(Duration::from_millis(5)).await;}}).await.expect("media fixture did not receive a download request");}
 async fn release(app:&App,thread:&Thread) {let _:Value=app.core.host().call("media_fixture","messages.fetch_recent",
     &json!({"account_id":thread.account_id,"chat_id":"fixture-release","limit":1})).await.unwrap();}
 async fn cancel(app:&App,thread:&Thread,key:&str)->Value {let j=job(app,thread,key).await;call(app,"cancelMediaJob",json!({"thread":thread,"sessionId":app.media.session,"jobId":j["id"]})).await}
