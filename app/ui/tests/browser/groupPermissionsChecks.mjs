@@ -118,7 +118,17 @@ export async function checkGroupPermissions({page,screenshotDir,chooseTopic}){
     await page.waitForFunction(()=>document.querySelectorAll('.composer-outbox-list > li').length===12);
     const afterSending=await snapshot();for(const key of ['heading','draft','caption','reply','outbox','warning','sends','writes','media','viewer'])assert.deepEqual(afterSending[key],original[key],`sending permissions A-B-A preserves ${key}`);
   }finally{
-    if(await panel().count())await close();await closeFlags();await page.evaluate(({scope,preferences})=>{window.actionFixture.releaseGroupPermissionsRead();window.actionFixture.releaseGroupPermissionsWrite();window.actionFixture.crowdedComposer(scope,false);window.actionFixture.groupPermissions(false);window.actionFixture.externalPreferences(preferences);},{scope,preferences});await page.setViewportSize({width:1280,height:900});
+    // The mobile thread can hide a still-mounted chat preferences panel.
+    await page.setViewportSize({width:1280,height:900});
+    // Failures during the Russian assertions leave both panels translated.
+    for (const selector of ['.group-permissions-panel', '.chat-flags-panel']) {
+      const opened=page.locator(selector);
+      if(await opened.isVisible()){
+        await opened.getByRole('button',{name:/^(Close|Закрыть)$/}).click();
+        await opened.waitFor({state:'hidden'});
+      }
+    }
+    await page.evaluate(({scope,preferences})=>{window.actionFixture.releaseGroupPermissionsRead();window.actionFixture.releaseGroupPermissionsWrite();window.actionFixture.crowdedComposer(scope,false);window.actionFixture.groupPermissions(false);window.actionFixture.externalPreferences(preferences);},{scope,preferences});
     await pane().locator('.chat-row').filter({hasText:'Alpha chat'}).click();await chooseTopic('Alpha Remote <topic>');
   }
   // Selecting the whole chat and then its topic remounts the composer with Files collapsed.

@@ -26,6 +26,7 @@
 
 .group-permission-row { margin: 12px 0; }
 .group-permissions-panel .group-permission-row label { display: flex; align-items: flex-start; gap: 8px; min-height: 36px; }
+.group-permissions-panel .group-metadata-review pre { white-space: break-spaces; }
 .group-permission-row input { appearance: none; position: relative; flex: none; width: 36px; height: 20px; margin: 0; border: 1px solid var(--control-border); border-radius: 12px; background: var(--control-bg); }
 .group-permission-row input::before { content: ""; position: absolute; width: 14px; height: 14px; left: 2px; top: 2px; border-radius: 50%; background: var(--text); }
 .group-permission-row input:checked { background: var(--accent-text); }

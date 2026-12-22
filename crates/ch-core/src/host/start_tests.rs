@@ -712,6 +712,81 @@ async fn original_recording_responses_and_cancellation_require_actual_byte_zero(
 }
 
 #[tokio::test]
+async fn poll_ack_can_arrive_before_the_first_positive_write_returns() {
+    use std::{pin::Pin, sync::mpsc as sync_mpsc, task::{Context, Poll}};
+
+    struct HeldPollWrite {
+        accepted: Option<oneshot::Sender<Vec<u8>>>,
+        release: sync_mpsc::Receiver<()>,
+    }
+    impl tokio::io::AsyncWrite for HeldPollWrite {
+        fn poll_write(mut self: Pin<&mut Self>, _: &mut Context<'_>, bytes: &[u8])
+            -> Poll<std::io::Result<usize>> {
+            self.accepted.take().unwrap().send(bytes.to_vec()).unwrap();
+            self.release.recv_timeout(Duration::from_secs(5)).unwrap();
+            Poll::Ready(Ok(bytes.len()))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    let (_temp, core) = fixture().await;
+    let registry = core.host().test_registry();
+    let (conn, queued) = connection(&registry);
+    let id = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
+    let method = "polls.create";
+    let timeout = Duration::from_secs(8);
+    let deadline = Instant::now() + timeout;
+    let params = serde_json::json!({"account_id":"owner","chat_id":"chat","question":"Fixture?","options":["One","Two"]});
+    let lease = Arc::new(crate::clear_history::SendFence::default().send("owner", "chat").unwrap());
+    let record = ordinary_send::Record::new(conn.clone(), id, method, &params, deadline, None,
+        ordinary_send::Owners { lease, sign_out_work: None, album: None, receipt: None,
+            forward: None, scheduled: None, attention: None });
+    let (reply, mut received) = oneshot::channel();
+    conn.ordinary_sends().insert(id, record.clone());
+    conn.pending().insert(id, Pending { owner: PendingOwner::default(),
+        kind: PendingKind::OrdinarySend(record.clone()), method, deadline, timeout, reply, _done: None });
+    let frame = encode(&Request::new(id, method, &params)).unwrap();
+    assert!(record.queue(frame.clone()));
+    assert!(conn.writer.try_send(Out::Close).is_ok());
+
+    let (accepted, recorded) = oneshot::channel();
+    let (release, wait) = sync_mpsc::channel();
+    let runtime = tokio::runtime::Handle::current();
+    let writer = tokio::task::spawn_blocking(move || {
+        runtime.block_on(writer_loop(HeldPollWrite { accepted: Some(accepted), release: wait }, queued))
+    });
+    assert_eq!(tokio::time::timeout(timeout, recorded).await.unwrap().unwrap(), frame);
+    let gate = record.publication_gate().expect("ordinary polls need the publication gate");
+    assert!(matches!(gate.try_lock(), Err(std::sync::TryLockError::WouldBlock)));
+
+    let acknowledgement = serde_json::json!({"message":{"id":"created-poll","chat_id":"chat","direction":"out",
+        "sent_at":"2026-11-01T00:00:00.000Z","poll":{"id":"fixture-poll","question":"Fixture?","options":[
+            {"id":"1","text":"One"},{"id":"2","text":"Two"}]}}});
+    let response = encode(&Response::ok(RequestId::Number(id), acknowledgement.clone())).unwrap();
+    let (arrived, arriving) = oneshot::channel();
+    let reader_conn = conn.clone();
+    let reader = tokio::task::spawn_blocking(move || {
+        arrived.send(()).unwrap();
+        assert!(!ordinary_send::observe_response(&reader_conn, &response));
+        resolve(&reader_conn, &registry, RequestId::Number(id), Ok(acknowledgement.clone()));
+        acknowledgement
+    });
+    tokio::time::timeout(timeout, arriving).await.unwrap().unwrap();
+    assert!(matches!(received.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+    release.send(()).unwrap();
+    let expected = tokio::time::timeout(timeout, reader).await.unwrap().unwrap();
+    assert_eq!(tokio::time::timeout(timeout, received).await.unwrap().unwrap().unwrap(), expected);
+    assert!(tokio::time::timeout(timeout, writer).await.unwrap().unwrap().is_none());
+    assert!(!conn.ordinary_sends().contains_key(&id));
+    core.shutdown().await;
+}
+
+#[tokio::test]
 async fn scheduled_response_decoded_before_pending_birth_cannot_steal_original_writer() {
     use serde_json::json;
     let (_temp, core) = fixture().await;

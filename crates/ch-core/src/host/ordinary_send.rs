@@ -133,7 +133,9 @@ fn pin_read_correlated(fields: &[(String, &[u8])], id: i64) -> bool {
 }
 impl FramePublication for Record {
     fn publication_gate(&self) -> Option<&Mutex<()>> {
-        (self.album.is_some() || self.receipt.is_some() || self.forward.is_some() || self.requires_raw_reply()).then_some(&self.publication)
+        // Even an ordinary reply can reach the reader before the first positive
+        // write returns. Both sides must observe publication under the same gate.
+        Some(&self.publication)
     }
 
     fn read_receipt(&self) -> Option<(&ReadFrame, &Registry)> {
