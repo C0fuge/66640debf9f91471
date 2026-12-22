@@ -65,6 +65,7 @@ import { MessageRepliesPanel } from "./thread/MessageRepliesPanel";
 import { MessageExtrasPanel } from "./thread/MessageExtrasPanel";
 import { callbackButtons,messageExtraTarget,type MessageExtraTarget } from "./thread/messageExtras";
 import { ChatWallpaperLayer } from "./ChatWallpaper";
+import "./thread/attachment-media.css";
 import "./thread.css";
 
 function deliveryLabel(value: string, render: (value: string) => string) {

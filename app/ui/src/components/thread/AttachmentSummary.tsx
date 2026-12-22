@@ -3,7 +3,6 @@ import { useState, type ReactNode } from "react";
 import { Clapperboard, EyeOff, File, FileText, Film, Image, Mic, Music2, Paperclip, Sticker } from "lucide-react";
 import type { AlbumAttachment, Attachment, Message, ThreadKey } from "../../core";
 import { selectAlbumAttachment } from "./albumAttachments";
-import "./attachment-media.css";
 
 const labels: Record<string, string> = {
   photo: "Photo", video: "Video", gif: "GIF", sticker: "Sticker", voice: "Voice message",

@@ -43,7 +43,9 @@ test("attachment metadata remains inert text and captions stay alongside the sum
   assert.match(markup, /&lt;script&gt;kind&lt;\/script&gt;/);
   assert.match(markup, /&lt;svg\/onload=fixture&gt;/);
   assert.match(markup, /Caption stays 😀/);
-  assert.doesNotMatch(markup, /<(img|svg|script|a)\b|href=|src=\"|<button/);
+  assert.equal((markup.match(/<svg\b/g) ?? []).length, 1, "only the decorative file icon is markup");
+  assert.match(markup, /<svg\b[^>]*class="lucide lucide-file"[^>]*aria-hidden="true"/);
+  assert.doesNotMatch(markup, /<(img|script|a|button)\b|href=|src=\"/);
   assert.deepEqual(attachmentFacts({ ...attachment, kind: "__proto__" }), ["__proto__", "text/plain", "1,024 bytes"]);
 });
 
@@ -65,7 +67,9 @@ test("spoilers, deleted messages and local echoes withhold details; old mediaKin
   assert.doesNotMatch(hidden, /Secret filename|text\/plain|1,024/);
   assert.equal(render({ ...message, deleted: true }), "");
   for (const value of [{ ...message, messageId: "local:fixture" }, { ...message, delivery: "sending", replyTo: null }, { ...message, delivery: "failed", replyTo: null }]) {
-    assert.equal(render(value), '<div class="thread-media">Attachment</div>');
+    const pending = render(value);
+    assert.match(pending, /<span class="thread-media">Attachment<\/span>/);
+    assert.doesNotMatch(pending, /thread-attachment-(name|facts)|<button\b|href=|src="/);
   }
   assert.match(render({ ...message, attachment: undefined, mediaKind: "photo" }), /Photo attachment/);
   assert.equal(render({ ...message, attachment: null, mediaKind: null }), "");

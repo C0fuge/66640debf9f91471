@@ -62,7 +62,7 @@ test("comment counts use the number and plural forms of the active locale", () =
 
 test("attachment and rich-text disclosure labels translate without revealing or translating private content", () => {
   const shown = render("ru", createElement(AttachmentSummary, { thread, message }));
-  assert.match(shown, /<strong>Документ<\/strong>/);
+  assert.match(shown, /<strong class="attachment-kind-label">Документ<\/strong>/);
   assert.match(shown, />Photo<\/span>/, "a filename matching a catalog key remains literal");
   const hidden = render("ru", createElement(AttachmentSummary, { thread,
     message: { ...message, attachment: { ...attachment, name: "private synthetic filename", hasSpoiler: true } } }));
