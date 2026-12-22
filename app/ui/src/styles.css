@@ -27,10 +27,10 @@
 :root[data-avatar-shape="rounded"] { --avatar-radius: 28%; }
 :root[data-avatar-shape="square"] { --avatar-radius: 0; }
 @keyframes ui-fade-in { from { opacity: 0; } }
-@keyframes open-chat { from { translate: 16px 0; opacity: .6; } }
-@keyframes return-list { from { translate: -12px 0; opacity: .65; } }
+@keyframes open-chat { from { opacity: .6; } }
+@keyframes return-list { from { opacity: .65; } }
 @keyframes ui-popup-enter { from { opacity: .35; scale: .96; } }
-@keyframes dialog-enter { from { opacity: .25; translate: 0 10px; scale: .98; } }
+@keyframes dialog-enter { from { opacity: .25; } }
 dialog[open] { animation: dialog-enter var(--ui-motion); }
 dialog[open]::backdrop { animation: ui-fade-in var(--ui-motion); }
 :is(.app-settings-button,.back-to-chats,.thread-header-button,.composer-control-button,.chat-group-toggle,.account-tools button):enabled:active,
@@ -110,10 +110,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .chat-column { grid-area: chats; background: var(--surface); border-right: 1px solid var(--chrome-divider); }
 .thread-column { grid-area: thread; background: var(--canvas); }
 @media (max-width: 700px) {
-  .workspace {
-    grid-template: "rail tools" auto "rail chats" minmax(0,1fr) / 62px minmax(0,1fr);
-    overflow-x: clip;
-  }
+  .workspace { grid-template: "rail tools" auto "rail chats" minmax(0,1fr) / 62px minmax(0,1fr); }
   .thread-column { display: none; }
   .hub[data-thread-open="true"] .workspace { grid-template: "tools" auto "thread" minmax(0,1fr) / minmax(0,1fr); }
   .hub[data-thread-open="true"] :is(.account-rail,.chat-column) { display: none; }
