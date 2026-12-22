@@ -3,8 +3,7 @@
   padding: 0; border: 1px solid var(--chrome-divider); border-radius: 16px;
   color: var(--text); background: var(--surface); box-shadow: var(--floating-shadow);
 }
-.cached-media-viewer[open] { display: flex; animation: media-enter var(--ui-motion); }
-@keyframes media-enter { from { opacity: .4; scale: .96; } }
+.cached-media-viewer[open] { display: flex; animation: ui-fade-in var(--ui-motion); }
 .cached-media-stage { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; }
 .cached-media-stage:fullscreen { background: var(--surface); color: var(--text); }
 .cached-media-stage:fullscreen .cached-image-canvas { flex: 1 1 auto; }

@@ -110,7 +110,10 @@ button { -webkit-tap-highlight-color: transparent; }
 .chat-column { grid-area: chats; background: var(--surface); border-right: 1px solid var(--chrome-divider); }
 .thread-column { grid-area: thread; background: var(--canvas); }
 @media (max-width: 700px) {
-  .workspace { grid-template: "rail tools" auto "rail chats" minmax(0,1fr) / 62px minmax(0,1fr); }
+  .workspace {
+    grid-template: "rail tools" auto "rail chats" minmax(0,1fr) / 62px minmax(0,1fr);
+    overflow-x: clip;
+  }
   .thread-column { display: none; }
   .hub[data-thread-open="true"] .workspace { grid-template: "tools" auto "thread" minmax(0,1fr) / minmax(0,1fr); }
   .hub[data-thread-open="true"] :is(.account-rail,.chat-column) { display: none; }
