@@ -38,6 +38,7 @@
 
 .group-member-invite-panel { border-block:1px solid var(--border); padding-block:12px; margin-block:12px; }
 .group-member-invite-panel p,.group-member-invite-panel dd,.group-member-invite-panel strong,.group-member-invite-panel small { overflow-wrap:anywhere; white-space:pre-wrap; }
+.group-member-invite-panel .group-metadata-review > p { white-space: normal; }
 .group-member-invite-panel fieldset { min-width:0; margin-block:12px; }
 .group-member-invite-panel input[type="search"] { box-sizing:border-box; width:100%; min-height:44px; margin-block:8px; }
 .group-invite-choices { list-style:none; padding:0; max-height:240px; overflow:auto; }
