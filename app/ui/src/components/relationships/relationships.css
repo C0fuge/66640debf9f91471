@@ -19,5 +19,11 @@
 .person-categories { margin: 14px 0; padding: 8px; border: 1px solid var(--border); border-radius: 6px; }
 .person-categories .relationship-tags { display: grid; gap: 3px; margin: 0; align-items: stretch; }
 .person-categories button { justify-self: start; }
-.chat-category-filter { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-top: 9px; color: var(--muted); font-size: 12px; }
-.chat-category-filter select { width: 100%; min-width: 0; min-height: 32px; padding: 4px 8px; color: var(--text); background: var(--control-bg); border: 1px solid var(--control-border); border-radius: 6px; }
+.chat-category-filter {
+  display: flex; align-items: center; gap: 6px; padding-inline: 9px;
+  margin-top: 6px; color: var(--muted); font-size: 12px;
+}
+.chat-category-filter select {
+  flex: 1; min-width: 0; min-height: 32px; padding: 3px;
+  color: var(--text); background: var(--surface); border: none; border-radius: 6px;
+}

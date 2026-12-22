@@ -1,13 +1,18 @@
-.cached-media-viewer { display: none; width: min(880px,calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text); box-shadow: 0 24px 80px var(--shadow); }
-.cached-media-viewer[open] { display: flex; }
+.cached-media-viewer {
+  display: none; width: min(980px,calc(100vw - 20px)); max-height: calc(100dvh - 20px);
+  padding: 0; border: 1px solid var(--chrome-divider); border-radius: 16px;
+  color: var(--text); background: var(--surface); box-shadow: var(--floating-shadow);
+}
+.cached-media-viewer[open] { display: flex; animation: media-enter var(--ui-motion); }
+@keyframes media-enter { from { opacity: .4; scale: .96; } }
 .cached-media-stage { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; }
 .cached-media-stage:fullscreen { background: var(--surface); color: var(--text); }
 .cached-media-stage:fullscreen .cached-image-canvas { flex: 1 1 auto; }
 .cached-media-stage:fullscreen .cached-media-video-body { display: flex; flex-direction: column; }
 .cached-media-stage:fullscreen video { flex: 1 1 0; min-height: 0; max-height: none; }
-.cached-media-viewer::backdrop { background: var(--overlay); }
-.cached-media-stage > header,.cached-media-stage > footer { flex: none; padding: 12px 16px; }
-.cached-media-stage > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-block-end: 1px solid var(--border); }
+.cached-media-viewer::backdrop { background: color-mix(in srgb, var(--overlay) 65%, black); }
+.cached-media-stage > header,.cached-media-stage > footer { flex: none; padding: 10px 14px; }
+.cached-media-stage > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-block-end: 1px solid var(--chrome-divider); }
 .cached-media-heading { min-width: 0; }
 .cached-media-viewer h2 { font-size: 1.1rem; margin: 0; }
 .cached-media-name { margin: 4px 0 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -16,7 +21,7 @@
 .cached-media-body video { display: block; max-width: 100%; max-height: min(65dvh,640px); margin-inline: auto; object-fit: contain; border-radius: 9px; background: var(--canvas); }
 .cached-media-body video { width: 100%; min-height: 160px; }
 .cached-media-body audio { display: block; width: 100%; min-width: 0; }
-.cached-media-viewer button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; color: var(--text); background: var(--control-bg); border: 1px solid var(--control-border); border-radius: 8px; padding: 7px 10px; transition: background-color var(--ui-motion-duration) var(--ui-motion-ease, ease-out); }
+.cached-media-viewer button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; color: var(--text); background: var(--control-bg); border: 1px solid transparent; border-radius: 18px; padding: 7px 10px; transition: background-color var(--ui-motion-duration) var(--ui-motion-ease, ease-out); }
 .cached-media-viewer button svg { flex: none; }
 .cached-media-viewer button:hover:not(:disabled,[aria-disabled="true"]) { background: var(--selected); }
 .cached-media-viewer button.cached-media-close { inline-size: 36px; padding: 0; flex: none; border-color: transparent; background: transparent; }
@@ -46,7 +51,7 @@
 .cached-media-image-body > p, .cached-image-controls { flex: none; }
 .cached-image-controls { display: flex; flex-wrap: wrap; gap: 6px; margin-block-end: 8px; }
 .cached-image-controls button:disabled { opacity: .53; }
-.cached-image-canvas { position: relative; flex: 0 1 min(52dvh,520px); min-height: min(30dvh,120px); overflow: hidden; touch-action: pan-y; border-radius: 9px; background: var(--canvas); }
+.cached-image-canvas { position: relative; flex: 0 1 min(58dvh,620px); min-height: min(30dvh,120px); overflow: hidden; touch-action: pan-y; border-radius: 9px; background: var(--canvas); }
 .cached-image-canvas[data-zoomed="true"] { touch-action: none; cursor: grab; }
 .cached-image-canvas[data-dragging="true"] { cursor: grabbing; }
 .cached-image-canvas img { position: absolute; top: 50%; left: 50%; display: block; pointer-events: none; user-select: none; }

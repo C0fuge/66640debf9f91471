@@ -1,4 +1,4 @@
-import { AtSign, CheckCheck, ChevronRight, Ellipsis, Heart, MessageCircle, Search } from "lucide-react";
+import { ArrowLeft, AtSign, CheckCheck, ChevronRight, Ellipsis, Heart, MessageCircle, Search } from "lucide-react";
 import { validHistoryGeneration } from "../core/clearHistory";
 import { validChatThumbnail } from "../core/chatThumbnails";
 import { cachedMediaByteLimit } from "../core/mediaSource";
@@ -145,10 +145,14 @@ function Bubble({ thread, message, date, showSender, inlinePreview, client, plug
   const albumCount = message.attachmentCount;
   const hasAlbumCount = !message.attachment && typeof albumCount === "number" && Number.isSafeInteger(albumCount)
     && albumCount >= 2 && albumCount <= 1000;
-  function openSavedMedia(attachmentId?: string) {
-    const viewer = typeof client.cachedMediaSource === "function" && typeof client.openCachedMedia === "function" && typeof client.closeCachedMedia === "function"
+  function savedMedia(attachmentId?: string) {
+    return typeof client.cachedMediaSource === "function" && typeof client.openCachedMedia === "function" && typeof client.closeCachedMedia === "function"
       ? cachedMediaTarget(thread, message, profileOwnerContext, attachmentId) : null;
-    return viewer && <button type="button" className="thread-attachment-action" disabled={disabled || viewerBusy} onClick={() => selectViewer(viewer)}>{t("Open saved media")}</button>;
+  }
+  const previewTarget = inlinePreview && savedMedia();
+  function openSavedMedia(attachmentId?: string) {
+    const viewer = savedMedia(attachmentId);
+    return viewer && <button type="button" className="thread-attachment-action saved-media-action" disabled={disabled || viewerBusy} onClick={() => selectViewer(viewer)}>{t("Open saved media")}</button>;
   }
   const reply = replySelection(thread, message, ownerContext);
   const draft = draftFor(client, thread);
@@ -192,7 +196,7 @@ function Bubble({ thread, message, date, showSender, inlinePreview, client, plug
     if (disabled || !hasActions) closeMenu();
   }, [disabled, hasActions, closeMenu]);
 
-  return <article className={'thread-bubble thread-bubble-' + message.direction} aria-label={sender || t("Incoming message")}
+  return <article data-continuation={!showSender} className={'thread-bubble thread-bubble-' + message.direction} aria-label={sender || t("Incoming message")}
     onContextMenu={event => {
       if (!trigger.current || disabled || event.defaultPrevented || event.shiftKey) return;
       if (event.target instanceof Element) {
@@ -207,7 +211,8 @@ function Bubble({ thread, message, date, showSender, inlinePreview, client, plug
     {showSender && sender && <div className="thread-sender" dir="auto">{sender}</div>}
     {message.deleted ? <span className="thread-secondary">{t("Deleted message")}</span> : <>
       {message.replyTo && <div className="thread-secondary">{t("Reply to message {id}", { id: message.replyTo.messageId })}</div>}
-      {inlinePreview}
+      {previewTarget ? <button type="button" className="history-media-open" aria-label={t("Open saved media")}
+        disabled={disabled || viewerBusy} onClick={() => selectViewer(previewTarget)}>{inlinePreview}</button> : inlinePreview}
       {album.length > 0 ? <AlbumAttachments thread={thread} message={message} items={album} actions={attachmentId => <div className="thread-album-actions">
         <AttachmentActions thread={thread} message={message} attachmentId={attachmentId} client={client} plugin={plugin}
           mediaAccess={mediaAccess} disabled={disabled} select={selectMedia} />
@@ -280,8 +285,8 @@ type DownloadHistoryHold = { deferred: number; covered: number; pending?: Promis
 
 const readHistoryStaleNotice = "Saved history changed. Reload it before marking the conversation read.";
 
-function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen, automaticRead, servicePins, historyDropSurface, dismissEscape }: {
-  client: CoreClient; audioPlayer: ReturnType<typeof persistentAudio>; chat: ChatSummary; plugin?: PluginSummary | null; account?: AccountSummary | null; mediaAccess?: MediaAccess; focusedPage?: HistoryPage|null;
+function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen, automaticRead, servicePins, historyDropSurface, dismissEscape, onBack }: {
+  onBack?: () => void; client: CoreClient; audioPlayer: ReturnType<typeof persistentAudio>; chat: ChatSummary; plugin?: PluginSummary | null; account?: AccountSummary | null; mediaAccess?: MediaAccess; focusedPage?: HistoryPage|null;
   batchForward?: boolean; unreadAttention?: boolean; readOnOpen?: AutomaticReadIntent | null;
   automaticRead?: (() => boolean) | null;
   servicePins?: ServicePinMode;
@@ -575,7 +580,7 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
   const leading = hasOlder || timestampHistory ? 1 : 0;
   const virtual = useVirtualizer({
     count: rows.length + leading, getScrollElement: () => scroller.current,
-    estimateSize: index => index < leading ? 44 : 82, overscan: 8,
+    estimateSize: index => index < leading ? 44 : rows[index - leading]?.members[0].showSender ? 64 : 44, overscan: 8,
     getItemKey: index => index < leading ? "older" : rows[index - leading].key,
     rangeExtractor: range => {
       const indexes = defaultRangeExtractor(range);
@@ -943,7 +948,8 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
     if (!target || !el || !page) return;
     scrollTarget.current = null;
     if ("bottom" in target) {
-      if (rows.length) virtual.scrollToIndex(rows.length - 1 + leading, { align: "end" });
+      // A pending scrollToIndex retry can pull the reader back down after an upward gesture.
+      if (rows.length) virtual.scrollToOffset(el.scrollHeight);
     } else if ("unread" in target) {
       const index = rows.findIndex(row => row.key === target.unread);
       if (index >= 0) virtual.scrollToIndex(index + leading, { align: "start" });
@@ -967,6 +973,10 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
               const inset = anchor.getBoundingClientRect().top - el.getBoundingClientRect().top;
               if (Math.abs(inset + target.inset) > 1) virtual.scrollToOffset(el.scrollTop + inset + target.inset);
               lastScroll.current = el.scrollTop;
+            } else {
+              // Compact rows can move the anchor outside overscan during measurement.
+              const estimated = virtual.measurementsCache[cellIndex];
+              if (estimated?.key === rowKey) virtual.scrollToOffset(estimated.start + target.inset);
             }
             historyAnchorFrame.current = --frames > 0 ? requestAnimationFrame(restore) : null;
           };
@@ -1469,6 +1479,9 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
   return <section className={"thread-pane"+(cachedFocus?" thread-pane-cached-focus":"")} aria-label={t("Conversation")}>
     {unknownClear&&<p role="status" className="thread-notice">{t("Cached messages may be stale after an unknown history clear.")}</p>}
     <header className="thread-header">
+      {onBack && <button type="button" className="back-to-chats" aria-label={t("Chats")} title={t("Chats")} onClick={onBack}>
+        <ArrowLeft size={21} aria-hidden="true" />
+      </button>}
       <ChatAvatar key={JSON.stringify([thread.accountId,thread.chatId])} client={client} thread={thread} initials={initials}
         available={account?.enabled===true&&account.state==="connected"&&!account.reconnecting
           &&plugin?.phase==="running"&&plugin.capabilities?.avatars===true} />
@@ -1695,10 +1708,12 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
   </section>;
 }
 
-export function ThreadPane({ client, audioPlayer, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen, automaticRead, servicePins, historyDropSurface, dismissEscape }:
-  ThreadPaneProps & { audioPlayer: ReturnType<typeof persistentAudio>; readOnOpen?: AutomaticReadIntent | null; automaticRead?: (() => boolean) | null;
+export function ThreadPane({ client, audioPlayer, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen, automaticRead, servicePins, historyDropSurface, dismissEscape, onBack }:
+  ThreadPaneProps & { onBack?: () => void; audioPlayer: ReturnType<typeof persistentAudio>; readOnOpen?: AutomaticReadIntent | null; automaticRead?: (() => boolean) | null;
     servicePins?: ServicePinMode; historyDropSurface?: RefObject<HTMLDivElement | null>; dismissEscape?: Ref<() => boolean> }) {
   const { t } = useLocale();
-  if (!chat) return <section className="thread-pane thread-empty" aria-label={t("Conversation")}>{t("Select a conversation")}</section>;
-  return <SelectedThread key={threadId(chat.thread)} client={client} audioPlayer={audioPlayer} chat={chat} plugin={plugin} account={account} mediaAccess={mediaAccess} focusedPage={focusedPage} batchForward={batchForward} unreadAttention={unreadAttention} readOnOpen={readOnOpen} automaticRead={automaticRead} servicePins={servicePins} historyDropSurface={historyDropSurface} dismissEscape={dismissEscape} />;
+  if (!chat) return <section className="thread-pane thread-empty" aria-label={t("Conversation")}>
+    <div className="conversation-prompt"><MessageCircle size={24} aria-hidden="true" />{t("Select a conversation")}</div>
+  </section>;
+  return <SelectedThread onBack={onBack} key={threadId(chat.thread)} client={client} audioPlayer={audioPlayer} chat={chat} plugin={plugin} account={account} mediaAccess={mediaAccess} focusedPage={focusedPage} batchForward={batchForward} unreadAttention={unreadAttention} readOnOpen={readOnOpen} automaticRead={automaticRead} servicePins={servicePins} historyDropSurface={historyDropSurface} dismissEscape={dismissEscape} />;
 }

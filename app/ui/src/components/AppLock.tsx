@@ -1,3 +1,4 @@
+import { LockKeyhole } from "lucide-react";
 import { createContext,useCallback,useContext,useEffect,useLayoutEffect,useRef,useState,type ReactNode } from "react";
 import type { AppLockState,CoreClient } from "../core";
 import { useLocale } from "../i18n";
@@ -100,7 +101,7 @@ export function AppLockButton({ inPreferences = false }: { inPreferences?: boole
   const { t } = useLocale();
   if(!context)return null;
   return <><button type="button" className={inPreferences ? "preferences-palette-accent" : "app-settings-button"}
-    data-setting={inPreferences ? "app-passcode" : undefined} aria-haspopup="dialog" onClick={()=>setOpen(true)}>{t("Passcode")}</button>
+    aria-label={t("Passcode")} title={t("Passcode")} data-setting={inPreferences ? "app-passcode" : undefined} aria-haspopup="dialog" onClick={()=>setOpen(true)}>{inPreferences ? t("Passcode") : <LockKeyhole size={18} aria-hidden="true" />}</button>
     {open&&<LockSettings context={context} close={()=>setOpen(false)}/>}</>;
 }
 function LockSettings({context,close}:{context:LockContext;close:()=>void}) {

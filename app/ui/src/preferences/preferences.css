@@ -1,4 +1,4 @@
-.preferences-dialog { width: min(480px,calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 22px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: 0 24px 80px var(--shadow); }
+.preferences-dialog { width: min(480px,calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 22px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: var(--floating-shadow); }
 .preferences-dialog::backdrop { background: var(--overlay); }
 .preferences-dialog h2 { margin: 0 0 12px; font-size: 1.3rem; }
 .preferences-dialog p { color: var(--muted); line-height: 1.5; }
@@ -21,16 +21,7 @@
 .preferences-dialog .preferences-accent-selection { margin: 0; font-size: .85rem; }
 .preferences-palette-accent { justify-self: start; border: 1px solid var(--control-border); border-radius: 7px; padding: 7px 10px; background: var(--control-bg); color: var(--text); }
 .preferences-dialog :is(button,input,select):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
-.app-settings-button { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; border: 0; border-radius: 9px; padding: 5px 8px; color: var(--text); background: transparent; transition: background-color var(--ui-motion-duration) var(--ui-motion-ease); }
-.app-settings-button:hover:not(:disabled) { background: var(--selected); }
-.app-settings-button svg { color: var(--muted); }
-.app-bar-tools { display: flex; align-items: center; gap: 9px; min-width: 0; }
-@media(max-width:500px) { .app-settings-button span { display: none; } .app-bar-tools { gap: 8px; } .preferences-dialog .preferences-colour { grid-template-columns: minmax(0,1fr) auto; } .preferences-colour span { grid-column: 1 / -1; } }
-@media (max-width: 500px) and (any-pointer: coarse) {
-  .app-settings-button { min-width: 44px; min-height: 44px; justify-content: center; }
-  .app-bar-tools { gap: 2px; }
-}
-
+@media(max-width:500px) { .preferences-dialog .preferences-colour { grid-template-columns: minmax(0,1fr) auto; } .preferences-colour span { grid-column: 1 / -1; } }
 .preferences-notifications { display: grid; gap: 12px; border-top: 1px solid var(--border); padding-top: 16px; }
 .preferences-notifications :is(h3,h4,p) { margin: 0; }
 .preferences-notifications h3 { font-size: 1rem; }

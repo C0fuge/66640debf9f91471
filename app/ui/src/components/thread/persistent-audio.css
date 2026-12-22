@@ -1,4 +1,4 @@
-.hub:has(> .persistent-audio:not([hidden])) { grid-template-rows: 51px auto minmax(0, 1fr); }
+.hub:has(> .persistent-audio:not([hidden])) { grid-template-rows: auto minmax(0, 1fr); }
 .persistent-audio:not([hidden]) {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) minmax(200px, 360px) auto;

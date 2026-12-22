@@ -1,22 +1,13 @@
 .attachment-card {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 10px;
-  align-items: start;
-  min-width: 0;
-  padding: 9px;
-  margin-block: 4px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--message-ink, var(--text)) 6%, transparent);
+  display: grid; grid-template-columns: auto minmax(0,1fr); align-items: start;
+  gap: 10px; min-width: 0; padding: 9px 10px; margin-block: 5px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--message-ink, var(--text)) 5%, transparent);
 }
 .media-kind-icon {
-  display: grid;
-  place-items: center;
-  inline-size: 34px;
-  block-size: 34px;
-  border-radius: 50%;
+  display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%;
   color: var(--message-ink, var(--text));
-  background: color-mix(in srgb, var(--message-ink, var(--text)) 9%, transparent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
 }
 .attachment-card > .thread-media { margin: 0; align-self: center; font-style: normal; }
 .attachment-card .attachment-kind-label { font-size: .75rem; line-height: 1.25; font-weight: 600; }
@@ -33,7 +24,8 @@
   min-height: 32px;
   max-width: 100%;
   padding: 5px 8px;
-  border-color: color-mix(in srgb, currentColor 38%, transparent);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--message-ink, var(--text)) 5%, transparent);
   border-radius: 7px;
   overflow-wrap: anywhere;
   transition: background-color var(--ui-motion-duration) var(--ui-motion-ease, ease-out);
@@ -46,15 +38,28 @@
 .thread-bubble .thread-album > li + li { padding-block-start: 0; border-block-start: 0; }
 .thread-bubble .thread-album { gap: 2px; }
 .thread-bubble .thread-album .attachment-card { margin-block: 1px; }
+/* Preserve the text action until the local thumbnail has decoded. */
+.history-media-open { display: none; }
+.history-media-open:has([data-ready="true"]) {
+  display: block; max-width: 100%; padding: 0;
+  border: none; border-radius: 10px; background: transparent; transition: scale var(--ui-motion);
+}
+.history-media-open:enabled:active { scale: .985; }
+.history-media-open:focus-visible { outline: 2px solid var(--message-accent); outline-offset: 2px; }
+.thread-bubble:has(.history-media-open [data-ready="true"]) .saved-media-action { display: none; }
+.thread-bubble:has(.history-media-open [data-ready="true"]) .attachment-card {
+  padding: 2px 0; background: transparent;
+}
 .history-media-preview { position: absolute; inline-size: 0; block-size: 0; overflow: hidden; pointer-events: none; }
 .history-media-preview[data-ready="true"] {
   position: relative;
   display: grid;
   place-items: center;
-  inline-size: 240px;
+  inline-size: 288px;
   max-inline-size: 100%;
   block-size: auto;
-  margin-block: 3px 7px;
+  margin-block: 2px 6px;
+  animation: ui-fade-in var(--ui-motion);
   aspect-ratio: 4 / 3;
   border-radius: 10px;
   background: var(--canvas);

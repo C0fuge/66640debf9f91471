@@ -437,7 +437,7 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
       <div className="composer-control">
         <button type="button" ref={attachButton} className="composer-control-button" aria-label={t("Attach")}
           aria-controls={attachmentId} aria-expanded={actions === "attach"} title={t("Attach")}
-          onClick={() => setActions(actions === "attach" ? null : "attach")}><Paperclip size={19} aria-hidden="true" /></button>
+          onClick={() => setActions(actions === "attach" ? null : "attach")}><Paperclip size={21} aria-hidden="true" /></button>
         <div id={attachmentId} ref={setAttachmentActions} className="composer-actions" role="group"
           aria-label={t("Attach")} tabIndex={-1} hidden={actions !== "attach"}>
           <div data-attachment-action="file" />
@@ -482,7 +482,7 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
         }}>
         <button type="submit" className="composer-send" title={draft.pending ? t("Sending…") : t("Send")}
           disabled={!canSend || draft.uncertain !== null}>
-          {draft.pending ? <LoaderCircle size={17} className="composer-send-progress" aria-hidden="true" /> : <Send size={17} aria-hidden="true" />}
+          {draft.pending ? <LoaderCircle size={17} className="composer-send-progress" aria-hidden="true" /> : <Send size={20} aria-hidden="true" />}
           <span className="composer-send-label">{draft.pending ? t("Sending…") : t("Send")}</span>
         </button>
         {hasSendOptions && <>

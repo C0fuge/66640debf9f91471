@@ -9,7 +9,7 @@ import { PinnedOrderPanel,pinnedOrderAvailable } from "./components/accounts/Pin
 import { pinnedSupported } from "./core/pinnedOrder";
 import { prepareCreatedGroupNavigation } from "./components/groups/groupCreate";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Clapperboard, History, Layers, LogIn, LogOut, MessagesSquare, MonitorSmartphone, Pin, Plus, Search, Settings, Shield, Smile, Sticker, UserRound, UserRoundX } from "lucide-react";
+import { Clapperboard, History, Layers, LogIn, LogOut, MessagesSquare, MonitorSmartphone, Pin, Plus, Search, Settings, Shield, Smile, Sticker, UserRound, UserRoundX } from "lucide-react";
 import type { AccountSummary, ChatSummary, CoreChange, CoreClient, TopicSummary, ThreadKey } from "./core";
 import { ChatListPane, initials } from "./components/ChatListPane";
 import { ThreadPane } from "./components/ThreadPane";
@@ -319,21 +319,20 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
   </main>;
 
   return <main className="hub" data-thread-open={!!chat && showThread}>
-    <header className="app-bar">
-      <div className="app-name"><MessagesSquare size={23} aria-hidden="true" />{t("Contact Hub")}</div>
-      <div className="app-bar-tools">{account && <div className="bar-status" role="status"><span className="status-dot" data-online={!error && status.toLowerCase() === "connected"} />{error ? t("Core offline") : statusLabel(status)}</div>}
-        {client.searchAll && <button type="button" ref={searchButton} className="app-settings-button" aria-label={t("Search messages")} onClick={() => setGlobalSearchOpen(true)}>
-          <Search size={18}/><span>{t("Search messages")}</span></button>}
-        <AppLockButton/><button type="button" className="app-settings-button" aria-label={t("App settings")} onClick={preferences.open}><Settings size={18}/><span>{t("App settings")}</span></button></div>
-    </header>
     <PersistentAudioBar player={audioPlayer} show={() => {
       const navigation = automaticNavigation.current;
       void audioPlayer.show(() => navigation === automaticNavigation.current, showGlobalHit);
     }} />
     <ChatActivityProvider client={client} accountId={activityAccountId} source={platform?.pluginId}>
     <div className="workspace">
+      <header className="app-bar">
+        <div className="app-name" title={t("Contact Hub")}><MessagesSquare size={20} aria-hidden="true" /><span>{t("Contact Hub")}</span></div>
+        <div className="app-bar-tools">{account && <div className="bar-status" role="status"><span className="status-dot" data-online={!error && status.toLowerCase() === "connected"} /><span>{error ? t("Core offline") : statusLabel(status)}</span></div>}
+          {client.searchAll && <button type="button" ref={searchButton} className="app-settings-button" title={t("Search messages")} aria-label={t("Search messages")} onClick={() => setGlobalSearchOpen(true)}>
+            <Search size={18}/><span>{t("Search messages")}</span></button>}
+          <AppLockButton/><button type="button" className="app-settings-button" title={t("App settings")} aria-label={t("App settings")} onClick={preferences.open}><Settings size={18}/><span>{t("App settings")}</span></button></div>
+      </header>
       <nav className="account-rail" aria-label={t("Accounts")}>
-        <span className="rail-title">{t("Accounts")}</span>
         <div className="account-list">{inventory?.accounts.map(a => {
           const plugin = inventory.plugins.find(p => p.pluginId === a.pluginId);
           const name = a.label || a.accountId;
@@ -358,15 +357,15 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
           </button>;
         })}</div>
         <div className="account-tools">
-          <button disabled={!inventory || !!error} onClick={() => setPanel({ kind: "add" })} aria-label={t("Add account")}><Plus size={18} />{t("Add")}</button>
+          <button disabled={!inventory || !!error} onClick={() => setPanel({ kind: "add" })} title={t("Add account")} aria-label={t("Add account")}><Plus size={18} />{t("Add")}</button>
           {account && platform && <>
-            <button disabled={!!error} onClick={() => setPanel({ kind: "settings", id: account.accountId })} aria-label={t("Account settings")}>
+            <button disabled={!!error} onClick={() => setPanel({ kind: "settings", id: account.accountId })} title={t("Account settings")} aria-label={t("Account settings")}>
               <Settings size={17} />{t("Settings")}</button>
             {platform.capabilities?.profile === true && typeof client.getOwnProfile === "function" &&
               <button disabled={!!error || !profileAvailable(account, platform, "profile")}
-                onClick={() => setPanel({ kind: "profile", id: account.accountId })} aria-label={t("My profile")}><UserRound size={17} />{t("Profile")}</button>}
+                onClick={() => setPanel({ kind: "profile", id: account.accountId })} title={t("My profile")} aria-label={t("My profile")}><UserRound size={17} />{t("Profile")}</button>}
             {account.enabled && account.phase === "running" && account.state === "auth_required" && supportsSignIn(platform) &&
-              <button disabled={!!error} onClick={() => setPanel({ kind: "auth", id: account.accountId })}><LogIn size={17} />{t("Sign in")}</button>}
+              <button disabled={!!error} aria-label={t("Sign in")} title={t("Sign in")} onClick={() => setPanel({ kind: "auth", id: account.accountId })}><LogIn size={17} />{t("Sign in")}</button>}
           </>}
           {account && <AccountMoreActions key={account.accountId}>
             {platform?.capabilities?.blocked===true&&typeof client.listBlockedUsers==="function"&&<button disabled={!!error||!profileAvailable(account,platform,"blocked")}
@@ -405,7 +404,6 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
               onSnapshot={reconcile} onSelectChat={openChatFromList} prepareOpenThread={thread=>prepareCreatedGroupNavigation(client,thread,()=>activeAccount.current===thread.accountId,selectChat)} />}
       </div>
       <div className="thread-column">
-        {chat && <button className="back-to-chats" onClick={() => { cancelOpenRead(); setShowThread(false); }}><ArrowLeft size={16} />{t("Chats")}</button>}
         {hasTopics && <nav className="topic-navigation" aria-label={t("Forum navigation")}>
           <button type="button" onClick={()=>setTopicsOpen(true)}>{t("Topics")}</button>
           {topic && <><button type="button" onClick={()=>{setSelectedTopic(null);setTopicNotice("");}}>{t("Whole chat")}</button>
@@ -413,7 +411,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
         </nav>}
         {topicNotice && <div className="thread-status" role="status"><span>{renderNotice(topicNotice)}</span>
           {topic && <button type="button" onClick={()=>setTopicAttempt(value=>value+1)}>{t("Recheck topic")}</button>}</div>}
-        <ThreadPane client={client} audioPlayer={audioPlayer} chat={chat} plugin={platform} account={account} mediaAccess={inventory?.mediaAccess}
+        <ThreadPane onBack={() => { cancelOpenRead(); setShowThread(false); }} client={client} audioPlayer={audioPlayer} chat={chat} plugin={platform} account={account} mediaAccess={inventory?.mediaAccess}
           historyDropSurface={historyDropSurface}
           dismissEscape={dismissThreadEscape}
           batchForward={!error && inventory?.composerAccess?.batchForward === true}

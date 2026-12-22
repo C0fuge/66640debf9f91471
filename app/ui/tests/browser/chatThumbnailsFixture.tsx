@@ -115,6 +115,13 @@ const client = createClient(async request => {
     }
     case "getComposerDraft": return ok({ thread: request.params.thread, revision: "0".repeat(64), text: "", entities: [], replyMessageId: null, reply: null });
     case "listOutbox": return ok([]);
+    case "openCachedMedia": {
+      const { thread, selection } = request.params;
+      if (thread.chatId !== "photo" || selection.messageId !== "101" || selection.rowKey !== "1"
+        || selection.ownerContext.accountId !== thread.accountId || flags.has("spoiler")) return refused;
+      return ok({ sessionId: (++serial).toString(16).padStart(32, "0"), kind: "image",
+        mime: "image/png", byteLength: String((await png).size) });
+    }
     case "openChatThumbnail": {
       const { thread } = request.params;
       lane.push("open:" + thread.chatId);

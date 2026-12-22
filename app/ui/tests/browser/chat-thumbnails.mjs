@@ -113,6 +113,14 @@ try {
     return element.naturalWidth === 8 && element.naturalHeight === 6 && box.width >= 100 && box.left >= 0 && box.right <= innerWidth;
   }), true, "inline photo is decoded and contained on a narrow screen");
   if (process.env.CH_SCREENSHOT_DIR) await page.screenshot({path:join(process.env.CH_SCREENSHOT_DIR,"thread-latest-photo-375.png")});
+  const openPhoto = button("Open saved media");
+  assert.equal(await openPhoto.count(), 1, "the ready thumbnail replaces the text action");
+  await openPhoto.press("Enter");
+  const viewer = page.locator(".cached-media-viewer");
+  await viewer.locator(".cached-image-canvas img").waitFor();
+  await viewer.locator(".cached-media-close").click();
+  await viewer.waitFor({ state: "hidden" });
+  await waitClose(sessionId(3));
   await call("streamer");
   await historyThumbnail.waitFor({state:"detached"});
   assert.equal((await opens()).length, 2);

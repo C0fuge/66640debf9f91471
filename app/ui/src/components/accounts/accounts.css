@@ -1,25 +1,49 @@
-.account-tools { display: grid; gap: 3px; margin: 9px 7px; padding-top: 8px; border-top: 1px solid var(--chrome-divider); }
-.account-tools button { display: grid; justify-items: center; gap: 4px; min-height: 44px; padding: 6px 2px; background: transparent; border: 0; border-radius: 10px; color: var(--muted); font-size: 11px; transition: background-color var(--ui-motion-duration) var(--ui-motion-ease); }
-.account-tools button:hover:enabled, .account-close:hover { background: var(--selected); color: var(--text); }
-.account-tools button[aria-expanded="true"] { background: var(--selected); color: var(--accent-text); }
+.account-tools {
+  display: grid; gap: 3px; margin: 0 2px; padding-block: 8px;
+  border-top: 1px solid var(--chrome-divider);
+}
+.account-tools button {
+  display: grid; justify-items: center; align-content: center; gap: 5px;
+  padding: 6px 2px; min-width: 0; min-height: 50px; border: 0; border-radius: 9px;
+  background: transparent; color: var(--muted); font-size: 10.5px; overflow-wrap: anywhere;
+  transition: var(--control-feedback);
+}
+@media (max-width: 700px) {
+  .account-tools button { min-height: 44px; font-size: 0; gap: 0; }
+  .account-tools button svg { width: 20px; height: 20px; }
+}
+.account-tools button:hover:enabled, .account-close:hover { background: var(--rail-hover); color: var(--text); }
+.account-tools button[aria-expanded="true"] { background: var(--rail-active); color: var(--accent-text); }
 .account-tools button:disabled, .account-dialog button:disabled { opacity: .55; }
-.account-more-actions { position: fixed; z-index: 40; display: grid; width: max-content; min-width: min(204px, calc(100vw - 16px)); max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow: auto; overscroll-behavior: contain; padding: 5px; border: 1px solid var(--control-border); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 27px var(--shadow); animation: ui-popup-enter var(--ui-motion-duration) var(--ui-motion-ease); }
-.account-more-actions button { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 7px 10px; border: 0; border-radius: 7px; background: transparent; text-align: start; overflow-wrap: anywhere; }
+.account-more-actions {
+  position: fixed; z-index: 40; display: grid; width: max-content;
+  min-width: min(220px, calc(100vw - 16px)); max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px); overflow: auto; overscroll-behavior: contain;
+  padding: 5px; border: 1px solid var(--chrome-divider); border-radius: 13px;
+  background: var(--surface); box-shadow: var(--floating-shadow);
+  animation: ui-popup-enter var(--ui-motion); transform-origin: left center;
+}
+.account-more-actions button {
+  display: flex; align-items: center; gap: 14px; padding: 8px 12px;
+  min-height: 39px; border: none; border-radius: 8px;
+  text-align: start; overflow-wrap: anywhere; background: transparent;
+  transition: background-color var(--ui-motion);
+}
 .account-more-actions button:hover:enabled { background: var(--selected); }
 .account-more-actions button:disabled { color: var(--muted); }
 .account-more-actions button svg { flex: none; color: var(--muted); }
 .account-more-actions .account-action-danger:enabled { color: var(--danger-text); }
 .account-more-actions .account-action-danger:enabled svg { color: inherit; }
 @media (any-pointer: coarse) { .account-more-actions button { min-height: 44px; } }
-.account-dialog { width: min(440px, calc(100vw - 24px)); max-height: min(720px, calc(100dvh - 32px)); padding: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text); box-shadow: 0 24px 80px var(--shadow); }
+.account-dialog { width: min(440px, calc(100vw - 24px)); max-height: min(720px, calc(100dvh - 32px)); padding: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text); box-shadow: var(--floating-shadow); }
 .account-dialog[open] { display: flex; flex-direction: column; }
 .account-dialog::backdrop { background: var(--overlay); }
-.account-dialog header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 19px 22px 16px; border-bottom: 1px solid var(--border); }
-.account-dialog h2 { font-size: 20px; font-weight: 630; letter-spacing: -.45px; margin: 0; }
+.account-dialog header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--chrome-divider); }
+.account-dialog h2 { font-size: 18px; font-weight: 670; letter-spacing: -.45px; margin: 0; }
 .account-dialog header p { margin: 4px 0 0; overflow-wrap: anywhere; }
 .account-dialog h3 { font-size: 16px; margin: 0 0 10px; }
 .account-dialog p, .account-dialog small { color: var(--muted); line-height: 1.45; }
-.account-dialog-body { overflow: auto; overscroll-behavior: contain; padding: 18px 22px 22px; scrollbar-width: thin; }
+.account-dialog-body { overflow: auto; overscroll-behavior: contain; padding: 16px 20px 20px; scrollbar-width: thin; }
 .account-dialog-body > p:first-child { margin-top: 0; }
 .account-dialog button { background: var(--selected); border: 1px solid var(--control-border); border-radius: 7px; padding: 8px 13px; }
 .account-dialog .account-close { display: grid; place-items: center; padding: 5px; background: transparent; border: 0; color: var(--muted); }

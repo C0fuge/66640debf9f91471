@@ -12,7 +12,7 @@ import type { PrepareCreationNavigation } from "./groups/groupCreate";
 import { GroupCreatePanel } from "./groups/GroupCreatePanel";
 import { useLocale, type Locale } from "../i18n";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Archive, AtSign, ChevronRight, Heart, MessageCircle, MoreHorizontal, Pin, Plus, Search, VolumeX, X } from "lucide-react";
+import { Archive, AtSign, FolderCog, RefreshCw, RotateCw, Tags, ChevronRight, Heart, MessageCircle, MoreHorizontal, Pin, Plus, Search, VolumeX, X } from "lucide-react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ChatListPaneProps, ChatSummary, CoreChange, PluginSummary, AccountSummary, MediaAccess, Inventory } from "../core";
 import { useSnapshot } from "./useSnapshot";
@@ -101,9 +101,9 @@ export function ChatListPane(props: Props) {
     manageOpener.current?.focus();
   }
   const manager = supported && <>
-    {!!client.saveLocalFolders && <button type="button" className="local-folders-entry" ref={manageOpener}
+    {!!client.saveLocalFolders && <button title={t("Manage local folders")} aria-label={t("Manage local folders")} type="button" className="local-folders-entry" ref={manageOpener}
       aria-haspopup="dialog" disabled={!definitions.data || definitions.error}
-      onClick={() => setManage(true)}>{t("Manage local folders")}</button>}
+      onClick={() => setManage(true)}><FolderCog size={16} aria-hidden="true" /><span className="folder-control-label">{t("Manage local folders")}</span></button>}
     {definitions.error && <p role="status">{t("Could not load local folders.")}
       <button type="button" onClick={definitions.retry}>{t("Retry")}</button></p>}
   </>;
@@ -125,7 +125,7 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
   const streamerMode = useStreamerMode();
   const namedActivity = !streamerMode && account?.accountId === accountId && account.pluginId === "telegram" && plugin?.pluginId === "telegram";
   const activities = useChatActivities();
-  const rowHeight = useChatAppearance().compactChatList ? 60 : 78;
+  const rowHeight = useChatAppearance().compactChatList ? 56 : 68;
   const [groupAction, setGroupAction] = useState<"create" | "join" | null>(null);
   const [groupActionsOpen, setGroupActionsOpen] = useState(false);
   const groupActionsButton = useRef<HTMLButtonElement>(null);
@@ -342,6 +342,14 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
     <header className="chats-heading">
       <div className="chats-title-row">
         <h1>{t("Chats")}</h1>
+        <div className="account-caption"><span>{accountName || accountId}</span>{platformName && platformName !== accountName && <span className="platform-name">{platformName}</span>}</div>
+      </div>
+      <div className="chat-query">
+        <div className="chat-search">
+          <Search size={16} aria-hidden="true" />
+          <input id="chat-filter" type="search" ref={searchInput} aria-label={t("Search chats")} placeholder={t("Search chats")} value={query} onChange={e => { setMenu(null); setQuery(e.target.value); }} />
+          {query ? <button type="button" aria-label={t("Clear search")} onClick={() => { setMenu(null); setQuery(""); searchInput.current?.focus(); }}><X size={14} /></button> : !client.searchAll && <kbd>{t("Ctrl K")}</kbd>}
+        </div>
         {account && plugin && prepareOpenThread && <div className="chat-group-actions"
           onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setGroupActionsOpen(false); }}
           onKeyDown={event => {
@@ -359,14 +367,8 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
           </div>}
         </div>}
       </div>
-      <div className="account-caption"><span>{accountName || accountId}</span>{platformName && platformName !== accountName && <span className="platform-name">{platformName}</span>}</div>
-      <div className="chat-search">
-        <Search size={16} aria-hidden="true" />
-        <input id="chat-filter" type="search" ref={searchInput} aria-label={t("Search chats")} placeholder={t("Search chats")} value={query} onChange={e => { setMenu(null); setQuery(e.target.value); }} />
-        {query ? <button type="button" aria-label={t("Clear search")} onClick={() => { setMenu(null); setQuery(""); searchInput.current?.focus(); }}><X size={14} /></button> : !client.searchAll && <kbd>{t("Ctrl K")}</kbd>}
-      </div>
-      {!inLocalFolder && hasCategories && (categoryId !== null || !!categories.data?.categories.length) && <label className="chat-category-filter">
-        {t("Relationship category")}
+      {!inLocalFolder && hasCategories && (categoryId !== null || !!categories.data?.categories.length) && <label className="chat-category-filter" title={t("Relationship category")}>
+        <Tags size={16} aria-hidden="true" />
         <select aria-label={t("Relationship category")} value={categoryId ?? ""} onChange={event => { setMenu(null); setCategoryId(event.target.value || null); }}>
           <option value="">{t("All relationships")}</option>
           {categoryId !== null && !categories.data?.categories.some(category => category.id === categoryId)
@@ -392,9 +394,9 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
         {showRules&&<button type="button" aria-haspopup="dialog" disabled={!canEditRules} onClick={event=>{rulesOpener.current=event.currentTarget;setMenu(null);setRulesOpen(true);}}>{t("Edit Telegram folder rules")}</button>}
         {canManage&&<button type="button" aria-haspopup="dialog" onClick={event=>{manualOpener.current=event.currentTarget;setMenu(null);setManualOpen(true);}}>{t(account?.pluginId==="max"?"Manage MAX folders":"Manage manual folders")}</button>}
         <span>{t(!folders.state.cacheStale&&folders.state.cache?.status==="refreshed"?"Refreshed folder definitions":"Cached folder definitions")}</span>
-        <button type="button" disabled={!folders.watching?.watching||folders.state.cacheBusy||folders.state.refreshBusy} onClick={folders.reloadCached}>{t("Reload cached folders")}</button>
-        {folders.canRefresh&&<button type="button" disabled={!folders.watching?.watching||folders.state.cacheStale||!folderContext(folders.state.cache?.context)||folders.state.cacheBusy||folders.state.refreshBusy}
-          onClick={()=>void folders.refresh()}>{t("Refresh folders from messenger")}</button>}
+        <button title={t("Reload cached folders")} aria-label={t("Reload cached folders")} type="button" disabled={!folders.watching?.watching||folders.state.cacheBusy||folders.state.refreshBusy} onClick={folders.reloadCached}><RotateCw size={16} aria-hidden="true" /><span className="folder-control-label">{t("Reload cached folders")}</span></button>
+        {folders.canRefresh&&<button title={t("Refresh folders from messenger")} aria-label={t("Refresh folders from messenger")} type="button" disabled={!folders.watching?.watching||folders.state.cacheStale||!folderContext(folders.state.cache?.context)||folders.state.cacheBusy||folders.state.refreshBusy}
+          onClick={()=>void folders.refresh()}><RefreshCw size={16} aria-hidden="true" /><span className="folder-control-label">{t("Refresh folders from messenger")}</span></button>}
       </div>}
     </header>
     {showFolderStatus&&<div className="folder-local-status" aria-live="polite">
