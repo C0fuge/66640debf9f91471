@@ -1,5 +1,6 @@
 import { ChatActivityProvider } from "./components/ChatActivity";
 import { AccountPrivacyPanel, hasAccountControls, privacyAvailable } from "./components/accounts/AccountPrivacyPanel";
+import { AccountMoreActions } from "./components/accounts/AccountMoreActions";
 import { AppLockBoundary,AppLockButton } from "./components/AppLock";
 import { AccountSignOutPanel,accountSignOutAvailable } from "./components/accounts/AccountSignOutPanel";
 import { accountSignOutHasAttempts } from "./components/accounts/accountSignOut";
@@ -8,7 +9,7 @@ import { PinnedOrderPanel,pinnedOrderAvailable } from "./components/accounts/Pin
 import { pinnedSupported } from "./core/pinnedOrder";
 import { prepareCreatedGroupNavigation } from "./components/groups/groupCreate";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, LogIn, MessagesSquare, Plus, Search, Settings, Shield, Star, UserRound } from "lucide-react";
+import { ArrowLeft, Clapperboard, History, Layers, LogIn, LogOut, MessagesSquare, MonitorSmartphone, Pin, Plus, Search, Settings, Shield, Smile, Sticker, UserRound, UserRoundX } from "lucide-react";
 import type { AccountSummary, ChatSummary, CoreChange, CoreClient, TopicSummary, ThreadKey } from "./core";
 import { ChatListPane, initials } from "./components/ChatListPane";
 import { ThreadPane } from "./components/ThreadPane";
@@ -340,7 +341,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
           const state = accountStatus(a);
           return <button key={a.accountId} aria-pressed={current} className="account-button"
             aria-label={`${name}, ${plugin?.name || a.pluginId}, ${statusLabel(state)}`}
-            title={`${name} · ${a.accountId} · ${statusLabel(state)}`}
+            title={`${name} · ${plugin?.name || a.pluginId} · ${statusLabel(state)}`}
             onClick={() => {
               if (!current) {
                 setChosenAccount(a.accountId);
@@ -364,33 +365,35 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
             {platform.capabilities?.profile === true && typeof client.getOwnProfile === "function" &&
               <button disabled={!!error || !profileAvailable(account, platform, "profile")}
                 onClick={() => setPanel({ kind: "profile", id: account.accountId })} aria-label={t("My profile")}><UserRound size={17} />{t("Profile")}</button>}
-            {platform.capabilities?.blocked===true&&typeof client.listBlockedUsers==="function"&&<button disabled={!!error||!profileAvailable(account,platform,"blocked")}
-              onClick={()=>setPanel({kind:"blocked",id:account.accountId})} aria-label={t("Blocked users")}><UserRound size={17}/>{t("Blocked users")}</button>}
-            {(platform.capabilities?.["lookup.username"]===true||platform.capabilities?.["lookup.phone"]===true)&&<button
-              disabled={!!error||!lookupAvailable(account,platform,"username")&&!lookupAvailable(account,platform,"phone")}
-              onClick={()=>setPanel({kind:"lookup",id:account.accountId})} aria-label={t("Find a user or chat")}><UserRound size={17}/>{t("Find")}</button>}
-            {(accountSignOutSupported(platform)||accountSignOutHasAttempts(client,account.accountId))&&<button disabled={!!error&&!accountSignOutHasAttempts(client,account.accountId)} onClick={()=>setPanel({kind:"accountSignOut",id:account.accountId})} aria-label={t("Sign out this Telegram session")}><UserRound size={17}/>{t("Sign out this Telegram session")}</button>}
-            {pinnedSupported(platform)&&<button disabled={!!error||!pinnedOrderAvailable(account,platform)} onClick={()=>setPanel({kind:"pinnedOrder",id:account.accountId})} aria-label={t("Order Telegram pinned chats")}><Star size={17}/>{t("Order Telegram pinned chats")}</button>}
-            {hasAccountControls(client, platform) &&
-              <button disabled={!!error || !privacyAvailable(account, platform)} onClick={() => setPanel({kind:"privacy", id:account.accountId})}>
-                <Shield size={17}/>{t("Privacy and security")}</button>}
-            {platform.capabilities?.sessions===true&&<button disabled={!!error||!sessionsAvailable(account,platform)}
-              onClick={()=>setPanel({kind:"sessions",id:account.accountId})} aria-label={t("Sessions")}><UserRound size={17}/>{t("Sessions")}</button>}
-            {(stickerCapability(platform,"stickers")||stickerCapability(platform,"stickers.favorites"))&&typeof client.listStickerChoices==="function"&&<button disabled={!!error||!stickersAvailable(account,platform)}
-              onClick={()=>setPanel({kind:"stickers",id:account.accountId})} aria-label={t("Stickers")}><Star size={17}/>{t("Stickers")}</button>}
-            {(stickerCapability(platform,"stickers")||stickerCapability(platform,"stickers.search"))&&typeof client.listInstalledStickerPacks==="function"&&typeof client.getStickerPackChoices==="function"&&<button disabled={!!error||!packsAvailable(account,platform)}
-              onClick={()=>setPanel({kind:"packs",id:account.accountId})} aria-label={t("Sticker packs")}><Star size={17}/>{t("Sticker packs")}</button>}
-            {savedGifsSupported(platform) && typeof client.listSavedGifs === "function" && typeof client.openSavedGif === "function" &&
-              <button disabled={!!error || !savedGifsAvailable(account, platform)} onClick={() => setPanel({kind:"savedGifs", id:account.accountId})}>
-                <Star size={17}/>{t("Saved GIFs")}</button>}
-            {((emojiSupported(platform, "custom_emoji") && !!client.listEmojiPacks && !!client.openEmojiPack)
-              || (emojiSupported(platform, "emoji.animated") && !!client.openEmojiMedia && !!client.cachedMediaSource)) &&
-              <button disabled={!!error || !emojiMediaAvailable(account, platform)} onClick={() => setPanel({kind:"emojiMedia", id:account.accountId})}>
-                <Star size={17}/>{t("Telegram emoji")}</button>}
             {account.enabled && account.phase === "running" && account.state === "auth_required" && supportsSignIn(platform) &&
               <button disabled={!!error} onClick={() => setPanel({ kind: "auth", id: account.accountId })}><LogIn size={17} />{t("Sign in")}</button>}
           </>}
-          {account&&typeof client.listStickerSendReceipts==="function"&&<button disabled={!!error} onClick={()=>setPanel({kind:"stickerHistory",id:account.accountId})} aria-label={t("Past sticker attempts")}><Star size={17}/>{t("Past sticker attempts")}</button>}
+          {account && <AccountMoreActions key={account.accountId}>
+            {platform?.capabilities?.blocked===true&&typeof client.listBlockedUsers==="function"&&<button disabled={!!error||!profileAvailable(account,platform,"blocked")}
+              onClick={()=>setPanel({kind:"blocked",id:account.accountId})} aria-label={t("Blocked users")}><UserRoundX size={17} aria-hidden="true"/>{t("Blocked users")}</button>}
+            {(platform?.capabilities?.["lookup.username"]===true||platform?.capabilities?.["lookup.phone"]===true)&&<button
+              disabled={!!error||!lookupAvailable(account,platform,"username")&&!lookupAvailable(account,platform,"phone")}
+              onClick={()=>setPanel({kind:"lookup",id:account.accountId})} aria-label={t("Find a user or chat")}><Search size={17} aria-hidden="true"/>{t("Find")}</button>}
+            {platform&&pinnedSupported(platform)&&<button disabled={!!error||!pinnedOrderAvailable(account,platform)} onClick={()=>setPanel({kind:"pinnedOrder",id:account.accountId})} aria-label={t("Order Telegram pinned chats")}><Pin size={17} aria-hidden="true"/>{t("Order Telegram pinned chats")}</button>}
+            {platform&&hasAccountControls(client, platform) &&
+              <button disabled={!!error || !privacyAvailable(account, platform)} onClick={() => setPanel({kind:"privacy", id:account.accountId})}>
+                <Shield size={17}/>{t("Privacy and security")}</button>}
+            {platform?.capabilities?.sessions===true&&<button disabled={!!error||!sessionsAvailable(account,platform)}
+              onClick={()=>setPanel({kind:"sessions",id:account.accountId})} aria-label={t("Sessions")}><MonitorSmartphone size={17} aria-hidden="true"/>{t("Sessions")}</button>}
+            {platform&&(stickerCapability(platform,"stickers")||stickerCapability(platform,"stickers.favorites"))&&typeof client.listStickerChoices==="function"&&<button disabled={!!error||!stickersAvailable(account,platform)}
+              onClick={()=>setPanel({kind:"stickers",id:account.accountId})} aria-label={t("Stickers")}><Sticker size={17} aria-hidden="true"/>{t("Stickers")}</button>}
+            {platform&&(stickerCapability(platform,"stickers")||stickerCapability(platform,"stickers.search"))&&typeof client.listInstalledStickerPacks==="function"&&typeof client.getStickerPackChoices==="function"&&<button disabled={!!error||!packsAvailable(account,platform)}
+              onClick={()=>setPanel({kind:"packs",id:account.accountId})} aria-label={t("Sticker packs")}><Layers size={17} aria-hidden="true"/>{t("Sticker packs")}</button>}
+            {platform&&savedGifsSupported(platform) && typeof client.listSavedGifs === "function" && typeof client.openSavedGif === "function" &&
+              <button disabled={!!error || !savedGifsAvailable(account, platform)} onClick={() => setPanel({kind:"savedGifs", id:account.accountId})}>
+                <Clapperboard size={17} aria-hidden="true"/>{t("Saved GIFs")}</button>}
+            {platform&&((emojiSupported(platform, "custom_emoji") && !!client.listEmojiPacks && !!client.openEmojiPack)
+              || (emojiSupported(platform, "emoji.animated") && !!client.openEmojiMedia && !!client.cachedMediaSource)) &&
+              <button disabled={!!error || !emojiMediaAvailable(account, platform)} onClick={() => setPanel({kind:"emojiMedia", id:account.accountId})}>
+                <Smile size={17} aria-hidden="true"/>{t("Telegram emoji")}</button>}
+            {typeof client.listStickerSendReceipts==="function"&&<button disabled={!!error} onClick={()=>setPanel({kind:"stickerHistory",id:account.accountId})} aria-label={t("Past sticker attempts")}><History size={17} aria-hidden="true"/>{t("Past sticker attempts")}</button>}
+            {(accountSignOutSupported(platform)||accountSignOutHasAttempts(client,account.accountId))&&<button className="account-action-danger" disabled={!!error&&!accountSignOutHasAttempts(client,account.accountId)} onClick={()=>setPanel({kind:"accountSignOut",id:account.accountId})}><LogOut size={17} aria-hidden="true"/>{t("Sign out this Telegram session")}</button>}
+          </AccountMoreActions>}
         </div>
       </nav>
       <div className="chat-column">

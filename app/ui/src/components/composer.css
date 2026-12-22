@@ -1,32 +1,46 @@
 .thread-composer {
+  --composer-control-size: 40px;
   flex: none;
   min-width: 0;
-  padding: 9px clamp(10px, 2vw, 20px) 12px;
+  padding: 8px clamp(10px, 2vw, 20px) 10px;
   background: var(--surface);
   color: var(--text);
   border-top: 1px solid var(--border);
 }
-.composer-form { display: flex; align-items: flex-end; gap: 9px; }
+.composer-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--control-border);
+  border-radius: 15px;
+  background: var(--control-bg);
+  transition: border-color var(--ui-motion-duration) var(--ui-motion-ease, ease-out);
+}
+.composer-form:has(textarea:focus-visible) { border-color: var(--accent-text); outline: 2px solid var(--accent-text); outline-offset: -1px; }
 .composer-form textarea {
   display: block;
   flex: 1;
   min-width: 0;
-  min-height: 38px;
+  min-height: var(--composer-control-size);
   max-height: min(24vh, 150px);
-  padding: 8px 10px;
-  line-height: 1.4;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--surface);
+  padding: 9px 5px;
+  line-height: 1.5;
+  border: 0;
+  background: transparent;
   color: var(--text);
+  caret-color: var(--accent-text);
   font-family: inherit;
-  font-size: .93rem;
+  font-size: 1rem;
   resize: none;
   box-sizing: border-box;
 }
+.composer-form textarea:focus-visible { outline: none; }
 .composer-form textarea::placeholder { color: var(--muted); }
-.composer-formatting { padding: 4px 0; color: var(--muted); font-size: 0.875rem; }
-.composer-formatting summary { cursor: pointer; }
+.composer-formatting { margin-block: 2px 5px; color: var(--muted); font-size: .83rem; }
+.composer-formatting summary { width: fit-content; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+.composer-formatting summary:hover { background: var(--rail-hover); color: var(--text); }
+.composer-formatting summary:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 .composer-formatting[open] .composer-file-toolbar { margin-top: 6px; }
 .composer-format-preview { margin-top: 6px; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .thread-composer button {
@@ -40,33 +54,65 @@
   cursor: pointer;
 }
 .thread-composer .composer-send {
-  min-height: 38px;
-  padding: 6px 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--composer-control-size);
+  min-width: var(--composer-control-size);
+  padding: 5px 12px;
   background: var(--accent);
   color: var(--accent-ink);
   border-color: transparent;
   font-weight: 650;
+  border-radius: 11px;
 }
+.composer-send svg { flex: none; }
+.composer-send-progress { animation: composer-send-turn calc(var(--ui-motion-duration) * 7) linear infinite; }
+@keyframes composer-send-turn { to { rotate: 1turn; } }
+.thread-composer .composer-send:focus-visible { outline-color: var(--accent-ink); }
+.thread-composer .composer-send:enabled:hover { box-shadow: inset 0 0 0 1px var(--accent-ink); }
+.thread-composer .composer-send:enabled:active { box-shadow: inset 0 0 0 2px var(--accent-ink); }
+.thread-composer .composer-send:disabled { background: var(--rail-hover); color: var(--muted); opacity: 1; }
 .composer-control { position: relative; flex: none; }
 .composer-send-control { display: flex; align-items: stretch; }
-.thread-composer .composer-control-button {
+.thread-composer :is(.composer-control-button, .composer-voice-start) {
   display: grid;
   place-items: center;
   flex: none;
-  width: 38px;
-  min-height: 38px;
+  width: var(--composer-control-size);
+  min-height: var(--composer-control-size);
   padding: 0;
-  background: var(--control-bg);
+  border-color: transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  transition: background-color var(--ui-motion-duration) var(--ui-motion-ease, ease-out),
+    color var(--ui-motion-duration) var(--ui-motion-ease, ease-out);
+}
+.thread-composer :is(.composer-control-button, .composer-voice-start):enabled:hover,
+.thread-composer .composer-control-button[aria-expanded="true"] {
+  background: var(--rail-hover);
   color: var(--accent-text);
 }
-.thread-composer .composer-control-button[aria-expanded="true"] { background: var(--selected); }
+.thread-composer :is(.composer-control-button, .composer-voice-start):enabled:active { background: var(--selected); }
 .thread-composer .composer-send:has(+ .composer-send-options) {
   border-start-end-radius: 0;
   border-end-end-radius: 0;
 }
 .thread-composer .composer-send-options {
+  background: var(--surface);
+  border-inline-start-color: var(--border);
   border-start-start-radius: 0;
   border-end-start-radius: 0;
+}
+@media (max-width: 520px), (any-pointer: coarse) {
+  .thread-composer { --composer-control-size: 44px; }
+  .composer-form textarea { padding-block: 11px; }
+}
+@media (max-width: 520px) {
+  .thread-composer .composer-send { position: relative; padding-inline: 0; }
+  .composer-send-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 .composer-actions {
   position: absolute;
@@ -76,12 +122,17 @@
   width: max-content;
   max-width: min(260px, calc(100vw - 32px));
   max-height: min(250px, 50dvh);
-  padding: 4px;
+  padding: 5px;
   overflow: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: 12px;
   background: var(--surface);
+  box-shadow: 0 8px 24px var(--shadow);
 }
+.composer-actions:not([hidden]) { animation: composer-actions-opening var(--ui-motion-duration) var(--ui-motion-ease, ease-out); }
+@keyframes composer-actions-opening { from { opacity: 0; translate: 0 3px; } }
+.composer-actions:focus { outline: none; }
 .composer-send-actions { inset-inline: auto 0; }
 .composer-actions > div:empty { display: none; }
 .thread-composer .composer-actions button {
@@ -89,14 +140,16 @@
   gap: 8px;
   align-items: center;
   width: 100%;
-  min-height: 36px;
+  min-height: var(--composer-control-size);
+  padding-inline: 9px;
   border-color: transparent;
   text-align: start;
 }
-.composer-actions button svg { flex: none; }
-.thread-composer .composer-actions button:enabled:hover { background: var(--selected); }
+.composer-actions button svg { flex: none; color: var(--muted); }
+.thread-composer .composer-actions button:enabled:is(:hover, :focus-visible) { background: var(--selected); }
 .thread-composer button:disabled { opacity: .55; cursor: default; }
-.thread-composer .composer-disclosure { padding-inline: 0; border: 0; color: var(--muted); }
+.thread-composer .composer-disclosure { padding-inline: 6px; border: 0; color: var(--muted); }
+.thread-composer .composer-disclosure:hover { background: var(--rail-hover); color: var(--text); }
 .composer-outbox { margin-bottom: 4px; }
 .composer-outbox-list {
   max-height: min(22vh, 160px);
@@ -128,7 +181,7 @@
 .composer-file-review > label:first-child { flex-basis: 100%; }
 .composer-file-review textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; resize: vertical; min-height: 52px; max-height: 100px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; padding: 6px; }
 .composer-file-review input { accent-color: var(--accent); }
-.composer-reply { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-left: 3px solid var(--accent); }
+.composer-reply { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; margin-block: 3px 5px; border-inline-start: 3px solid var(--accent); border-radius: 8px; background: var(--control-bg); }
 .composer-reply > div { min-width: 0; overflow-wrap: anywhere; }
 
 .composer-warning { color: var(--warning-text); }
@@ -150,7 +203,6 @@
 .composer-live-camera[data-inspecting="true"] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .composer-voice time { color: var(--accent-text); font-variant-numeric: tabular-nums; }
 .composer-voice button { min-height: 34px; }
-.composer-voice .composer-voice-start { width: 38px; min-height: 38px; display: grid; place-items: center; color: var(--accent-text); }
 
 .composer-poll { display: grid; gap: .45rem; max-width: 32rem; padding: .5rem; border: 1px solid var(--border); border-radius: .5rem; }
 .composer-poll label, .composer-poll-mode { display: grid; gap: .2rem; }

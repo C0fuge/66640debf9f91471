@@ -1,0 +1,81 @@
+.attachment-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  min-width: 0;
+  padding: 9px;
+  margin-block: 4px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--message-ink, var(--text)) 6%, transparent);
+}
+.media-kind-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 34px;
+  block-size: 34px;
+  border-radius: 50%;
+  color: var(--message-ink, var(--text));
+  background: color-mix(in srgb, var(--message-ink, var(--text)) 9%, transparent);
+}
+.attachment-card > .thread-media { margin: 0; align-self: center; font-style: normal; }
+.attachment-card .attachment-kind-label { font-size: .75rem; line-height: 1.25; font-weight: 600; }
+.attachment-card .thread-attachment-name { font-size: .9rem; font-weight: 650; line-height: 1.3; }
+.attachment-card .thread-attachment-facts { line-height: 1.35; }
+.attachment-card .thread-attachment:focus-visible {
+  outline: 2px solid var(--message-accent, var(--accent-text));
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.attachment-controls { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 5px; margin-block-start: 4px; }
+.attachment-controls:empty { display: none; }
+.attachment-card .thread-attachment-action, .attachment-card .thread-attachment-reveal {
+  min-height: 32px;
+  max-width: 100%;
+  padding: 5px 8px;
+  border-color: color-mix(in srgb, currentColor 38%, transparent);
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+  transition: background-color var(--ui-motion-duration) var(--ui-motion-ease, ease-out);
+}
+.attachment-card :is(.thread-attachment-action,.thread-attachment-reveal):hover:not(:disabled) {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.attachment-card-hidden { align-items: center; }
+.attachment-card-hidden .thread-attachment-reveal { justify-self: start; text-align: start; }
+.thread-bubble .thread-album > li + li { padding-block-start: 0; border-block-start: 0; }
+.thread-bubble .thread-album { gap: 2px; }
+.thread-bubble .thread-album .attachment-card { margin-block: 1px; }
+.history-media-preview { position: absolute; inline-size: 0; block-size: 0; overflow: hidden; pointer-events: none; }
+.history-media-preview[data-ready="true"] {
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: 240px;
+  max-inline-size: 100%;
+  block-size: auto;
+  margin-block: 3px 7px;
+  aspect-ratio: 4 / 3;
+  border-radius: 10px;
+  background: var(--canvas);
+  pointer-events: auto;
+}
+.history-media-preview[data-ready="true"][data-round="true"] { inline-size: 148px; aspect-ratio: 1; border-radius: 50%; }
+.history-media-preview img { inline-size: 100%; block-size: 100%; min-block-size: 0; object-fit: contain; }
+.history-media-preview[data-round="true"] img { object-fit: cover; }
+.history-media-preview .chat-mini-play { inset: 50%; transform: translate(-50%, -50%); inline-size: 32px; block-size: 32px; border-radius: 50%; }
+.history-media-preview .chat-mini-play::after { border-block-width: 6px; border-inline-start-width: 9px; }
+@media (any-pointer: coarse) {
+  .attachment-card :is(.thread-attachment-action,.thread-attachment-reveal) { min-height: 44px; }
+}
+
+.shared-media-panel .shared-media-field { display: grid; gap: 5px; min-width: 0; }
+.shared-media-field label { color: var(--muted); font-size: .8rem; font-weight: 600; }
+.shared-media-panel .shared-media-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); align-items: end; }
+.shared-media-panel .shared-media-filters > :is(button,p) { grid-column: 1 / -1; }
+.shared-media-panel .shared-media-filters :is(input,select) { min-height: 36px; }
+.shared-media-panel .attachment-card .thread-attachment { margin: 0; align-self: center; }
+.shared-media-panel .shared-media-results > li { padding-block: 10px; }
+@media (max-width: 440px) {
+  .shared-media-panel .shared-media-filters { grid-template-columns: minmax(0, 1fr); }
+}

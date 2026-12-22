@@ -1,4 +1,4 @@
-import { BellOff, CalendarClock, ChevronDown, Paperclip } from "lucide-react";
+import { BellOff, CalendarClock, ChevronDown, Film, LoaderCircle, Paperclip, Send } from "lucide-react";
 import { useLocale } from "../i18n";
 import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type Ref, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -324,7 +324,7 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
     <PollComposer client={client} chat={otherMediaChat} account={account} plugin={plugin}
       actions={attachmentSlot("poll")} closeActions={closeAttachmentActions} onActivity={watchAttachmentActivity ? setPollActive : undefined}/>
     {gifSlot && hasGifSend && createPortal(
-      <button type="button" disabled={!canSendGif} onClick={() => { closeAttachmentActions(); setGifsOpen(true); }}>{t("GIFs")}</button>,
+      <button type="button" disabled={!canSendGif} onClick={() => { closeAttachmentActions(); setGifsOpen(true); }}><Film size={17} aria-hidden="true" />{t("GIFs")}</button>,
       gifSlot)}
     {gifsOpen && account && plugin && <SavedGifsPanel client={client} account={account} available={canSendGif}
       close={() => setGifsOpen(false)} searchEnabled={plugin.capabilities?.["gifs.search"] === true}
@@ -480,8 +480,10 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
           event.preventDefault();
           setActions("send");
         }}>
-        <button type="submit" className="composer-send" disabled={!canSend || draft.uncertain !== null}>
-          {draft.pending ? t("Sending…") : t("Send")}
+        <button type="submit" className="composer-send" title={draft.pending ? t("Sending…") : t("Send")}
+          disabled={!canSend || draft.uncertain !== null}>
+          {draft.pending ? <LoaderCircle size={17} className="composer-send-progress" aria-hidden="true" /> : <Send size={17} aria-hidden="true" />}
+          <span className="composer-send-label">{draft.pending ? t("Sending…") : t("Send")}</span>
         </button>
         {hasSendOptions && <>
           <button type="button" ref={sendOptions} className="composer-control-button composer-send-options"

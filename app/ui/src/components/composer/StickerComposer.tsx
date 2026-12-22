@@ -1,3 +1,4 @@
+import { Layers, Sticker } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState } from "react";
 import type { AccountSummary,ChatSummary,CoreClient,PluginSummary,ReplySelection,StickerChoice,StickerSendIntent,StickerSendReceipt,StickerSendTarget } from "../../core";
@@ -81,8 +82,8 @@ export function StickerComposer({client,chat,account,plugin,reply,actions,closeA
   if(!available&&!records.length&&!state.busy)return null;
   return <div className="composer-stickers">
     {actions&&createPortal(<>
-      <button type="button" disabled={!available||!watching||state.busy} onClick={()=>open("choices")}>{t("Choose a sticker to send")}</button>
-      {plugin&&(stickerCapability(plugin,"stickers")||stickerCapability(plugin,"stickers.search"))&&typeof client.listInstalledStickerPacks==="function"&&typeof client.getStickerPackChoices==="function"&&<button type="button" disabled={!available||!watching||state.busy} onClick={()=>open("packs")}>{t("Choose from sticker packs")}</button>}
+      <button type="button" disabled={!available||!watching||state.busy} onClick={()=>open("choices")}><Sticker size={17} aria-hidden="true" />{t("Choose a sticker to send")}</button>
+      {plugin&&(stickerCapability(plugin,"stickers")||stickerCapability(plugin,"stickers.search"))&&typeof client.listInstalledStickerPacks==="function"&&typeof client.getStickerPackChoices==="function"&&<button type="button" disabled={!available||!watching||state.busy} onClick={()=>open("packs")}><Layers size={17} aria-hidden="true" />{t("Choose from sticker packs")}</button>}
     </>,actions)}
     {watchFailed&&<p role="status">{t("Could not watch sticker sends. Reopen this conversation.")}</p>}
     {notice&&<p role="status">{renderNotice(notice)}</p>}{state.busy&&!records.length&&<p role="status">{t("A sticker admission is still pending for this account.")}</p>}

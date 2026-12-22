@@ -1,3 +1,4 @@
+import { chooseAccountAction } from "./accountActions.mjs";
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 
@@ -15,7 +16,7 @@ export async function checkStickerPackManagement({page,screenshotDir,chooseTopic
   const snapshot=()=>page.evaluate(()=>({draft:document.querySelector('.composer-form textarea').value,caption:document.querySelector('.composer-file-review textarea').value,heading:document.querySelector('.thread-heading h2').textContent,
     reply:document.querySelector('.composer-reply')?.textContent??null,warning:document.querySelector('.composer-warning')?.textContent??null,outbox:document.querySelectorAll('.composer-outbox-list > li').length,
     receipts:[...document.querySelectorAll('.composer-stickers .sticker-send-receipt')].map(element=>element.textContent),sends:window.actionFixture.stickerSendCalls().length,frames:window.actionFixture.stickerFrameCount(),textSends:window.actionFixture.sends().length}));
-  async function openSource(){await button('Stickers').click();await source().waitFor();}
+  async function openSource(){await chooseAccountAction(page, "Stickers");await source().waitFor();}
   async function load(mode='normal'){await page.evaluate(mode=>window.actionFixture.nextStickerList(mode),mode);await readSource().click();await rows().getByRole('heading',{name:'Literal <sticker> 😀',exact:true}).waitFor();}
   async function closeSource(){await source().getByRole('button',{name:/^(Close stickers|Закрыть стикеры)$/}).click();await source().waitFor({state:'hidden'});}
   async function closePack(){await pack().getByRole('button',{name:/^(Close stickers|Закрыть стикеры)$/}).click();await pack().waitFor({state:'hidden'});}
@@ -62,7 +63,7 @@ export async function checkStickerPackManagement({page,screenshotDir,chooseTopic
     await button("Attach").click();
     assert.equal(await button("Choose a sticker to send").isDisabled(),true);
     await page.keyboard.press("Escape");
-    await button('Beta, Fixture, connected').click();await button('Alpha, Fixture, connected').click();await button('Sticker packs').click();await pack().getByText('A sticker write is still pending for this account.',{exact:true}).waitFor();assert.equal(await readInstalled().isDisabled(),true);
+    await button('Beta, Fixture, connected').click();await button('Alpha, Fixture, connected').click();await chooseAccountAction(page, "Sticker packs");await pack().getByText('A sticker write is still pending for this account.',{exact:true}).waitFor();assert.equal(await readInstalled().isDisabled(),true);
     await page.evaluate(()=>window.actionFixture.releasePackManagement());await page.waitForFunction(()=>[...document.querySelectorAll('.sticker-packs-panel button')].some(element=>element.textContent==='Read installed packs'&&!element.disabled));assert.equal((await writes()).length,heldWrite);assert.equal(await pack().getByText('Requested pack state confirmed. Read installed packs for current observations.',{exact:true}).count(),0,'old closed writer result is not adopted by replacement view');await closePack();
     await page.getByRole('button').filter({hasText:'Alpha chat'}).click();await chooseTopic('Alpha Remote <topic>');await ready();await files();assert.deepEqual(await snapshot(),original);
     // A new explicit reread observes installed=true; refusal and malformed result

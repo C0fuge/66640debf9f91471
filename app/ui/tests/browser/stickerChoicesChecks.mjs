@@ -1,3 +1,4 @@
+import { chooseAccountAction, accountActionToggle, openAccountActions } from "./accountActions.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
@@ -16,7 +17,7 @@ export async function checkStickerChoices({page,screenshotDir,chooseTopic}){
     heading:document.querySelector('.thread-heading h2').textContent,reply:document.querySelector('.composer-reply')?.textContent??null,outbox:document.querySelectorAll('.composer-outbox-list > li').length,
     warning:document.querySelector('.composer-warning')?.textContent??null,sends:window.actionFixture.sends().length,messageWrites:window.actionFixture.calls().length,
     profiles:window.actionFixture.profileCalls().length,media:window.actionFixture.mediaCalls().length,viewer:window.actionFixture.viewerCalls().length}));
-  async function open(){await button("Stickers").scrollIntoViewIfNeeded();await button("Stickers").click();await panel().getByRole("heading",{name:"Stickers",exact:true}).waitFor();}
+  async function open(){await chooseAccountAction(page, "Stickers");await panel().getByRole("heading",{name:"Stickers",exact:true}).waitFor();}
   async function close(){await panel().getByRole("button",{name:/^(Close stickers|Закрыть стикеры)$/,exact:true}).click();await panel().waitFor({state:"hidden"});}
   async function select(value){if(await source().inputValue()!==value)await source().selectOption(value);}
   async function read(mode="normal",expected=mode){await page.evaluate(mode=>window.actionFixture.nextStickerList(mode),mode);const before=(await lists()).length;await readButton().click();
@@ -34,7 +35,7 @@ export async function checkStickerChoices({page,screenshotDir,chooseTopic}){
   async function reachable(control){await control.scrollIntoViewIfNeeded();await control.focus();assert.equal(await control.evaluate(element=>{
     const box=element.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);return !element.disabled&&document.activeElement===element&&(hit===element||element.contains(hit));
   }),true,"actual sticker control accepts focus and pointer after normal scrolling");}
-  assert.equal(await button("Stickers").count(),0);await page.evaluate(()=>window.actionFixture.stickerChoices(true));await chooseTopic("Alpha Remote <topic>");await ready();await files();
+  const actions=await openAccountActions(page);assert.equal(await actions.getByRole("button",{name:"Stickers",exact:true}).count(),0);await accountActionToggle(page).click();await page.evaluate(()=>window.actionFixture.stickerChoices(true));await chooseTopic("Alpha Remote <topic>");await ready();await files();
   const initialDraft=await composer.inputValue(),initialCaption=await caption().inputValue();await page.evaluate(scope=>window.actionFixture.crowdedComposer(scope,true),scope);
   await page.waitForFunction(()=>document.querySelectorAll('.composer-outbox-list > li').length===12);const original=await snapshot();
   try{

@@ -40,6 +40,7 @@ export const shellMessages = {
   "App settings": {en:"App settings",ru:"Настройки приложения"},
   "Contact Hub": {en:"Contact Hub",ru:"Contact Hub"},
   "Accounts": {en:"Accounts",ru:"Аккаунты"}, "Add account": {en:"Add account",ru:"Добавить аккаунт"},
+  "More": {en:"More",ru:"Ещё"}, "More account actions": {en:"More account actions",ru:"Другие действия аккаунта"},
   "Add": {en:"Add",ru:"Добавить"}, "Account settings": {en:"Account settings",ru:"Настройки аккаунта"},
   "Settings": {en:"Settings",ru:"Настройки"}, "My profile": {en:"My profile",ru:"Мой профиль"},
   "Profile": {en:"Profile",ru:"Профиль"}, "Sign in": {en:"Sign in",ru:"Войти"},

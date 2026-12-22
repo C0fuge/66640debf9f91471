@@ -71,7 +71,7 @@ export async function checkNamedPalettes({page,screenshotDir}) {
         scheme:document.documentElement.style.colorScheme,surface:style('.chat-column').backgroundColor,
         canvas:style('.thread-column').backgroundColor,rail:style('.account-rail').backgroundColor,
         text:style('.thread-heading h2').color,header:style('.thread-header').backgroundColor,bubbles,
-        input:{ink:style('.composer-form textarea').color,fill:style('.composer-form textarea').backgroundColor},
+        input:{ink:style('.composer-form textarea').color,fill:style('.composer-form').backgroundColor},
         target:{ink:style('.thread-search-target').outlineColor,width:parseFloat(style('.thread-search-target').outlineWidth)},
       };
     });

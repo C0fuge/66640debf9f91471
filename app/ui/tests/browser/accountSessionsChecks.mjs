@@ -1,3 +1,4 @@
+import { chooseAccountAction } from "./accountActions.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
@@ -14,7 +15,7 @@ export async function checkAccountSessions({page,screenshotDir,chooseTopic}){
     outbox:document.querySelectorAll('.composer-outbox-list > li').length,warning:document.querySelector('.composer-warning')?.textContent??null,
     sends:window.actionFixture.sends().length,mutations:window.actionFixture.calls().length}));
   const ready=()=>page.waitForFunction(()=>[...document.querySelectorAll('.account-sessions-panel button')].some(control=>control.textContent==='Refresh sessions'&&!control.disabled));
-  async function open(){await button("Sessions").click();await ready();}
+  async function open(){await chooseAccountAction(page, "Sessions");await ready();}
   const close=()=>panel().getByRole("button",{name:"Close sessions",exact:true}).click();
   async function refresh(mode="normal"){await page.evaluate(mode=>window.actionFixture.nextSessionList(mode),mode);await panel().getByRole("button",{name:"Refresh sessions",exact:true}).click();await ready();}
   const confirmation=()=>panel().getByRole("group",{name:"Confirm session termination",exact:true});
@@ -56,16 +57,16 @@ export async function checkAccountSessions({page,screenshotDir,chooseTopic}){
     }
     await close();
     // Old actual A list owns its admission across A→B→A, with no late adoption/retry.
-    await page.evaluate(()=>window.actionFixture.nextSessionList("hold"));await button("Sessions").click();await panel().getByText("Reading sessions…",{exact:true}).waitFor();const heldReads=await reads();await close();
+    await page.evaluate(()=>window.actionFixture.nextSessionList("hold"));await chooseAccountAction(page, "Sessions");await panel().getByText("Reading sessions…",{exact:true}).waitFor();const heldReads=await reads();await close();
     await button("Beta, Fixture, connected").click();await open();await close();await button("Alpha, Fixture, connected").click();
-    await page.getByRole("button").filter({hasText:"Alpha chat"}).click();await chooseTopic("Alpha Remote <topic>");await composerReady();await files();await button("Sessions").click();
+    await page.getByRole("button").filter({hasText:"Alpha chat"}).click();await chooseTopic("Alpha Remote <topic>");await composerReady();await files();await chooseAccountAction(page, "Sessions");
     assert.equal(await panel().getByRole("button",{name:"Refresh sessions",exact:true}).isDisabled(),true);assert.equal(await reads(),heldReads);
     await page.evaluate(()=>window.actionFixture.releaseSessionList());await ready();assert.equal(await rows().count(),0);assert.equal(await reads(),heldReads);await refresh();
     // Same-account held termination also blocks newly opened panels/read admission.
     await page.evaluate(()=>window.actionFixture.addSyntheticSession("Alpha","held-target"));await refresh();await page.evaluate(()=>window.actionFixture.nextSessionTermination("hold"));await single().click();await confirm();
     await panel().getByText("Session termination is still pending for this account.",{exact:true}).waitFor();const heldWriteCount=(await writes()).length,readCount=await reads();await close();
     await button("Beta, Fixture, connected").click();await open();await close();await button("Alpha, Fixture, connected").click();
-    await page.getByRole("button").filter({hasText:"Alpha chat"}).click();await chooseTopic("Alpha Remote <topic>");await composerReady();await files();await button("Sessions").click();
+    await page.getByRole("button").filter({hasText:"Alpha chat"}).click();await chooseTopic("Alpha Remote <topic>");await composerReady();await files();await chooseAccountAction(page, "Sessions");
     assert.equal(await panel().getByRole("button",{name:"Refresh sessions",exact:true}).isDisabled(),true);assert.equal(await reads(),readCount);
     assert.equal((await writes()).length,heldWriteCount);await page.evaluate(()=>window.actionFixture.releaseSessionTermination());await ready();assert.equal(await rows().count(),0);
     assert.equal(await panel().getByText("Termination confirmed. Refresh for the current session list.",{exact:true}).count(),0,"late old-panel receipt cannot populate replacement panel");
@@ -80,12 +81,12 @@ export async function checkAccountSessions({page,screenshotDir,chooseTopic}){
     await panel().getByText("Завершение подтверждено. Обновите список сессий.",{exact:true}).waitFor();const closeRu=panel().getByRole("button",{name:"Закрыть список сессий",exact:true});await reachable(closeRu);await page.keyboard.press("Escape");
     assert.equal(await panel().count(),0);await page.evaluate(()=>window.actionFixture.externalPreferences({locale:"en"}));await page.setViewportSize({width:1280,height:900});
     // Hard invalidation discards an actual held read and requires manual refresh.
-    await page.evaluate(()=>window.actionFixture.nextSessionList("hold"));await button("Sessions").click();await panel().getByText("Reading sessions…",{exact:true}).waitFor();
+    await page.evaluate(()=>window.actionFixture.nextSessionList("hold"));await chooseAccountAction(page, "Sessions");await panel().getByText("Reading sessions…",{exact:true}).waitFor();
     await page.evaluate(()=>window.actionFixture.invalidateSessions("Alpha"));await panel().getByText("The account changed. Refresh sessions.",{exact:true}).waitFor();
     await page.evaluate(()=>window.actionFixture.releaseSessionList());await ready();assert.equal(await rows().count(),0);await close();
-    const beforeWatch=await reads();await page.evaluate(()=>window.actionFixture.subscriptionMode("hold"));await button("Sessions").click();await panel().getByText("Watching account changes…",{exact:true}).waitFor();
+    const beforeWatch=await reads();await page.evaluate(()=>window.actionFixture.subscriptionMode("hold"));await chooseAccountAction(page, "Sessions");await panel().getByText("Watching account changes…",{exact:true}).waitFor();
     assert.equal(await reads(),beforeWatch);assert.equal(await panel().getByRole("button",{name:"Refresh sessions",exact:true}).isDisabled(),true);await close();await page.evaluate(()=>window.actionFixture.releaseSubscriptions());
-    await page.evaluate(()=>window.actionFixture.subscriptionMode("error"));await button("Sessions").click();await panel().getByText("Could not watch account changes. Close and reopen sessions.",{exact:true}).waitFor();assert.equal(await reads(),beforeWatch);await close();await page.evaluate(()=>window.actionFixture.subscriptionMode("normal"));
+    await page.evaluate(()=>window.actionFixture.subscriptionMode("error"));await chooseAccountAction(page, "Sessions");await panel().getByText("Could not watch account changes. Close and reopen sessions.",{exact:true}).waitFor();assert.equal(await reads(),beforeWatch);await close();await page.evaluate(()=>window.actionFixture.subscriptionMode("normal"));
     await composerReady();assert.deepEqual(await snapshot(),original);
   }finally{
     if(await panel().count())await panel().getByRole("button",{name:/^(Close sessions|Закрыть список сессий)$/,exact:true}).click();

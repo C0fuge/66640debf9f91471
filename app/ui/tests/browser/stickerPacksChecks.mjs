@@ -1,3 +1,4 @@
+import { chooseAccountAction } from "./accountActions.mjs";
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { loadedStickerVideo } from './stickerPreviewChecks.mjs';
@@ -18,12 +19,12 @@ export async function checkStickerPacks({page,screenshotDir,chooseTopic}){
     warning:document.querySelector('.composer-warning')?.textContent??null,sends:window.actionFixture.sends().length,writes:window.actionFixture.calls().length,media:window.actionFixture.mediaCalls().length,viewer:window.actionFixture.viewerCalls().length}));
   async function files(){const control=page.locator('.composer-files .composer-disclosure');if(await control.getAttribute('aria-expanded')!=='true')await control.click();await page.locator('.composer-file-review textarea').waitFor();}
   async function closePacks(){await packPanel().getByRole('button',{name:/^(Close stickers|Закрыть стикеры)$/}).click();await packPanel().waitFor({state:'hidden'});}
-  async function openPacks(composer=false){if(composer)await button("Attach").click();await button(composer?'Choose from sticker packs':'Sticker packs').click();await packPanel().waitFor();}
+  async function openPacks(composer=false){if(composer){await button("Attach").click();await button("Choose from sticker packs").click();}else await chooseAccountAction(page, "Sticker packs");await packPanel().waitFor();}
   async function load(){await read().click();await packs().getByRole('heading',{name:'Installed <pack> 0',exact:true}).waitFor();}
   async function openFirst(){await packs().first().getByRole('button',{name:'Open sticker pack',exact:true}).click();await choices().getByRole('heading',{name:'Actual pack sticker 0',exact:true}).waitFor();}
   async function detailReady(){await choices().getByRole('heading',{name:'Actual pack sticker 0',exact:true}).waitFor();}
   async function decoded(){await page.waitForFunction(()=>{const image=document.querySelector('.sticker-packs-panel .sticker-static-preview img');return image&&image.complete&&image.naturalWidth===32&&image.naturalHeight===24;});}
-  async function openHistory(){await button('Past sticker attempts').click();await history().waitFor();}
+  async function openHistory(){await chooseAccountAction(page, "Past sticker attempts");await history().waitFor();}
   async function closeHistory(){await history().getByRole('button',{name:/^(Close|Закрыть)$/}).click();await history().waitFor({state:'hidden'});}
   async function reachable(control){await control.scrollIntoViewIfNeeded();await control.focus();assert.equal(await control.evaluate(element=>{const box=element.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);return !element.disabled&&document.activeElement===element&&(hit===element||element.contains(hit));}),true);}
   await page.evaluate(()=>{window.actionFixture.stickerChoices(true);window.actionFixture.stickerSending(true);window.actionFixture.stickerPreviews(true);window.actionFixture.stickerPacks(true);window.actionFixture.stickerVideos(true);});

@@ -1,3 +1,4 @@
+import { chooseAccountAction } from "./accountActions.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
@@ -41,7 +42,7 @@ export async function checkStickerSends({page,screenshotDir,chooseTopic}){
   const original=await snapshot();
   try{
     // Existing account tools remains browsing-only even with actual send capability.
-    await button('Stickers').click();await read();assert.equal(await rows().getByRole('button',{name:'Send this sticker',exact:true}).count(),0);assert.equal(Object.hasOwn((await lists()).at(-1).params,'sendTarget'),false);await close();
+    await chooseAccountAction(page, "Stickers");await read();assert.equal(await rows().getByRole('button',{name:'Send this sticker',exact:true}).count(),0);assert.equal(Object.hasOwn((await lists()).at(-1).params,'sendTarget'),false);await close();
     const initialLists=(await lists()).length;await open();assert.equal((await lists()).length,initialLists);assert.equal((await sends()).length,0);assert.equal((await checks()).length,0);
     await read('readonly');let request=(await lists()).at(-1);assert.deepEqual(request.params.sendTarget.thread,scope);assert.ok(request.params.sendTarget.replyTo.ownerContext);assert.equal(await rows().getByRole('button',{name:'Add to favorites',exact:true}).count(),0);assert.equal(await panel().locator('img,audio,video').count(),0);
     await choose();await confirm().getByText('Alpha Remote <topic>',{exact:true}).waitFor();await page.keyboard.press('Enter');await confirm().waitFor({state:'hidden'});assert.equal((await sends()).length,0,'default confirmation focus cancels safely without submitting');

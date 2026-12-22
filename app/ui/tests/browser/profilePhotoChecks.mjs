@@ -1,3 +1,4 @@
+import { chooseAccountAction } from "./accountActions.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { clickVisibleSenderProfile } from "./visibleSender.mjs";
@@ -55,7 +56,7 @@ export async function checkProfilePhotos({page,screenshotDir,chooseTopic,showFil
     await ready();await clickVisibleSenderProfile(page);await open();await image();await reachable(photo().getByRole("button",{name:"Close photo",exact:true}));
     if(screenshotDir)await page.screenshot({path:join(screenshotDir,"profile-photo-sender-en-desktop.png"),fullPage:true});await closeCard();
     // Ordinary contact proof and literal long label remain visible, including RU375.
-    await page.evaluate(()=>{window.actionFixture.contactManagement(true);window.actionFixture.profilePhotoLongLabel(true);});await button("Find a user or chat").click();
+    await page.evaluate(()=>{window.actionFixture.contactManagement(true);window.actionFixture.profilePhotoLongLabel(true);});await chooseAccountAction(page, "Find a user or chat");
     await lookup().getByRole("textbox",{name:"Lookup value",exact:true}).fill("literal_alias");await lookup().getByRole("button",{name:"Find",exact:true}).click();await photo().getByRole("button",{name:"View profile photo",exact:true}).waitFor();
     const lookupReads=await page.evaluate(()=>window.actionFixture.lookupCalls().length);await open();await image();const imageSource=await view().locator('img').getAttribute('src'),localeCalls=await calls();
     await page.evaluate(()=>window.actionFixture.externalPreferences({locale:"ru"}));await page.setViewportSize({width:375,height:667});await reachable(photo().getByRole("button",{name:"Закрыть фото",exact:true}));

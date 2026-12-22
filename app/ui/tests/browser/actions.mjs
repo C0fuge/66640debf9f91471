@@ -2,6 +2,7 @@ import { pressThreadAction, threadAction } from "./threadActions.mjs";
 import { checkThreadHeader } from "./threadHeaderChecks.mjs";
 import { chooseMessageAction, messageItem, messageMenu, messageTrigger } from "./messageMenu.mjs";
 import { checkAccountSignOut } from "./accountSignOutChecks.mjs";
+import { checkAccountActionDisclosure } from "./accountActions.mjs";
 import { checkConversationRead } from "./conversationReadChecks.mjs";
 import { checkSavedGifs } from "./savedGifsChecks.mjs";
 import { checkFolderRules } from "./folderRulesChecks.mjs";
@@ -66,6 +67,7 @@ try {
   const outgoing = () => page.getByRole("article", { name: "You", exact: true }).filter({ hasText: "Alpha" });
   const incoming = () => page.getByRole("article", { name: "Fixture sender", exact: true });
   const calls = () => page.evaluate(() => window.actionFixture.calls());
+  await checkAccountActionDisclosure(page);
   await page.getByRole("button").filter({ hasText: "Alpha chat" }).click();
   await checkThreadHeader({ page, screenshotDir });
   const composer = page.getByRole("textbox", { name: "Message", exact: true });

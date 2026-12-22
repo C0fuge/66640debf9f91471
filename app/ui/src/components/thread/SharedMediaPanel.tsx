@@ -2,7 +2,7 @@ import { MessagePreview } from "../../preferences/MessagePreview";
 import { useLocale } from "../../i18n";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AccountSummary, CoreClient, MediaSearchKind, PinnedPreview, PluginSummary, ThreadKey } from "../../core";
-import { attachmentFacts } from "./AttachmentSummary";
+import { attachmentFacts, MediaKindIcon } from "./AttachmentSummary";
 import { messageDate } from "./history";
 import { RichText } from "./RichText";
 import { mediaKinds, queryValid, sharedMedia, watchMedia } from "./sharedMedia";
@@ -16,10 +16,14 @@ function PreviewAttachment({message}: {message:PinnedPreview}) {
   const [revealed,setRevealed]=useState(false),attachment=message.attachment;
   if (attachment?.hasSpoiler && !revealed) return <button type="button" className="thread-attachment-reveal"
     onClick={()=>setRevealed(true)}>{t("Reveal attachment details")}</button>;
-  return <div className="thread-attachment" dir="auto" tabIndex={attachment?.hasSpoiler ? -1 : undefined}
-    ref={attachment?.hasSpoiler ? element => element?.focus({preventScroll:true}) : undefined}>
-    <strong>{attachment?.name || (message.mediaKind && Object.hasOwn(labels,message.mediaKind) ? renderNotice(labels[message.mediaKind as MediaSearchKind]) : t("Attachment"))}</strong>
-    {attachment && <span className="thread-attachment-facts">{attachmentFacts(attachment, locale).join(" · ")}</span>}
+  const facts = attachment ? attachmentFacts(attachment, locale) : [];
+  return <div className="attachment-card">
+    <MediaKindIcon kind={attachment?.kind ?? message.mediaKind ?? "other"} />
+    <div className="thread-attachment" dir="auto" tabIndex={attachment?.hasSpoiler ? -1 : undefined}
+      ref={attachment?.hasSpoiler ? element => element?.focus({preventScroll:true}) : undefined}>
+      <strong>{attachment?.name || (message.mediaKind && Object.hasOwn(labels,message.mediaKind) ? renderNotice(labels[message.mediaKind as MediaSearchKind]) : t("Attachment"))}</strong>
+      {facts.length > 0 && <span className="thread-attachment-facts">{facts.join(" · ")}</span>}
+    </div>
   </div>;
 }
 export function SharedMediaPanel({client, thread, account, plugin, title, available, visible, navigationBusy, historyReady, openSaved, close}: {
@@ -64,9 +68,13 @@ export function SharedMediaPanel({client, thread, account, plugin, title, availa
     <h2 id={heading}>{t("Shared media")}</h2>
     <p className="thread-secondary" dir="auto">{account?.label||t("Selected account")} · {plugin?.name||t("Messenger")} · {title||t("Conversation")}</p>
     <form className="shared-media-filters" onSubmit={event=>{event.preventDefault();if(!disabled)read(true);}}>
-      <label htmlFor={filterId}>{t("Media type")}</label><select id={filterId} value={kind} disabled={!kinds.length}
-        onChange={event=>configure(event.target.value as MediaSearchKind,query)}>{kinds.map(value=><option key={value} value={value}>{renderNotice(labels[value])}</option>)}</select>
-      <label htmlFor={queryId}>{t("Search shared media")}</label><input id={queryId} value={query} onChange={event=>configure(kind,event.target.value)} />
+      <div className="shared-media-field"><label htmlFor={filterId}>{t("Media type")}</label>
+        <select id={filterId} value={kind} disabled={!kinds.length}
+          onChange={event=>configure(event.target.value as MediaSearchKind,query)}>{kinds.map(value=><option key={value} value={value}>{renderNotice(labels[value])}</option>)}</select>
+      </div>
+      <div className="shared-media-field"><label htmlFor={queryId}>{t("Search shared media")}</label>
+        <input id={queryId} value={query} onChange={event=>configure(kind,event.target.value)} />
+      </div>
       {!queryValid(query) && <p role="status">{t("Use a shorter search query.")}</p>}
       <button type="submit" disabled={disabled}>{t("Search media")}</button>
     </form>
@@ -77,7 +85,7 @@ export function SharedMediaPanel({client, thread, account, plugin, title, availa
     {openNotice&&!state.stale&&<p role="status">{renderNotice(openNotice)}</p>}
     {!state.busy&&!state.loaded&&!state.notice&&<p>{t("Choose a media type and search.")}</p>}
     {!state.busy&&state.loaded&&!state.stale&&!state.items.length&&<p>{t("No shared media was returned.")}</p>}
-    <ul className="pinned-preview-list" aria-label={t("Shared media previews")}>{state.items.map(message=><li key={message.messageId}>
+    <ul className="pinned-preview-list shared-media-results" aria-label={t("Shared media previews")}>{state.items.map(message=><li key={message.messageId}>
       <div className="thread-secondary" dir="auto">{message.senderName||(message.direction==="out"?t("You"):t("Message"))}
         {messageDate(message.sentAt, locale)&&` · ${messageDate(message.sentAt, locale)!.time}`}</div>
       {message.text&&<div dir="auto"><MessagePreview><RichText key={JSON.stringify([state.generation,threadId(thread),message.messageId,message.text,message.entities])} text={message.text} entities={message.entities}/></MessagePreview></div>}

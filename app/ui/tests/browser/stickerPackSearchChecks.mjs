@@ -1,3 +1,4 @@
+import { chooseAccountAction } from "./accountActions.mjs";
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { loadedStickerVideo } from './stickerPreviewChecks.mjs';
@@ -14,7 +15,7 @@ export async function checkStickerPackSearch({page,screenshotDir,chooseTopic}){
   const snapshot=()=>page.evaluate(()=>({draft:document.querySelector('.composer-form textarea').value,identities:window.actionFixture.stickerSendIdentities('Alpha'),draftState:window.actionFixture.composerDraft({accountId:'Alpha',chatId:'chat',topicId:'forum-remote'}),caption:document.querySelector('.composer-file-review textarea').value,heading:document.querySelector('.thread-heading h2').textContent,reply:document.querySelector('.composer-reply')?.textContent??null,
     warning:document.querySelector('.composer-warning')?.textContent??null,outbox:document.querySelectorAll('.composer-outbox-list > li').length,textSends:window.actionFixture.sends().length}));
   const unknownCards=()=>page.locator('.composer-stickers .sticker-send-receipt').filter({hasText:'The sticker may have been sent.'}).allTextContents();
-  async function open(composer=false){if(composer)await button("Attach").click();await button(composer?'Choose from sticker packs':'Sticker packs').click();await panel().waitFor();}
+  async function open(composer=false){if(composer){await button("Attach").click();await button("Choose from sticker packs").click();}else await chooseAccountAction(page, "Sticker packs");await panel().waitFor();}
   async function close(){await panel().getByRole('button',{name:/^(Close stickers|Закрыть стикеры)$/}).click();await panel().waitFor({state:'hidden'});}
   async function search(text=literal){await query().fill(text);await submit().click();await results().getByRole('heading',{name:'Search <pack> 0',exact:true}).waitFor();}
   async function openFirst(){await results().first().getByRole('button',{name:'Open sticker pack',exact:true}).click();await panel().getByRole('heading',{name:'Searched <ordinary pack>',exact:true}).waitFor();}

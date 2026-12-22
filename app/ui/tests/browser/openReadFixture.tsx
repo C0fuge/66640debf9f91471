@@ -56,7 +56,8 @@ const topic = (topicId: string): TopicSummary => {
 const proofs = new Map<string, ReplySelection>();
 let proofId = 0;
 const history = (thread: ThreadKey): HistoryPage => {
-  const count = (thread.chatId === "long" ? 160 : 1) + (arrivals.get(key(thread)) ?? 0);
+  const size = thread.chatId === "long" ? 160 : thread.chatId === "first" && flags.has("pagingLong") ? 35 : 1;
+  const count = size + (arrivals.get(key(thread)) ?? 0);
   const items = Array.from({ length: count }, (_, i) => {
     const id = String(70 + i);
     return { kind: "message" as const, message: { replyTo: null, rowKey: String(1000 + i), messageId: id,
@@ -110,7 +111,21 @@ const client = createClient(async request => {
       }
       return ok(topic(request.params.thread.topicId ?? "42"));
     }
-    case "history": return ok(history(request.params.thread));
+    case "history": {
+      const { thread, window } = request.params;
+      const page = history(thread);
+      if (!flags.has("paging") || thread.chatId !== "first") return ok(page);
+      if (window.kind !== "older") return ok({ ...page, moreOlder: true });
+      const anchor = page.items[0];
+      if (anchor.kind !== "message" || (window.before !== "70" && window.before !== "60")) return refused;
+      const short = window.before === "70" && !flags.has("pagingLong");
+      const items = Array.from({ length: short ? 1 : 24 }, (_, index) => {
+        const id = short ? 60 : 30 + index;
+        return { kind: "message", message: { ...anchor.message, rowKey: String(100 + id), messageId: String(id),
+          text: "Earlier message " + id, sentAt: String(1699999900000 + id * 1000) } };
+      });
+      return ok({ ...page, items, moreOlder: short, moreNewer: true });
+    }
     case "markConversationRead": {
       const { thread, selection } = request.params;
       if (JSON.stringify(selection) !== JSON.stringify(proofs.get(key(thread)))) {
@@ -157,6 +172,7 @@ Object.assign(window, { openReadFixture: {
     return readScopeRevision(thread);
   },
   requests: () => structuredClone(calls.filter(call => call.method === "markConversationRead")),
+  olderRequests: () => structuredClone(calls.filter(call => call.method === "history" && call.params.window.kind === "older")),
   saves: () => structuredClone(calls.filter(call => call.method === "saveAppPreferences")),
   preferences: () => structuredClone(preferences),
   proof: (thread: ThreadKey) => structuredClone(proofs.get(key(thread))),

@@ -1,3 +1,4 @@
+import { ChartNoAxesColumn } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AccountSummary, ChatSummary, CoreClient, PluginSummary } from "../../core";
@@ -122,7 +123,7 @@ export function PollComposer({ client, chat, account, plugin, actions, closeActi
   if (phase === "sending") return <p className="composer-status" role="status">{t("Sending poll…")}</p>;
   if (!accessible) return null;
   if (!open) return actions && createPortal(
-    <button type="button" disabled={!enabled} onClick={() => { closeActions(); setOpen(true); }}>{t("Create poll")}</button>, actions);
+    <button type="button" disabled={!enabled} onClick={() => { closeActions(); setOpen(true); }}><ChartNoAxesColumn size={17} aria-hidden="true" />{t("Create poll")}</button>, actions);
   return <form className="composer-poll" aria-label={t("Create poll")} onSubmit={event => { event.preventDefault(); void send(); }}>
     {!publicVotes && !multiple && !quiz && <span>{t("Anonymous poll · one answer per voter")}</span>}
     {publicVotes && <label className="composer-poll-choice"><input type="checkbox" checked={anonymous} onChange={event=>setAnonymous(event.target.checked)} /> {t("Anonymous voting")}</label>}

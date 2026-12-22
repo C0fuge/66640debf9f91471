@@ -1566,6 +1566,7 @@ export const featureMessages = {
   "Links": { en: "Links", ru: "Ссылки" },
   "Literal emoji sequence": { en: "Literal emoji sequence", ru: "Последовательность эмодзи" },
   "Load earlier messages": { en: "Load earlier messages", ru: "Загрузить предыдущие сообщения" },
+  "Loading earlier messages…": { en: "Loading earlier messages…", ru: "Загружаем предыдущие сообщения…" },
   "MAX loads history by time and may miss messages at page boundaries.": { en: "MAX loads history by time and may miss messages at page boundaries.", ru: "MAX загружает историю по времени. На стыках страниц могут отсутствовать сообщения." },
   "MAX returned no earlier messages. The history may be incomplete.": { en: "MAX returned no earlier messages. The history may be incomplete.", ru: "MAX не вернул более ранних сообщений. История может быть неполной." },
   "Load missing messages": { en: "Load missing messages", ru: "Загрузить пропущенные сообщения" },

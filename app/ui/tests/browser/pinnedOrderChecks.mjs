@@ -1,3 +1,4 @@
+import { chooseAccountAction, accountActionToggle } from "./accountActions.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { pinnedOrderCaptures,pinnedOrderBottomCaptures } from "./pinnedOrderCaptures.mjs";
@@ -8,8 +9,8 @@ export async function checkPinnedOrder({page,screenshotDir,chooseTopic}){
  const preferences=await page.evaluate(()=>structuredClone(window.actionFixture.preferences().preferences));
  const snapshot=()=>page.evaluate(()=>({draft:document.querySelector('.composer-form textarea')?.value,heading:document.querySelector('.thread-heading h2')?.textContent,outbox:document.querySelectorAll('.composer-outbox-list > li').length,sends:window.actionFixture.sends().length,mutations:window.actionFixture.calls().length}));
  const baseline=await snapshot();
- const open=async()=>{await button("Order Telegram pinned chats").click();await panel().waitFor();};
- const close=async()=>{await page.locator('.account-dialog').getByRole("button",{name:/^(Close dialog|Закрыть диалог)$/,exact:true}).click();await panel().waitFor({state:"hidden"});assert.equal(await button("Order Telegram pinned chats").evaluate(element=>element===document.activeElement),true);};
+ const open=async()=>{await chooseAccountAction(page, "Order Telegram pinned chats");await panel().waitFor();};
+ const close=async()=>{await page.locator('.account-dialog').getByRole("button",{name:/^(Close dialog|Закрыть диалог)$/,exact:true}).click();await panel().waitFor({state:"hidden"});assert.equal(await accountActionToggle(page).evaluate(element=>element===document.activeElement),true);};
  const read=async()=>{await panel().getByRole("button",{name:"Read original pinned order",exact:true}).click();await panel().locator('.pinned-order-draft li').first().waitFor();};
  const changed=async()=>{await read();assert.equal(await panel().getByRole("button",{name:"Review order",exact:true}).isDisabled(),true);await panel().getByRole("button",{name:/^Move down:/}).first().click();};
  const review=async()=>{await panel().getByRole("button",{name:"Review order",exact:true}).click();await panel().locator('.pinned-order-review').waitFor();};

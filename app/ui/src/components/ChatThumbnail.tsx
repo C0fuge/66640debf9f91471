@@ -45,9 +45,10 @@ function rowVisible(row: HTMLElement, root: HTMLElement) {
 type PaintResult = "ready" | "failed" | "retired";
 type Paint = { url: string; ready: boolean; finish: (result: PaintResult) => void };
 
-export function ChatThumbnail({ client, thread, thumbnail, scroller, current }: {
+export function ChatThumbnail({ client, thread, thumbnail, scroller, current, placement = "list" }: {
   client: CoreClient; thread: ThreadKey; thumbnail: Thumbnail;
   scroller: RefObject<HTMLDivElement | null>; current: () => boolean;
+  placement?: "list" | "history";
 }) {
   const [image, setImage] = useState<Paint | null>(null);
   const position = useRef<HTMLSpanElement>(null);
@@ -57,10 +58,10 @@ export function ChatThumbnail({ client, thread, thumbnail, scroller, current }: 
   const { messageId, rowKey, revision, kind } = thumbnail;
 
   useLayoutEffect(() => {
-    const row = position.current?.closest<HTMLElement>(".chat-row");
+    const row = position.current?.closest<HTMLElement>(placement === "history" ? ".thread-bubble" : ".chat-row");
     const viewport = scroller.current;
-    const { openChatThumbnail, cachedMediaSource } = client;
-    if (!row || !viewport || !openChatThumbnail || !cachedMediaSource || typeof IntersectionObserver !== "function") return;
+    const { openChatThumbnail, cachedMediaSource, closeCachedMedia } = client;
+    if (!row || !viewport || !openChatThumbnail || !cachedMediaSource || !closeCachedMedia || typeof IntersectionObserver !== "function") return;
 
     let mounted = true;
     let terminal = false;
@@ -150,10 +151,10 @@ export function ChatThumbnail({ client, thread, thumbnail, scroller, current }: 
       cancelQueued?.();
       stopCurrent?.(true);
     };
-  }, [client, scroller, accountId, chatId, messageId, rowKey, revision, kind]);
+  }, [client, scroller, accountId, chatId, messageId, rowKey, revision, kind, placement]);
 
   const playable = kind === "video" || kind === "gif" || kind === "video_note";
-  return <span ref={position} className="chat-mini-preview" data-ready={image?.ready === true}
+  return <span ref={position} className={placement === "history" ? "history-media-preview" : "chat-mini-preview"} data-ready={image?.ready === true}
     data-round={kind === "video_note"} aria-hidden="true">
     {image && <img src={image.url} alt="" draggable={false} onLoad={() => image.finish("ready")} onError={() => image.finish("failed")} />}
     {image?.ready && playable && <span className="chat-mini-play" />}

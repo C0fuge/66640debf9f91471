@@ -1,3 +1,4 @@
+import { chooseAccountAction } from "./accountActions.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { accountSignOutCaptures } from "./accountSignOutCaptures.mjs";
@@ -9,7 +10,7 @@ export async function checkAccountSignOut({page,screenshotDir,chooseTopic}){
  const human="Original <human> & пользователь 😀",unknown="Sign-out completion could not be confirmed. This attempt cannot be retried; local cleanup may be incomplete.",ack="Signed out; local session cleared. Sign-in is required; this account is disabled locally";
  const snapshot=()=>page.evaluate(()=>({draft:document.querySelector('.composer-form textarea')?.value,outbox:document.querySelectorAll('.composer-outbox-list > li').length,sends:window.actionFixture.sends().length,mutations:window.actionFixture.calls().length}));
  const baseline=await snapshot(),nav=account=>page.getByRole("button",{name:new RegExp("^"+account+", Fixture,")});
- const open=async()=>{await nav("Alpha").click();await page.getByRole("button",{name:"Sign out this Telegram session",exact:true}).click();await panel().waitFor();};
+ const open=async()=>{await nav("Alpha").click();await chooseAccountAction(page, "Sign out this Telegram session");await panel().waitFor();};
  const close=async()=>{await dialog().getByRole("button",{name:/^(Close dialog|Закрыть диалог)$/,exact:true}).click();await panel().waitFor({state:"detached"});};
  const read=async()=>{await button("Read account for sign-out").click();await page.waitForFunction(()=>[...document.querySelectorAll(".account-sign-out button")].some(button=>button.textContent==="Review sign-out"&&!button.disabled));};
  const review=async()=>{await button("Review sign-out").click();await panel().locator('.account-sign-out-review').waitFor();};

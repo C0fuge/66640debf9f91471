@@ -1,8 +1,8 @@
+import { chooseAccountAction, accountActionToggle, openAccountActions } from "./accountActions.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
 export async function checkSavedGifs({page, screenshotDir}) {
-  const saved = page.getByRole("button", {name:"Saved GIFs", exact:true});
   const panel = page.getByRole("dialog", {name:/^(Saved GIFs|Сохранённые GIF)$/});
   const button = name => panel.getByRole("button", {name, exact:true});
   const media = panel.locator("img,video");
@@ -22,12 +22,14 @@ export async function checkSavedGifs({page, screenshotDir}) {
 
   await page.evaluate(() => window.actionFixture.externalPreferences({locale:"en"}));
   await page.setViewportSize({width:1280, height:900});
-  assert.equal(await saved.count(), 0);
+  const actions = await openAccountActions(page);
+  assert.equal(await actions.getByRole("button", {name:"Saved GIFs", exact:true}).count(), 0);
+  await accountActionToggle(page).click();
   await page.evaluate(() => window.actionFixture.savedGifs.enable(true));
   await switchAccount("Alpha");
   try {
     const initial = await state();
-    await saved.click();
+    await chooseAccountAction(page, "Saved GIFs");
     await list.waitFor();
     assert.deepEqual(await state(), initial, "opening the panel does no GIF IO");
     await nextList("empty");
@@ -94,7 +96,7 @@ export async function checkSavedGifs({page, screenshotDir}) {
     await close();
     await switchAccount("Beta");
     await switchAccount("Alpha");
-    await saved.click();
+    await chooseAccountAction(page, "Saved GIFs");
     assert.deepEqual(await state(), held, "account changes and reopening perform no GIF IO");
     await list.click();
     await video.waitFor();

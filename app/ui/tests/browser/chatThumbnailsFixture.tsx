@@ -100,7 +100,19 @@ const client = createClient(async request => {
     case "listRelationshipCategories":
       return ok({ revision: "0", categories: [{ id: "1", name: "Sample label", color: null, rule: "notify", quietHours: null }] });
     case "listRelationshipChats": return ok(rows(request.params.accountId).filter(row => row.thread.chatId === "photo"));
-    case "history": return ok({ items: [], moreOlder: false, moreNewer: false });
+    case "history": {
+      const { thread } = request.params;
+      const withPhoto = flags.has("history") && thread.chatId === "photo";
+      return ok({ items: withPhoto ? [{kind: "message", message: {
+        rowKey: flags.has("mismatch") ? "2" : "1", messageId: "101", topicId: null, direction: "in", senderName: "Photo sender",
+        sentAt: "1700000000000", text: "Saved photo caption", entities: [], mediaKind: "photo", deleted: false, edited: false,
+        delivery: null, replyTo: null, attachment: { kind: "photo", name: "fixture.jpg", mime: "image/jpeg", bytes: "1024",
+          width: 8, height: 6, durationSeconds: null, hasSpoiler: flags.has("spoiler") },
+      }}] : [], moreOlder: false, moreNewer: false, ...(withPhoto ? {
+        ownerContext: { accountId: thread.accountId, sessionId: "a".repeat(32), contextToken: "b".repeat(32) },
+        historyGeneration: "1:0",
+      } : {}) });
+    }
     case "getComposerDraft": return ok({ thread: request.params.thread, revision: "0".repeat(64), text: "", entities: [], replyMessageId: null, reply: null });
     case "listOutbox": return ok([]);
     case "openChatThumbnail": {

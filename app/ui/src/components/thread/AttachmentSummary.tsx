@@ -1,12 +1,24 @@
 import { useLocale, translate, type Locale } from "../../i18n";
 import { useState, type ReactNode } from "react";
+import { Clapperboard, EyeOff, File, FileText, Film, Image, Mic, Music2, Paperclip, Sticker } from "lucide-react";
 import type { AlbumAttachment, Attachment, Message, ThreadKey } from "../../core";
 import { selectAlbumAttachment } from "./albumAttachments";
+import "./attachment-media.css";
 
 const labels: Record<string, string> = {
   photo: "Photo", video: "Video", gif: "GIF", sticker: "Sticker", voice: "Voice message",
   video_note: "Video note", music: "Audio", document: "Document", other: "Attachment",
 };
+
+const mediaIcons = {
+  photo: Image, video: Film, gif: Clapperboard, sticker: Sticker, voice: Mic,
+  video_note: Film, round: Film, music: Music2, document: FileText,
+} as const;
+
+export function MediaKindIcon({ kind }: { kind: string }) {
+  const Icon = Object.hasOwn(mediaIcons, kind) ? mediaIcons[kind as keyof typeof mediaIcons] : File;
+  return <span className="media-kind-icon" aria-hidden="true"><Icon size={18} strokeWidth={1.75} /></span>;
+}
 
 function label(kind: string) {
   return Object.hasOwn(labels, kind) ? labels[kind] : "Attachment";
@@ -56,15 +68,21 @@ function AttachmentDetails({ attachment, identity, children }: { attachment: Att
   const { t, renderNotice, locale } = useLocale();
   const [revealed, setRevealed] = useState<string | null>(null);
   if (attachment.hasSpoiler && revealed !== identity) {
-    return <button type="button" className="thread-attachment-reveal" onClick={() => setRevealed(identity)}>{t("Reveal attachment details")}</button>;
+    return <div className="attachment-card attachment-card-hidden">
+      <span className="media-kind-icon" aria-hidden="true"><EyeOff size={18} strokeWidth={1.75} /></span>
+      <button type="button" className="thread-attachment-reveal" onClick={() => setRevealed(identity)}>{t("Reveal attachment details")}</button>
+    </div>;
   }
   const facts = attachmentFacts(attachment, locale);
-  return <div className="thread-media thread-attachment" ref={attachment.hasSpoiler ? focusDetails : undefined}
-    tabIndex={attachment.hasSpoiler ? -1 : undefined}>
-    <strong>{renderNotice(label(attachment.kind))}</strong>
-    {attachment.name && <span className="thread-attachment-name" dir="auto">{attachment.name}</span>}
-    {facts.length > 0 && <span className="thread-attachment-facts" dir="auto">{facts.join(" · ")}</span>}
-    {children}
+  return <div className="attachment-card">
+    <MediaKindIcon kind={attachment.kind} />
+    <div className="thread-media thread-attachment" ref={attachment.hasSpoiler ? focusDetails : undefined}
+      tabIndex={attachment.hasSpoiler ? -1 : undefined}>
+      <strong className={attachment.name ? "attachment-kind-label" : "thread-attachment-name"}>{renderNotice(label(attachment.kind))}</strong>
+      {attachment.name && <span className="thread-attachment-name" dir="auto">{attachment.name}</span>}
+      {facts.length > 0 && <span className="thread-attachment-facts" dir="auto">{facts.join(" · ")}</span>}
+      {children && <div className="attachment-controls">{children}</div>}
+    </div>
   </div>;
 }
 
@@ -76,11 +94,20 @@ export function AttachmentSummary({ thread, message, children }: { thread: Threa
   const { t, renderNotice } = useLocale();
   if (message.deleted) return null;
   if (isUnconfirmed(message)) {
-    return message.mediaKind || message.attachment ? <div className="thread-media">{t("Attachment")}</div> : null;
+    return message.mediaKind || message.attachment ? <div className="attachment-card">
+      <span className="media-kind-icon" aria-hidden="true"><Paperclip size={18} strokeWidth={1.75} /></span>
+      <span className="thread-media">{t("Attachment")}</span>
+    </div> : null;
   }
   if (!message.attachment) {
     const kind = message.mediaKind ? label(message.mediaKind) : null;
-    return kind ? <div className="thread-media">{kind === "Attachment" ? t("Attachment") : t("{kind} attachment", { kind: renderNotice(kind) })}{children}</div> : null;
+    return kind && message.mediaKind ? <div className="attachment-card">
+      <MediaKindIcon kind={message.mediaKind} />
+      <div className="thread-media thread-attachment">
+        <span className="thread-attachment-name">{kind === "Attachment" ? t("Attachment") : t("{kind} attachment", { kind: renderNotice(kind) })}</span>
+        {children && <div className="attachment-controls">{children}</div>}
+      </div>
+    </div> : null;
   }
   return <AttachmentDetails attachment={message.attachment} identity={attachmentRevealKey(thread, message)}>{children}</AttachmentDetails>;
 }

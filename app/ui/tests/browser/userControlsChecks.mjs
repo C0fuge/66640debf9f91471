@@ -1,3 +1,4 @@
+import { chooseAccountAction } from "./accountActions.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { clickVisibleSenderProfile } from "./visibleSender.mjs";
@@ -21,7 +22,7 @@ export async function checkUserControls({page,screenshotDir,chooseTopic}){
   const blockField=()=>profile().locator('.profile-fields > div').filter({has:page.locator('dt',{hasText:/^Blocked$/})}).locator('dd');
   const confirm=()=>page.getByRole("group",{name:"Confirm blocking change",exact:true});
   async function blockedReady(){await page.waitForFunction(()=>[...document.querySelectorAll('.blocked-users-panel button')].some(button=>button.textContent==='Refresh blocked users'&&!button.disabled));}
-  async function openBlocked(){await button("Blocked users").click();await blockedReady();}
+  async function openBlocked(){await chooseAccountAction(page, "Blocked users");await blockedReady();}
   async function refreshBlocked(){await blocked().getByRole("button",{name:"Refresh blocked users",exact:true}).click();await blockedReady();}
   const closeBlocked=()=>blocked().getByRole("button",{name:"Close blocked users",exact:true}).click();
   async function reachable(control){await control.scrollIntoViewIfNeeded();await control.focus();assert.equal(await control.evaluate(element=>{
@@ -64,7 +65,7 @@ export async function checkUserControls({page,screenshotDir,chooseTopic}){
     await page.evaluate(()=>window.actionFixture.nextCommon("empty"));await commonButton().click();await profile().getByText("No common chats were returned.",{exact:true}).waitFor();await profile().getByText("Up to 32 common chats; the list may be incomplete.",{exact:true}).waitFor();
     // Card→list pending write is shared even when its original card is closed.
     await page.evaluate(()=>window.actionFixture.nextUserWrite("hold"));await profile().getByRole("button",{name:"Block user",exact:true}).click();await confirm().getByRole("button",{name:"Confirm block",exact:true}).click();
-    await profile().getByText("A blocking action is still pending for this account.",{exact:true}).waitFor();const listBefore=(await blockedReads()).length;await closeProfile();await button("Blocked users").click();
+    await profile().getByText("A blocking action is still pending for this account.",{exact:true}).waitFor();const listBefore=(await blockedReads()).length;await closeProfile();await chooseAccountAction(page, "Blocked users");
     await blocked().getByText("A blocking action is still pending for this account.",{exact:true}).waitFor();assert.equal(await blocked().getByRole("button",{name:"Refresh blocked users",exact:true}).isDisabled(),true);assert.equal((await blockedReads()).length,listBefore);
     await page.evaluate(()=>window.actionFixture.releaseUserWrite());await blockedReady();assert.equal((await blockedReads()).length,listBefore,"write settlement never auto-reads the new panel");
     assert.equal(await blocked().getByText("Blocking action confirmed. Refresh to view the current state.",{exact:true}).count(),0,"closed card's receipt cannot appear in another panel");await refreshBlocked();
@@ -87,12 +88,12 @@ export async function checkUserControls({page,screenshotDir,chooseTopic}){
     await page.evaluate(()=>window.actionFixture.nextBlocked("hold"));await blocked().getByRole("button",{name:"Refresh blocked users",exact:true}).click();
     const alphaReads=(await blockedReads()).filter(call=>call.params.accountId==='Alpha').length;
     await page.evaluate(()=>document.querySelector('[aria-label="Beta, Fixture, connected"]').click());await page.getByRole("button").filter({hasText:"Beta chat"}).click();await openBlocked();await closeBlocked();
-    await button("Alpha, Fixture, connected").click();await page.getByRole("button").filter({hasText:"Alpha chat"}).click();await chooseTopic("Alpha Remote <topic>");await composerReady();await files();await button("Blocked users").click();
+    await button("Alpha, Fixture, connected").click();await page.getByRole("button").filter({hasText:"Alpha chat"}).click();await chooseTopic("Alpha Remote <topic>");await composerReady();await files();await chooseAccountAction(page, "Blocked users");
     assert.equal(await blocked().getByRole("button",{name:"Refresh blocked users",exact:true}).isDisabled(),true);assert.equal((await blockedReads()).filter(call=>call.params.accountId==='Alpha').length,alphaReads);
     await page.evaluate(()=>window.actionFixture.releaseBlocked());await blockedReady();assert.equal(await blocked().getByRole("listitem").count(),0);await refreshBlocked();await closeBlocked();assert.deepEqual(await snapshot(),original);
     // Delayed/failed account watch stays read-only and never admits initial work.
-    const beforeWatch=(await blockedReads()).length;await page.evaluate(()=>window.actionFixture.subscriptionMode("hold"));await button("Blocked users").click();await blocked().getByText("Watching account changes…",{exact:true}).waitFor();assert.equal((await blockedReads()).length,beforeWatch);await closeBlocked();await page.evaluate(()=>window.actionFixture.releaseSubscriptions());
-    await page.evaluate(()=>window.actionFixture.subscriptionMode("error"));await button("Blocked users").click();await blocked().getByText("Could not watch account changes. Close and reopen blocked users.",{exact:true}).waitFor();assert.equal((await blockedReads()).length,beforeWatch);await closeBlocked();await page.evaluate(()=>window.actionFixture.subscriptionMode("normal"));
+    const beforeWatch=(await blockedReads()).length;await page.evaluate(()=>window.actionFixture.subscriptionMode("hold"));await chooseAccountAction(page, "Blocked users");await blocked().getByText("Watching account changes…",{exact:true}).waitFor();assert.equal((await blockedReads()).length,beforeWatch);await closeBlocked();await page.evaluate(()=>window.actionFixture.releaseSubscriptions());
+    await page.evaluate(()=>window.actionFixture.subscriptionMode("error"));await chooseAccountAction(page, "Blocked users");await blocked().getByText("Could not watch account changes. Close and reopen blocked users.",{exact:true}).waitFor();assert.equal((await blockedReads()).length,beforeWatch);await closeBlocked();await page.evaluate(()=>window.actionFixture.subscriptionMode("normal"));
     // Nullable fallback is translated at render time, not captured in the intent.
     await openBlocked();await blocked().getByRole("button",{name:"Load more blocked users",exact:true}).click();await blocked().getByText("Name unavailable",{exact:true}).waitFor();
     await blocked().getByRole("listitem").filter({hasText:"Name unavailable"}).getByRole("button",{name:"Unblock user",exact:true}).click();

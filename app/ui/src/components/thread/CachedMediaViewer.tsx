@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
 import type { CachedMediaDescriptor, CoreClient, HistoryPage } from "../../core";
 import { useLocale, type MessageKey } from "../../i18n";
 import { attachmentBytes } from "./AttachmentSummary";
@@ -324,10 +325,16 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
       if (canMove(to)) { event.preventDefault(); navigate(to, playingAudio()); }
     }}>
     <div className="cached-media-stage" ref={fullscreen.stage} tabIndex={-1}>
-      <header><h2 id={heading}>{t("Saved attachment")}</h2></header>
+      <header>
+        <div className="cached-media-heading">
+          <h2 id={heading}>{t("Saved attachment")}</h2>
+          {state.target.name && <p className="cached-media-name" dir="auto">{state.target.name}</p>}
+        </div>
+        <button type="button" className="cached-media-close" aria-label={t("Close viewer")} title={t("Close viewer")}
+          disabled={currentNativeAction?.status === "pending"} onClick={closeViewer}><X size={19} aria-hidden="true" /></button>
+      </header>
       <div className={`cached-media-body${descriptor?.kind === "image" && source ? " cached-media-image-body"
         : descriptor?.kind === "video" && source ? " cached-media-video-body" : ""}`}>
-        {state.target.name && <p className="cached-media-name" dir="auto">{state.target.name}</p>}
         {!watching && !state.notice && <p role="status">{t("Preparing the cached viewer…")}</p>}
         {state.busy && <p role="status">{t(handingOff.current ? "Closing saved attachment…" : "Opening saved attachment…")}</p>}
         {state.notice && !(state.missing && downloadStatus) && <p role="status">
@@ -360,13 +367,13 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
         </>}
       </div>
       <footer>
-        {offerDownload && <button type="button"
+        {offerDownload && <button type="button" className="cached-media-download"
           aria-disabled={state.busy || !history.current(page) || !cachedMediaObserved(state.target, page, true)}
           onClick={event => {
             if (!event.nativeEvent.isTrusted || !canStartDownload()) return;
             fullscreen.stage.current?.focus();
             void download.start(offerDownload, canStartDownload);
-          }}>{t("Download and open")}</button>}
+          }}><Download size={16} aria-hidden="true" />{t("Download and open")}</button>}
         {(availableActions.length > 0 || canCopy || canShowFolder) && <div className="cached-media-actions">
           {canCopy && <button type="button" disabled={currentNativeAction?.status === "pending"}
             onClick={event => { if (event.nativeEvent.isTrusted) void runNativeAction("copy"); }}>{t("Copy image")}</button>}
@@ -377,8 +384,8 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
           </button>)}
         </div>}
         {index >= 0 && gallery.length > 1 && <div className="cached-media-navigation">
-          <button type="button" aria-disabled={!canMove(previous)} onClick={() => navigate(previous, playingAudio())}>{t(target.audioKind ? "Previous track" : "Previous attachment")}</button>
-          <button type="button" aria-disabled={!canMove(next)} onClick={() => navigate(next, playingAudio())}>{t(target.audioKind ? "Next track" : "Next attachment")}</button>
+          <button type="button" aria-disabled={!canMove(previous)} onClick={() => navigate(previous, playingAudio())}><ChevronLeft size={16} aria-hidden="true" />{t(target.audioKind ? "Previous track" : "Previous attachment")}</button>
+          <button type="button" aria-disabled={!canMove(next)} onClick={() => navigate(next, playingAudio())}>{t(target.audioKind ? "Next track" : "Next attachment")}<ChevronRight size={16} aria-hidden="true" /></button>
         </div>}
         {fullscreen.available && (fullscreen.active || currentVisualMedia()) && <button type="button" aria-keyshortcuts="F"
           aria-disabled={fullscreen.busy} onClick={() => fullscreen.toggle(currentVisualMedia)}>
@@ -386,7 +393,6 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
         </button>}
         {barAvailable && descriptor?.kind === "audio" && canHandoff() && <button type="button"
           onClick={event => { if (event.nativeEvent.isTrusted) keepAudio(); }}>{t("Keep in audio player")}</button>}
-        <button type="button" disabled={currentNativeAction?.status === "pending"} onClick={closeViewer}>{t("Close viewer")}</button>
       </footer>
     </div>
   </dialog>;

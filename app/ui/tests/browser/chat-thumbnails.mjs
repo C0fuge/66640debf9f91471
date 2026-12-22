@@ -30,7 +30,7 @@ try {
   const waitClose = id => page.waitForFunction(id => window.thumbnails.requests().some(request =>
     request.method === "closeCachedMedia" && request.params.sessionId === id), id);
   const sessionId = number => number.toString(16).padStart(32, "0");
-  const held = kind => page.waitForFunction(kind => window.thumbnails.pending(kind), kind);
+  const held = kind => page.waitForFunction(kind => window.thumbnails?.pending(kind) === true, kind);
   const photo = (accountId = "owner", revision = "a".repeat(64)) => ({ method: "openChatThumbnail", params: {
     thread: { accountId, chatId: "photo", topicId: null },
     thumbnail: { messageId: "101", rowKey: "1", revision, kind: "photo" },
@@ -97,6 +97,36 @@ try {
 
   await goto("?ru");
   await capture("ru");
+
+  const historyThumbnail = page.locator('.thread-bubble .history-media-preview');
+  await goto("?single&history");
+  await expectImage("photo");
+  await waitClose(sessionId(1));
+  await row("photo").click();
+  const renderedPhoto = historyThumbnail.locator('img');
+  await renderedPhoto.waitFor();
+  await waitClose(sessionId(2));
+  assert.deepEqual(await opens(), [photo(), photo()], "the exact latest row reuses only its bounded local preview");
+  await page.setViewportSize({width:375,height:667});
+  assert.equal(await renderedPhoto.evaluate(element => {
+    const box = element.getBoundingClientRect();
+    return element.naturalWidth === 8 && element.naturalHeight === 6 && box.width >= 100 && box.left >= 0 && box.right <= innerWidth;
+  }), true, "inline photo is decoded and contained on a narrow screen");
+  if (process.env.CH_SCREENSHOT_DIR) await page.screenshot({path:join(process.env.CH_SCREENSHOT_DIR,"thread-latest-photo-375.png")});
+  await call("streamer");
+  await historyThumbnail.waitFor({state:"detached"});
+  assert.equal((await opens()).length, 2);
+  await page.setViewportSize({width:1280,height:900});
+
+  for (const flagged of ["spoiler", "mismatch"]) {
+    await goto("?single&history&" + flagged);
+    await expectImage("photo");
+    await waitClose(sessionId(1));
+    await row("photo").click();
+    await page.getByText("Saved photo caption", {exact:true}).waitFor();
+    assert.equal(await historyThumbnail.count(), 0, flagged + " cannot render an inline preview");
+    assert.deepEqual(await opens(), [photo()]);
+  }
 
   await goto("?holdClose");
   await held("close");

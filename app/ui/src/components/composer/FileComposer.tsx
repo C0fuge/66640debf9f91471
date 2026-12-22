@@ -1,3 +1,4 @@
+import { FilePlus } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useLocale, translate, type Locale } from "../../i18n";
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
@@ -415,7 +416,7 @@ export function FileComposer({ client, chat, readReplySource, importEnabled = fa
   const visibleNotice = reads.error || notice;
   return <div className="composer-files" data-thread={threadId(thread)}>
     {actions && createPortal(<button type="button" disabled={!choose}
-      onClick={() => { closeActions(); begin(); }}>{t("Choose file")}</button>, actions)}
+      onClick={() => { closeActions(); begin(); }}><FilePlus size={17} aria-hidden="true" />{t("Choose file")}</button>, actions)}
     <div className="composer-file-toolbar">
       <button type="button" className="composer-disclosure" aria-expanded={open} onClick={() => setOpen(!open)}>{t("Files")}{page?.items.length ? ` · ${formatNumber(page.items.length)}` : ""} {open ? "▴" : "▾"}</button>
     </div>

@@ -367,8 +367,86 @@ try {
   assert.equal((await requests()).length, 1, "foreground restoration cannot adopt a replacement scope with equal row IDs");
 
   await background.close();
+  await page.goto(new URL("?paging&ghost", base).href);
+  await open("first");
+  await ready();
+  const older = () => change("olderRequests");
+  const earlierButton = button("Load earlier messages");
+  assert.equal(await timeline.evaluate(element => element.scrollHeight <= element.clientHeight), true, "fixture starts with a short page");
+  assert.deepEqual(await older(), [], "mounting and resting at the top request no earlier page");
+
+  await change("hold", { method: "history", chatId: "first" });
+  await timeline.hover();
+  await page.mouse.wheel(0, -140);
+  await held();
+  await button("Loading earlier messages…").waitFor();
+  await page.mouse.wheel(0, -140);
+  assert.equal((await older()).length, 1, "another gesture while loading adds no request");
+  await change("release", true);
+  await ready();
+  await timeline.focus();
+  await page.keyboard.press("ArrowUp");
+  assert.equal((await older()).length, 1, "the same failed cursor keeps its manual retry");
+  await earlierButton.click();
+  await timeline.getByText("Earlier message 60", { exact: true }).waitFor();
+  await ready();
+
+  await change("hold", { method: "history", chatId: "first" });
+  await timeline.focus();
+  await page.keyboard.press("PageUp");
+  await held();
+  const requestsByWindow = (await older()).map(call => call.params);
+  assert.deepEqual(requestsByWindow, ["70", "70", "60"].map(before => ({
+    thread: scope("first"), window: { kind: "older", before }, limit: 50,
+  })));
+  await open("second");
+  await ready();
+  await change("release");
+  await timeline.getByText("Saved second message 70", { exact: true }).waitFor();
+  assert.equal(await timeline.getByText(/^Earlier message /).count(), 0, "a late page stays in its original conversation");
+
+  assert.deepEqual(await requests(), [], "paging never marks messages read");
+
+  await page.goto(new URL("?paging&pagingLong&ghost", base).href);
+  await open("first");
+  await ready();
+  await page.waitForFunction(() => document.querySelector(".thread-scroll")?.scrollTop > 100);
+  await change("hold", { method: "history", chatId: "first" });
+  await timeline.evaluate(element => { element.scrollTop = 0; });
+  await held();
+  const anchor = timeline.locator('[data-message-id="70"]');
+  await anchor.waitFor();
+  const anchorOffset = await anchor.evaluate(element => element.getBoundingClientRect().top
+    - element.closest(".thread-scroll").getBoundingClientRect().top);
+  await change("release");
+  await ready();
+  await earlierButton.waitFor({ state: "detached" });
+  await page.waitForFunction(offset => {
+    const viewport = document.querySelector(".thread-scroll");
+    const row = viewport?.querySelector('[data-message-id="70"]');
+    return row && Math.abs(row.getBoundingClientRect().top - viewport.getBoundingClientRect().top - offset) < 3;
+  }, anchorOffset);
+  assert.equal((await older()).length, 1);
+  assert.deepEqual(await requests(), [], "retaining the reading position sends no acknowledgement");
+
+  await page.setViewportSize({ width: 375, height: 667 });
+  const touch = await context.newCDPSession(page);
+  await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  await page.goto(new URL("?paging&ghost", base).href);
+  await open("first");
+  await ready();
+  const viewport = await timeline.boundingBox();
+  assert.ok(viewport && viewport.height > 140);
+  const x = Math.round(viewport.x + viewport.width / 2);
+  const y = Math.round(viewport.y + 80);
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + 55 }] });
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await timeline.getByText("Earlier message 60", { exact: true }).waitFor();
+  assert.equal((await older()).length, 1, "short touch history loads the preceding batch once");
+
   assert.deepEqual(errors, []);
-  console.log("Automatic conversation read browser paths passed (open, incoming, focus, EN/RU 1280/375)");
+  console.log("Conversation read and history paging browser paths passed (EN/RU 1280/375)");
 } finally {
   await browser?.close();
   await server.close();

@@ -1,3 +1,4 @@
+import { chooseAccountAction } from "./accountActions.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
@@ -20,7 +21,7 @@ export async function checkStickerPreviews({page,screenshotDir,chooseTopic}){
   const preferences=await page.evaluate(()=>structuredClone(window.actionFixture.preferences().preferences));
   const ready=()=>page.waitForFunction(()=>{const element=document.querySelector('.composer-form textarea');return element&&!element.disabled;});
   async function files(){const disclosure=page.locator('.composer-files .composer-disclosure');if(await disclosure.getAttribute('aria-expanded')!=='true')await disclosure.click();await caption().waitFor();}
-  async function open(){await button('Stickers').scrollIntoViewIfNeeded();await button('Stickers').click();await panel().waitFor();}
+  async function open(){await chooseAccountAction(page, "Stickers");await panel().waitFor();}
   async function close(){await panel().getByRole('button',{name:/^(Close stickers|Закрыть стикеры)$/}).click();await panel().waitFor({state:'hidden'});}
   async function read(mode='normal'){await page.evaluate(mode=>window.actionFixture.nextStickerList(mode),mode);await readButton().click();
     await rows().getByRole('heading').filter({hasText:mode==='many'?'Observed sticker 31':mode==='long'?'Long literal <sticker>':'Literal <sticker> 😀'}).waitFor();}

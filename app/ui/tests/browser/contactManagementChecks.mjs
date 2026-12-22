@@ -1,3 +1,4 @@
+import { chooseAccountAction } from "./accountActions.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { clickVisibleSenderProfile } from "./visibleSender.mjs";
@@ -16,7 +17,7 @@ export async function checkContactManagement({page,screenshotDir,chooseTopic}){
     outbox:document.querySelectorAll('.composer-outbox-list > li').length,warning:document.querySelector('.composer-warning')?.textContent??null,
     sends:window.actionFixture.sends().length,mutations:window.actionFixture.calls().length}));
   const ready=()=>page.waitForFunction(()=>{const control=document.querySelector('.contact-lookup-form button[type=submit]');return control&&!control.disabled;});
-  async function open(){await button("Find a user or chat").click();await ready();}
+  async function open(){await chooseAccountAction(page, "Find a user or chat");await ready();}
   const close=()=>panel().getByRole("button",{name:"Close lookup",exact:true}).click();
   async function lookup(mode="normal",value="@active_alias"){
     await page.evaluate(mode=>window.actionFixture.nextLookup(mode),mode);await panel().getByRole("textbox",{name:"Lookup value",exact:true}).fill(value);
@@ -66,7 +67,7 @@ export async function checkContactManagement({page,screenshotDir,chooseTopic}){
     // Actual pending lookup survives close and A→B→A remount; no implicit re-read.
     await open();await page.evaluate(()=>window.actionFixture.nextLookup("hold"));await panel().getByRole("textbox",{name:"Lookup value",exact:true}).fill("held_alias");await panel().getByRole("button",{name:"Find",exact:true}).click();
     const heldReads=await reads();await close();await button("Beta, Fixture, connected").click();await open();assert.equal(await reads(),heldReads);await close();
-    await button("Alpha, Fixture, connected").click();await page.getByRole("button").filter({hasText:"Alpha chat"}).click();await chooseTopic("Alpha Remote <topic>");await composerReady();await files();await button("Find a user or chat").click();
+    await button("Alpha, Fixture, connected").click();await page.getByRole("button").filter({hasText:"Alpha chat"}).click();await chooseTopic("Alpha Remote <topic>");await composerReady();await files();await chooseAccountAction(page, "Find a user or chat");
     assert.equal(await panel().getByRole("button",{name:"Find",exact:true}).isDisabled(),true);await page.evaluate(()=>window.actionFixture.releaseLookup());await ready();assert.equal(await result().count(),0);assert.equal(await reads(),heldReads);
     // An admitted contact write blocks sibling user controls until real settlement.
     await lookup();await actions().getByRole("button",{name:"Add contact",exact:true}).click();await actions().getByRole("button",{name:"Review contact change",exact:true}).click();
@@ -92,8 +93,8 @@ export async function checkContactManagement({page,screenshotDir,chooseTopic}){
     if(screenshotDir)await page.screenshot({path:join(screenshotDir,"contact-sender-profile.png"),fullPage:true});await profile().getByRole("button",{name:"Close profile",exact:true}).click();
     await button("My profile").click();await profile().getByRole("heading",{name:"Alpha owner <profile>",exact:true}).waitFor();assert.equal(await profile().locator('.contact-actions').count(),0);await profile().getByRole("button",{name:"Close profile",exact:true}).click();
     // Delayed/rejected watch is read-only, even on explicit submission.
-    const watchedReads=await reads();await page.evaluate(()=>window.actionFixture.subscriptionMode("hold"));await button("Find a user or chat").click();assert.equal(await panel().getByRole("button",{name:"Find",exact:true}).isDisabled(),true);await close();await page.evaluate(()=>window.actionFixture.releaseSubscriptions());
-    await page.evaluate(()=>window.actionFixture.subscriptionMode("error"));await button("Find a user or chat").click();await panel().getByText("Could not watch account changes. Close and reopen lookup.",{exact:true}).waitFor();assert.equal(await reads(),watchedReads);await close();await page.evaluate(()=>window.actionFixture.subscriptionMode("normal"));
+    const watchedReads=await reads();await page.evaluate(()=>window.actionFixture.subscriptionMode("hold"));await chooseAccountAction(page, "Find a user or chat");assert.equal(await panel().getByRole("button",{name:"Find",exact:true}).isDisabled(),true);await close();await page.evaluate(()=>window.actionFixture.releaseSubscriptions());
+    await page.evaluate(()=>window.actionFixture.subscriptionMode("error"));await chooseAccountAction(page, "Find a user or chat");await panel().getByText("Could not watch account changes. Close and reopen lookup.",{exact:true}).waitFor();assert.equal(await reads(),watchedReads);await close();await page.evaluate(()=>window.actionFixture.subscriptionMode("normal"));
     assert.deepEqual(await snapshot(),original);
   }finally{
     if(await panel().count())await panel().getByRole("button",{name:/^(Close lookup|Закрыть поиск)$/,exact:true}).click();
