@@ -27,14 +27,15 @@ async fn staged_file_schedule_sends_only_the_exact_cached_bare_reply() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         }).await.unwrap();
-        let foreign = app.read(|db| {
-            let chat = ch_db::get_conversation(db.conn(), "fixture", "chat")?.unwrap();
-            ch_db::insert_message(db.conn(), &ch_db::MessageRow { conversation_id: chat.id, message_id: "42".into(),
+        let foreign = app.core.ingest().with_ingest(|ingest| {
+            let db = ingest.db().conn();
+            let chat = ch_db::get_conversation(db, "fixture", "chat").unwrap().unwrap();
+            ch_db::insert_message(db, &ch_db::MessageRow { conversation_id: chat.id, message_id: "42".into(),
                 topic_id: Some("topic".into()), direction: "in".into(), text: Some("Original reply".into()),
-                created_at: 20, sent_at: 20, ..Default::default() })?;
-            Ok(ch_db::insert_message(db.conn(), &ch_db::MessageRow { conversation_id: chat.id, message_id: "43".into(),
+                created_at: 20, sent_at: 20, ..Default::default() }).unwrap();
+            ch_db::insert_message(db, &ch_db::MessageRow { conversation_id: chat.id, message_id: "43".into(),
                 topic_id: Some("other-topic".into()), direction: "in".into(), text: Some("Sibling topic".into()),
-                created_at: 21, sent_at: 21, ..Default::default() })?)
+                created_at: 21, sent_at: 21, ..Default::default() }).unwrap()
         }).await.unwrap();
         let history = call(&app, "history", json!({"thread":f.thread,"window":{"kind":"latest"},"limit":20})).await;
         let message = history["value"]["items"].as_array().unwrap().iter().map(|row| &row["message"])
