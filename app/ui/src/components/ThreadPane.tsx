@@ -952,7 +952,10 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
       if (rows.length) virtual.scrollToOffset(el.scrollHeight);
     } else if ("unread" in target) {
       const index = rows.findIndex(row => row.key === target.unread);
-      if (index >= 0) virtual.scrollToIndex(index + leading, { align: "start" });
+      // Place the unread marker once. Index retries can outlive an upward
+      // scroll and can even point at a different row after a page is prepended.
+      const placement = index < 0 ? undefined : virtual.getOffsetForIndex(index + leading, "start");
+      if (placement) virtual.scrollToOffset(placement[0]);
     } else {
       const index = rows.findIndex(row => row.members.some(member => member.key === target.key));
       if (index >= 0) {

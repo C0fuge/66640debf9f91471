@@ -416,8 +416,12 @@ try {
   await held();
   const anchor = timeline.locator('[data-message-id="70"]');
   await anchor.waitFor();
-  const anchorOffset = await anchor.evaluate(element => element.getBoundingClientRect().top
-    - element.closest(".thread-scroll").getBoundingClientRect().top);
+  const anchorOffset = await anchor.evaluate(element => {
+    const viewport = element.closest(".thread-scroll");
+    const offset = element.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    return offset >= 0 && offset < viewport.clientHeight ? offset : null;
+  });
+  assert.notEqual(anchorOffset, null, "opening at unread must not pull the first visible message away while the earlier page is held");
   await change("release");
   await ready();
   await earlierButton.waitFor({ state: "detached" });
