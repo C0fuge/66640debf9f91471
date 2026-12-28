@@ -1,4 +1,4 @@
-import { Download, Ellipsis, RefreshCw, X } from "lucide-react";
+import { ArrowDown, Download, Ellipsis, RefreshCw, X } from "lucide-react";
 import { MessagePreview } from "../../preferences/MessagePreview";
 import { useLocale } from "../../i18n";
 import { useId, useLayoutEffect, useRef, useState } from "react";
@@ -30,11 +30,10 @@ export function AttachmentActions({ thread, message, attachmentId, client, plugi
   if (typeof client.listMediaJobs !== "function" || message.deleted || message.messageId.startsWith("local:")
     || ["sending", "failed"].includes(message.delivery ?? "") || !attachment
     || !(downloadable || mediaAccess?.saveCopy || pendingMediaIntents(client, exact, message.messageId, attachmentId).length)) return null;
-  return <button type="button" className="thread-attachment-action" disabled={disabled}
+  return <button type="button" className="thread-attachment-action" data-download={downloadable} disabled={disabled}
     aria-label={t("Attachment actions")} aria-haspopup="dialog" title={t("Attachment actions")}
     onClick={() => select({ thread: exact, message, attachmentId })}>
-    {downloadable && <><Download size={16} aria-hidden="true" /><span className="download-label">{t("Download")}</span></>}
-    <Ellipsis size={16} aria-hidden="true" />
+    {downloadable ? <ArrowDown size={32} strokeWidth={1.6} aria-hidden="true" /> : <Ellipsis size={16} aria-hidden="true" />}
   </button>;
 }
 
@@ -54,17 +53,24 @@ function JobRow({ job, client, disabled, showMember, cancel, check }: {
     choosing: "Choosing destination", committing: "Finishing copy", cancelling: "Cancellation requested; waiting for completion",
     succeeded: job.kind === "download" ? "Download completed" : "Saved a new copy", failed: "Failed", cancelled: "Cancelled", unknown: "Outcome unknown" };
   const error = mediaJobError(job);
+  const progress = mediaJobProgress(job);
   return <li className="media-job" data-state={job.state} data-job-id={job.id}>
     <strong>{job.kind === "download" ? t("Download") : t("Save copy")} · {t("Message")} <span dir="auto">{job.messageId}</span>
       {showMember && job.attachmentId && <> · <span dir="auto">{t("Attachment {number}", { number: job.attachmentId })}</span></>}</strong>
     <span role="status">{renderNotice(labels[job.state])}</span>
     {(done !== null || total !== null) && <span>{done ?? t("Progress unknown")}{total !== null && ` / ${total}`}</span>}
-    {!terminalMediaStates.has(job.state) && <progress max={1000} value={mediaJobProgress(job)} aria-label={job.kind === "download" ? t("Download progress") : t("Save copy progress")} />}
+    {!terminalMediaStates.has(job.state) && <progress max={1000} value={progress} aria-label={job.kind === "download" ? t("Download progress") : t("Save copy progress")} />}
     {error && <p>{renderNotice(error)}</p>}
     {job.state === "unknown" && !error && <p>{t("The result is unknown. A saved copy may already exist; review before another action.")}</p>}
     <div className="message-action-buttons">
       <button type="button" disabled={disabled} onClick={check}>{t("Check job")}</button>
-      {!terminalMediaStates.has(job.state) && <button type="button" disabled={disabled || job.cancelRequested || mediaCancelNeedsRead(client, job)} onClick={cancel}><X size={15} aria-hidden="true" />{t("Cancel job")}</button>}
+      {!terminalMediaStates.has(job.state) && <button type="button" className="cancel-media-job" title={t("Cancel job")} aria-label={t("Cancel job")}
+        disabled={disabled || job.cancelRequested || mediaCancelNeedsRead(client, job)} onClick={cancel}>
+        <X size={32} strokeWidth={1.5} aria-hidden="true" />
+        <svg width="44" height="44" aria-hidden="true">
+          <circle cx="22" cy="22" r="17.5" pathLength="1000" strokeDasharray={progress === undefined ? "240 760" : `${progress} ${1000 - progress}`} />
+        </svg>
+      </button>}
     </div>
   </li>;
 }

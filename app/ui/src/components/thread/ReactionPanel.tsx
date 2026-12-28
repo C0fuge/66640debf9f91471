@@ -1,4 +1,3 @@
-import { SmilePlus } from "lucide-react";
 import { MessagePreview } from "../../preferences/MessagePreview";
 import {PaidReactionControls} from "./PaidReactionControls";
 import {ReactionEffect,type EffectTarget} from "./ReactionEffect";
@@ -10,13 +9,16 @@ import { messageDate } from "./history";
 
 export interface ReactionSelection { thread: ThreadKey; message: Message }
 function Item({ item }: { item: ReactionItem }) {
-  const { t, formatNumber } = useLocale();
+  const { t, formatNumber, locale } = useLocale();
   const choice = item.mine === null ? t("your choice unknown") : item.mine ? t("your choice") : t("not your choice");
   const count = item.count === null ? t("count unknown") : formatNumber(BigInt(item.count));
-  return <span className="reaction-chip" data-mine={item.mine ?? "unknown"} title={item.count === null ? count + " · " + choice : choice}>
+  const compact = item.count && item.count.length > 3
+    ? new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(BigInt(item.count)) : null;
+  return <span className="reaction-chip" data-mine={item.mine ?? "unknown"} title={count + " · " + choice}>
     <bdi data-kind={item.key.kind}>{reactionKeyLabel(item.key, id => t("Custom emoji {id}", { id }))}</bdi>
-    {item.count === null ? <><span aria-hidden="true">–</span><span className="reaction-accessible">{count}</span></> : <span>{count}</span>}
-    {item.mine && <span aria-hidden="true">✓</span>}
+    {item.count === null ? <><span aria-hidden="true">–</span><span className="reaction-accessible">{count}</span></> : compact
+      ? <><span aria-hidden="true">{compact}</span><span className="reaction-accessible">{count}</span></>
+      : <span>{count}</span>}
     {item.mine === null && <span aria-hidden="true">?</span>}
     <span className="reaction-accessible">{choice}</span>
   </span>;
@@ -33,16 +35,16 @@ export function reactionSummaryDetails(client: CoreClient, plugin: PluginSummary
   };
 }
 
-export function ReactionSummary({ cached, shown, disabled, open }: {
+export function ReactionSummary({ shown, disabled, open }: {
   cached: NonNullable<Message["reactions"]>; shown: ReactionItem[]; disabled: boolean; open?: () => void;
 }) {
   const { t } = useLocale();
+  if (!shown.length) return null;
   return <div className="reaction-summary">
-    <span className="thread-secondary">{t("Cached reactions · partial view")}</span>
+    <span className="reaction-accessible">{t("Cached reactions · partial view")}</span>
     <ul>{shown.map(item => <li key={reactionKeyId(item.key)}><Item item={item} /></li>)}</ul>
-    {cached.items.length === 0 && <span className="thread-secondary">{t("Cached snapshot reports no ordinary entries.")}</span>}
-    {open && <button type="button" disabled={disabled} aria-haspopup="dialog" title={t("View/refresh reactions")}
-      aria-label={t("View/refresh reactions")} onClick={open}><SmilePlus size={18} aria-hidden="true" /></button>}
+    {open && <button type="button" disabled={disabled} aria-haspopup="dialog" title={t("Cached reactions · partial view") + " · " + t("View/refresh reactions")}
+      aria-label={t("View/refresh reactions")} onClick={open} />}
   </div>;
 }
 
@@ -139,7 +141,7 @@ export function ReactionPanel({ selection, client, plugin, account, unavailable,
         <div className="reaction-options">
         {policy?.keys !== null && policy?.keys !== undefined && policy.keys.map(key => {
           const selected = choices.some(value => reactionKeyId(value) === reactionKeyId(key));
-          return <label key={reactionKeyId(key)}><input type="checkbox" checked={selected}
+          return <label data-kind={key.kind} key={reactionKeyId(key)}><input type="checkbox" checked={selected}
             disabled={!canChoose || !selected && choices.length >= maximum || key.kind === "custom" && !permissions.custom} onChange={() => toggle(key)} />
             <bdi>{reactionKeyLabel(key, id => t("Custom emoji {id}", { id }))}</bdi>{key.kind === "custom" && !permissions.custom && <span> {t("· custom selection unavailable")}</span>}</label>;
         })}

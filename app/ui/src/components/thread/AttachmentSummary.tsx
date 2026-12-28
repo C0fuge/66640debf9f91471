@@ -75,7 +75,7 @@ function AttachmentDetails({ attachment, identity, children }: { attachment: Att
   const facts = attachmentFacts(attachment, locale);
   return <div className="attachment-card">
     <MediaKindIcon kind={attachment.kind} />
-    <div className="thread-media thread-attachment" ref={attachment.hasSpoiler ? focusDetails : undefined}
+    <div className="thread-media thread-attachment" title={[attachment.name, ...facts].filter(Boolean).join(" · ")} ref={attachment.hasSpoiler ? focusDetails : undefined}
       tabIndex={attachment.hasSpoiler ? -1 : undefined}>
       <strong className={attachment.name ? "attachment-kind-label" : "thread-attachment-name"}>{renderNotice(label(attachment.kind))}</strong>
       {attachment.name && <span className="thread-attachment-name" dir="auto">{attachment.name}</span>}

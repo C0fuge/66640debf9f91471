@@ -1,4 +1,4 @@
-import { ArrowLeft, AtSign, CheckCheck, ChevronRight, Ellipsis, FolderOpen, Heart, MessageCircle, Reply, Search } from "lucide-react";
+import { ArrowLeft, AtSign, CheckCheck, ChevronRight, Ellipsis, FolderOpen, Heart, MessageCircle, Search } from "lucide-react";
 import { validHistoryGeneration } from "../core/clearHistory";
 import { validChatThumbnail } from "../core/chatThumbnails";
 import { cachedMediaByteLimit } from "../core/mediaSource";
@@ -37,7 +37,7 @@ import { unreadAttentionSession } from "./thread/unreadAttention";
 import { actionSession, messageActions, outcomeUnknown, type MessageAction } from "./thread/actions";
 import { MessageActionDialog, type ActionSelection } from "./thread/MessageActionDialog";
 import { MessageActionMenu, type MessageMenuItem, type MessageMenuOrigin } from "./thread/MessageActionMenu";
-import { AlbumAttachments, AttachmentSummary, attachmentRevealKey } from "./thread/AttachmentSummary";
+import { AlbumAttachments, AttachmentSummary, attachmentRevealKey, MediaKindIcon } from "./thread/AttachmentSummary";
 import { MessagePreview } from "../preferences/MessagePreview";
 import { useStreamerMode } from "../preferences/PreferencesProvider";
 import { EditHistoryPanel } from "./thread/EditHistoryPanel";
@@ -153,7 +153,7 @@ function Bubble({ thread, message, quote, date, showSender, inlinePreview, clien
   const previewTarget = inlinePreview && savedMedia();
   function openSavedMedia(attachmentId?: string) {
     const viewer = savedMedia(attachmentId);
-    return viewer && <button type="button" className="thread-attachment-action saved-media-action" disabled={disabled || viewerBusy} onClick={() => selectViewer(viewer)}><FolderOpen size={16} aria-hidden="true" />{t("Open saved media")}</button>;
+    return viewer && <button type="button" title={t("Open saved media")} className="thread-attachment-action saved-media-action" disabled={disabled || viewerBusy} onClick={() => selectViewer(viewer)}><FolderOpen size={18} aria-hidden="true" /><span>{t("Open saved media")}</span></button>;
   }
   const reply = replySelection(thread, message, ownerContext);
   const draft = draftFor(client, thread);
@@ -1451,11 +1451,11 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
     const label = t("Reply to message {id}", { id: ref.messageId });
     if (!source || !target || source === message || source.topicId !== message.topicId || source.deleted
       || source.delivery === "sending" || source.delivery === "failed" || source.messageId.startsWith("local:")) {
-      return <div className="message-quote thread-secondary">
-        <Reply size={16} aria-hidden="true" /><div><strong>{t("Reply to message")}</strong>
-          <span>{reads.busy ? t("Loading history…") : t("Message text unavailable")}</span></div>
+      return <div className="message-quote thread-secondary" role="group" aria-label={t("Reply to message")}>
+        <span>{reads.busy ? t("Loading history…") : t("Message text unavailable")}</span>
       </div>;
     }
+    const media = !streamerMode && !source.attachment?.hasSpoiler && (source.attachment?.kind || source.mediaKind);
     const preview = source.serviceAction ? t("Service message")
       : source.entities?.some(entity => entity?.type === "spoiler") ? t("Spoiler")
       : source.text?.slice(0, 180) || (source.attachment || source.mediaKind ? t("Attachment") : t("Message"));
@@ -1467,10 +1467,9 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
         setReplyJump({ source });
         virtual.scrollToIndex(target.index + leading, { align: "center" });
       }}>
-      <Reply size={16} aria-hidden="true" />
+      {media && <MediaKindIcon kind={media} />}
       <div><strong dir="auto">{source.direction === "out" ? t("You") : source.senderName || t("Reply to message")}</strong>
         <span dir="auto"><MessagePreview>{preview}</MessagePreview></span></div>
-      <ChevronRight size={16} aria-hidden="true" />
     </button>;
   }
 

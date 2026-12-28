@@ -197,6 +197,10 @@ try {
   if(screenshotDir)await page.screenshot({path:join(screenshotDir,"message-reply-selected.png"),fullPage:true});
   await page.setViewportSize({width:390,height:844});
   await page.getByLabel("Selected reply",{exact:true}).waitFor();
+  assert.deepEqual(await page.locator(".composer-reply").evaluate(row => {
+    const close = row.querySelector("button").getBoundingClientRect();
+    return [row.getBoundingClientRect().height, close.width, close.height].map(Math.round);
+  }), [49, 49, 49]);
   assert.equal(await composer.inputValue(),"Reply body <safe> 😀");
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
   if(screenshotDir)await page.screenshot({path:join(screenshotDir,"message-reply-selected-mobile.png"),fullPage:true});

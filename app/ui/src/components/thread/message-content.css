@@ -1,39 +1,34 @@
-/* Quoted text uses the same rail in the conversation and draft. */
+/* Telegram Desktop 7.5.3 historyQuoteStyle and historyReplyPadding.
+   The 3px rail is inside the 11px text inset. */
 .message-quote {
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 44px;
   box-sizing: border-box;
-  margin-block: 4px 6px;
-  padding: 6px 9px;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  margin-block: 2px;
+  padding: 2px 6px 2px 8px;
   border: 0;
   border-inline-start: 3px solid currentColor;
-  border-radius: 8px;
+  border-radius: 5px;
   background: color-mix(in srgb, var(--message-ink) 6%, transparent);
   color: var(--message-accent);
   font: inherit;
-  font-size: .85rem;
+  font-size: 13px;
+  line-height: 18px;
   text-align: start;
-  overflow-wrap: anywhere;
 }
 .message-quote > div, .composer-reply > div { flex: 1; min-width: 0; }
-.message-quote svg, .composer-reply svg, .attachment-controls svg { flex: none; }
-.message-quote strong, .composer-reply strong {
+.message-quote .media-kind-icon {
+  flex: none; width: 32px; height: 32px; border-radius: 4px; margin-inline: -4px 4px;
+}
+.message-quote strong, .composer-reply strong { display: block; font-weight: 600; }
+.message-quote strong, .message-quote span:not(.media-kind-icon), .composer-reply strong, .composer-reply > div > div {
   display: block;
-  font-size: .8rem;
-  font-weight: 650;
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
-}
-.message-quote > div > span, .composer-reply > div > div {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  line-height: 1.35;
 }
 button.message-quote > div > span { color: var(--message-ink); }
 button.message-quote:enabled:hover {
@@ -41,14 +36,26 @@ button.message-quote:enabled:hover {
   cursor: pointer;
 }
 [data-message-id]:focus-visible > .thread-bubble { outline: 2px solid var(--message-accent); outline-offset: 2px; }
-.thread-composer .composer-reply { gap: 8px; padding: 5px 7px; font-size: .85rem; }
+.thread-composer .composer-reply {
+  display: grid;
+  grid-template-columns: 53px minmax(0,1fr) 49px;
+  align-items: start;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  line-height: 18px;
+}
+.composer-reply > svg { margin: 7px; }
+.composer-reply > div { padding: 6px 11px 0 0; }
 .composer-reply > svg, .composer-reply strong { color: var(--accent-text); }
 .thread-composer .composer-reply button {
   display: grid;
   place-items: center;
-  flex: none;
-  width: 36px;
-  height: 36px;
+  width: 49px;
+  height: 49px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -57,48 +64,72 @@ button.message-quote:enabled:hover {
 }
 .thread-composer .composer-reply button:enabled:hover { background: var(--selected); }
 
+/* InlineList uses a 22px pill, independent of the picker hit area. */
 .reaction-summary, .reaction-state, .reaction-options {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 5px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
   min-width: 0; padding: 0; list-style: none;
 }
-.reaction-summary { margin-block-start: 6px; font-size: .8rem; }
-.reaction-summary > .thread-secondary { flex-basis: 100%; font-size: .75rem; }
+.reaction-summary {
+  position: relative; width: fit-content; max-width: 100%;
+  margin-block-start: 5px; margin-inline-start: -3px;
+}
 .reaction-summary ul { display: contents; list-style: none; }
-.reaction-summary li, .reaction-state li { min-width: 0; max-width: 100%; }
-.reaction-accessible { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
-.reaction-chip, .reaction-summary > button, .reaction-options label {
+.reaction-summary li, .reaction-state li { display: flex; min-width: 0; max-width: 100%; }
+.reaction-accessible, .thread-bubble .attachment-kind-label,
+.thread-bubble .saved-media-action span {
+  position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden;
+}
+.reaction-chip, .reaction-options label {
   display: inline-flex;
   box-sizing: border-box;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 3px;
   max-width: 100%;
-  min-height: 32px;
-  padding: 3px 9px;
-  font-size: .82rem;
+  min-height: 22px;
+  padding: 2px 7px 2px 5px;
+  font-size: 13px;
+  line-height: 18px;
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
-  background: color-mix(in srgb, var(--message-ink, var(--text)) 6%, transparent);
-  border: 1px solid transparent;
-  border-radius: 16px;
-}
-.reaction-chip [data-kind=emoji] { font-size: 1.08rem; }
-.reaction-options input { flex: none; }
-.reaction-chip[data-mine=true], .reaction-options label:has(:checked) {
   color: var(--message-accent, var(--accent-text));
-  border-color: currentColor;
+  background: color-mix(in srgb, var(--message-ink, var(--text)) var(--reaction-opacity, 12%), transparent);
+  border-radius: 11px;
 }
-.reaction-chip[data-mine=unknown] { border: 1px dashed var(--message-muted, var(--muted)); }
-.reaction-summary > button { width: 36px; min-height: 36px; padding: 0; }
+.thread-bubble-out .reaction-chip { --reaction-opacity: 18%; }
+.reaction-chip [data-kind=emoji] { display: grid; justify-content: center; width: 18px; font-size: 18px; }
+.reaction-chip[data-mine=true], .reaction-options label:has(:checked) {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+.reaction-chip[data-mine=unknown] { outline: 1px dashed currentColor; outline-offset: -1px; }
+.reaction-summary > button {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  padding: 0; border: 0; border-radius: 11px; background: transparent;
+}
 .reaction-summary > button:enabled:hover, .reaction-options label:has(:enabled):hover {
-  background: color-mix(in srgb, var(--message-ink, var(--text)) 12%, transparent);
+  box-shadow: inset 0 0 0 20px color-mix(in srgb, var(--message-ink, var(--text)) 8%, transparent);
   cursor: pointer;
 }
+.reaction-panel .reaction-options {
+  gap: 0; width: fit-content; max-width: 100%; box-sizing: border-box;
+  padding: 4px 7px; background: var(--control-bg); border-radius: 20px;
+}
+.reaction-panel .reaction-options label {
+  display: inline-flex; margin: 0; min-height: 32px; border-radius: 16px;
+}
+.reaction-panel .reaction-options label[data-kind=emoji] {
+  position: relative; width: 32px; padding: 0; font-size: 26px; line-height: 32px;
+}
+.reaction-options label[data-kind=emoji] input {
+  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit;
+}
+.reaction-options label:not(:has(:checked)) { background: transparent; }
+.reaction-options label:has(:disabled) { opacity: .6; }
 .reaction-panel :is(fieldset,legend,input,select), .reaction-literal, .reaction-reactors > label {
   min-width: 0; max-width: 100%; box-sizing: border-box;
 }
-.reaction-panel .reaction-options label { display: inline-flex; margin: 0; min-height: 36px; }
+
 .reaction-options input { margin: 0; accent-color: var(--accent-text); }
 .reaction-options label:has(:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 .reaction-panel, .media-jobs-panel { overflow-wrap: anywhere; }
@@ -161,23 +192,23 @@ button.message-quote:enabled:hover {
 .media-jobs-panel .media-job .message-action-buttons { grid-column: 2; grid-row: 1 / 3; margin: 0; flex-direction: column; }
 .media-job[data-state=running] > [role=status] { color: var(--accent-text); font-weight: 600; }
 
-.attachment-card .media-kind-icon { color: var(--message-accent, var(--accent-text)); background: var(--control-bg); }
-.media-kind-icon[data-kind=document], .media-kind-icon[data-kind=other] { border-radius: 10px; }
-.attachment-card .attachment-controls { grid-column: 1 / -1; margin: 0; }
-.attachment-controls:has(> .thread-album-actions:only-child:empty) { display: none; }
-.attachment-card .thread-attachment-action, .media-job-starts button, .media-job button {
-  display: inline-flex; gap: 6px; justify-content: center; align-items: center;
-  min-height: 36px; font-size: .82rem; font-weight: 600;
+.media-jobs-panel .media-job .cancel-media-job {
+  position: relative; align-self: center; padding: 0; border: 0; border-radius: 50%;
+  width: 44px; height: 44px; color: var(--accent-ink); background: var(--accent);
 }
-.attachment-card .thread-attachment-action { border-radius: 9px; }
-.attachment-controls:has(.saved-media-action) .download-label { display: none; }
-.thread-bubble:has(.history-media-open [data-ready="true"]) .attachment-controls .download-label { display: inline; }
-.attachment-controls button:enabled:hover { cursor: pointer; }
+.cancel-media-job svg:last-child {
+  position: absolute; inset: 0; fill: none; stroke: currentColor; stroke-width: 3; transform: rotate(-90deg);
+}
+.media-job[data-state=failed] { border-inline-start: 3px solid var(--danger-text); }
+.media-job[data-state=succeeded] > [role=status] { color: var(--success-text); }
 .media-job progress { min-width: 0; height: 8px; }
-.media-job[data-state=failed] { border-inline-start: 3px solid var(--danger, var(--text)); }
+.media-job-starts button, .media-job button {
+  display: inline-flex; gap: 6px; justify-content: center; align-items: center;
+}
 @media (any-pointer: coarse), (max-width: 440px) {
-  .reaction-summary > button, .thread-composer .composer-reply button { width: 44px; min-height: 44px; }
+  .reaction-summary:has(button) { min-height: 44px; }
   :is(.media-jobs-panel,.reaction-panel) :is(button,select,input:not([type=checkbox])),
   .reaction-panel .reaction-options label, .attachment-card :is(.thread-attachment-action,.thread-attachment-reveal),
   .media-job-starts button, .media-job button { min-height: 44px; }
+  .reaction-panel .reaction-options label[data-kind=emoji] { width: 44px; border-radius: 50%; }
 }

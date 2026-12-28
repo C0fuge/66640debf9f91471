@@ -407,12 +407,12 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
       blocked={recordingBusy} actions={attachmentSlot("file")} closeActions={closeAttachmentActions}
       onRecordingSession={recordingEnabled ? setRecordingSession : undefined} />
     {draft.reply && <div className="composer-reply" aria-label={t("Selected reply")} aria-busy={draft.pending}>
-      <Reply size={17} aria-hidden="true" />
+      <Reply size={32} strokeWidth={1.5} aria-hidden="true" />
       <div><strong>{t("Reply to message")}</strong><div dir="auto"><MessagePreview>
         {draft.reply.previewLabel ? renderNotice(draft.reply.previewLabel) : draft.reply.preview}
       </MessagePreview></div></div>
       <button type="button" aria-label={t("Remove reply")} title={t("Remove reply")}
-        disabled={draft.pending || draft.uncertain !== null} onClick={() => entry.update({ reply: null })}><X size={17} aria-hidden="true" /></button>
+        disabled={draft.pending || draft.uncertain !== null} onClick={() => entry.update({ reply: null })}><X size={16} aria-hidden="true" /></button>
     </div>}
     {draft.replyMessageId !== null && !draft.reply && <div className="composer-warning" role="status">
       {t("The reply target is missing from this conversation.")}

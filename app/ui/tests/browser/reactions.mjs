@@ -59,7 +59,11 @@ try {
   };
 
   await choose("Alpha");
-  assert.equal(await bubble("Alpha reaction caption").locator(".reaction-summary li").count(), 8);
+  const summary = bubble("Alpha reaction caption").locator(".reaction-summary");
+  assert.equal(await summary.locator("li").count(), 8);
+  assert.equal(await summary.evaluate(element => getComputedStyle(element).columnGap), "4px");
+  assert.ok(await summary.locator(".reaction-chip").evaluateAll(chips =>
+    chips.length === 8 && chips.every(chip => Math.abs(chip.getBoundingClientRect().height - 22) < 0.5)));
   assert.match(await bubble("Alpha reaction caption").textContent(), /partial view.*9,007,199,254,740,993.*your choice unknown/s);
   assert.equal(await bubble("Pending reaction caption").getByRole("button", { name: "View/refresh reactions", exact: true }).count(), 0);
   assert.deepEqual(await requests(), []);

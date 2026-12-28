@@ -155,7 +155,7 @@ export function ChatThumbnail({ client, thread, thumbnail, scroller, current, pl
 
   const playable = kind === "video" || kind === "gif" || kind === "video_note";
   return <span ref={position} className={placement === "history" ? "history-media-preview" : "chat-mini-preview"} data-ready={image?.ready === true}
-    data-round={kind === "video_note"} aria-hidden="true">
+    data-kind={kind} data-round={kind === "video_note"} aria-hidden="true">
     {image && <img src={image.url} alt="" draggable={false} onLoad={() => image.finish("ready")} onError={() => image.finish("failed")} />}
     {image?.ready && playable && <span className="chat-mini-play" />}
   </span>;

@@ -121,8 +121,14 @@ try {
   await reveal(first()).click();
   await page.getByText("Beta secret <img src=x onerror=fixture>.txt", { exact: true }).waitFor();
   await settledRows("other account revealed");
+  assert.equal(await first().locator(".media-kind-icon").evaluate(icon => Math.round(icon.getBoundingClientRect().width)), 44);
   const jump = bubble("Voice caption").getByRole("button", { name: /Go to original message/ });
   assert.match(await jump.textContent(), /Photo caption/);
+  assert.deepEqual(await jump.evaluate(quote => {
+    const style = getComputedStyle(quote);
+    return [style.borderInlineStartWidth, style.borderTopLeftRadius,
+      Math.round(quote.querySelector(".media-kind-icon").getBoundingClientRect().width)];
+  }), ["3px", "5px", 32]);
   assert.match(await second().locator(".message-quote").textContent(), /Message text unavailable/);
   assert.doesNotMatch(await second().textContent(), /Photo caption/);
   const beforeJump = await page.evaluate(() => window.mediaFixture.requests());
