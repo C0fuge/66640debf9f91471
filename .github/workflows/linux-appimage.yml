@@ -17,10 +17,11 @@ jobs:
     timeout-minutes: 18
     env:
       TARGET_RUN: ${{ inputs.run_id }}
+      SOURCE_SHA: 882e56a778e3d853e2adef65db38b5da58f33213
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
       - name: Check packaging sources
         run: python3 -m unittest discover -s tools/app -p 'test_*.py'
@@ -30,15 +31,15 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$TARGET_RUN" =~ ^[1-9][0-9]*$ ]]
-          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TARGET_RUN" |
-            jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            jq -e --arg sha "$SOURCE_SHA" --arg repo "$GITHUB_REPOSITORY" '
               .name == "Verify" and .head_sha == $sha and .head_repository.full_name == $repo
               and .status == "completed" and .conclusion == "success"' >/dev/null
           python3 tools/verification/cloud_report.py --repo "$GITHUB_REPOSITORY" \
             --run "$TARGET_RUN" --out "$RUNNER_TEMP/appimage-evidence"
           artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TARGET_RUN/artifacts?per_page=100" |
-            jq -er --arg name "ci-rust-$GITHUB_SHA" '
+            jq -er --arg name "ci-rust-$SOURCE_SHA" '
               [.artifacts[] | select(.name == $name and (.expired | not))]
               | select(length == 1) | .[0].id')
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > "$RUNNER_TEMP/appimage-rust.zip"
@@ -58,14 +59,14 @@ jobs:
       - name: Smoke the actual AppImage with an offline disposable profile
         run: |
           sudo unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --init-groups -- \
-            /usr/bin/timeout --kill-after=5s 110s /bin/bash tools/app/appimage/smoke.sh \
+            /usr/bin/env MESA_SHADER_CACHE_DISABLE=true /usr/bin/timeout --kill-after=5s 110s /bin/bash tools/app/appimage/smoke.sh \
             "$RUNNER_TEMP/appimage-output/ContactHub-x86_64.AppImage" \
             "$RUNNER_TEMP/appimage-evidence/report.json" "$RUNNER_TEMP/appimage-rust.zip"
           cd "$RUNNER_TEMP/appimage-output"
           sha256sum ContactHub-x86_64.AppImage | tee ContactHub-x86_64.AppImage.sha256 >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: contact-hub-appimage-${{ github.sha }}
+          name: contact-hub-appimage-${{ env.SOURCE_SHA }}
           path: ${{ runner.temp }}/appimage-output/
           if-no-files-found: error
           retention-days: 7
