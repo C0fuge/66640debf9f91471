@@ -24,7 +24,7 @@ const requests: CoreRequest[] = [];
 const jobs: MediaJob[] = [];
 let saveCopy = albumMode, serial = 0, copies = 0;
 let first: { params: MediaStart; reject: (cause: unknown) => void } | null = null;
-let firstUsed = albumMode;
+let firstUsed = albumMode || route.has("inline");
 let changeAlbum = false;
 let olderCaption = "Album caption";
 let completionProof: "normal" | "wrongJob" | "held" | "wrongGeneration" = "normal";
@@ -262,6 +262,10 @@ const fixture = {
   loseFirst() { first!.reject({ code: "unavailable", outcomeUnknown: true }); },
   admitFirst() { reserve(first!.params, "download"); }, // No notification: explicit key recovery must find it.
   finishDownload() { const job = jobs.find(job => job.requestKey === first!.params.requestKey)!; job.state = "succeeded"; job.doneBytes = "7"; emit("Alpha"); },
+  inlineDownload(state: "running" | "failed" | "succeeded") {
+    const job = jobs.find(job => job.thread.accountId === "Alpha" && job.messageId === "same-message")!;
+    job.state = state; job.doneBytes = state === "succeeded" ? "7" : "5"; emit("Alpha");
+  },
   finishAlbumDownload(attachmentId: string, proof: typeof completionProof = "normal") {
     completionProof = proof;
     const job = jobs.find(job => job.kind === "download" && job.attachmentId === attachmentId)!;

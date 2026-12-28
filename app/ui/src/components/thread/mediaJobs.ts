@@ -12,13 +12,19 @@ interface Ledger {
   sessionId: string | null;
   pending: Map<string, MediaIntent>;
   scopes: Map<string, ThreadKey>;
-  uncertainCancels: Set<string>;
+  uncertainCancels: Map<string, number>;
+  cancelling: Set<string>;
+  readEpoch: number;
+  downloads: Map<string, { identity: string; job: MediaJob }>;
+  downloadIntents: Map<string, string>;
+  listeners: Set<() => void>;
 }
 const ledgers = new WeakMap<CoreClient, Ledger>();
 function ledger(client: CoreClient) {
   let value = ledgers.get(client);
   if (!value) {
-    value = { sessionId: null, pending: new Map(), scopes: new Map(), uncertainCancels: new Set() };
+    value = { sessionId: null, pending: new Map(), scopes: new Map(), uncertainCancels: new Map(), cancelling: new Set(), readEpoch: 0,
+      downloads: new Map(), downloadIntents: new Map(), listeners: new Set() };
     ledgers.set(client, value);
   }
   return value;
@@ -29,6 +35,43 @@ const sameThread = (a: ThreadKey, b: ThreadKey) => threadId(a) === threadId(b);
 const cancelKey = (job: MediaJob) => JSON.stringify([job.sessionId, threadId(job.thread), job.id, job.requestKey, job.kind, job.messageId, job.attachmentId]);
 const invalidReply = () => ({ code: "unavailable", outcomeUnknown: true });
 type MediaTarget = Pick<MediaStart, "thread" | "messageId" | "attachmentId">;
+const downloadKey = (target: MediaTarget) => JSON.stringify([threadId(target.thread), target.messageId, target.attachmentId]);
+
+export function subscribeMediaDownloads(client: CoreClient, listener: () => void) {
+  const { listeners } = ledger(client);
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+export function observedMediaDownload(client: CoreClient, target: MediaTarget, identity: string) {
+  const current = ledger(client).downloads.get(downloadKey(target));
+  return current?.identity === identity ? current.job : undefined;
+}
+
+export function forgetMediaDownloads(client: CoreClient, scope?: { accountId: string; chatId?: string }) {
+  const value = ledger(client);
+  const matches = (thread: ThreadKey) => !scope || thread.accountId === scope.accountId
+    && (scope.chatId === undefined || thread.chatId === scope.chatId);
+  for (const [key, { job }] of value.downloads) {
+    if (matches(job.thread)) value.downloads.delete(key);
+  }
+  for (const [key, intent] of value.pending) {
+    if (matches(intent.thread)) value.downloadIntents.delete(key);
+  }
+  value.listeners.forEach(listener => listener());
+}
+
+function learnDownload(value: Ledger, job: MediaJob, identity?: string) {
+  if (job.kind !== "download" || value.sessionId !== job.sessionId) return;
+  const key = downloadKey(job);
+  const previous = value.downloads.get(key);
+  const same = previous && sameMediaReceipt(job, previous.job) ? previous : undefined;
+  const attach = identity ?? same?.identity;
+  if (attach === undefined || same && (same.job === job || terminalMediaStates.has(same.job.state)
+    || same.job.cancelRequested && !job.cancelRequested && !terminalMediaStates.has(job.state))) return;
+  value.downloads.set(key, { identity: attach, job });
+  value.listeners.forEach(listener => listener());
+}
 
 export function sameMediaTarget(a: MediaTarget, b: MediaTarget) {
   return sameThread(a.thread, b.thread) && a.messageId === b.messageId && a.attachmentId === b.attachmentId;
@@ -78,29 +121,44 @@ export function observedMediaScopes(client: CoreClient, thread: ThreadKey) {
 }
 
 // Apply only after the mounted reader's generation/selection guard accepts a page.
-export function learnMediaPage(client: CoreClient, thread: ThreadKey, page: MediaJobPage) {
+export function mediaReadEpoch(client: CoreClient) { return ledger(client).readEpoch; }
+
+export function learnMediaPage(client: CoreClient, thread: ThreadKey, page: MediaJobPage, readEpoch = mediaReadEpoch(client)) {
   const value = ledger(client);
   if (value.sessionId !== page.sessionId) {
     value.scopes.clear();
     value.uncertainCancels.clear();
     value.sessionId = page.sessionId;
+    value.downloads.clear();
+    value.listeners.forEach(listener => listener());
   }
   if (page.jobs.length && value.scopes.size < 4096) value.scopes.set(threadId(thread), { ...thread });
   for (const job of page.jobs) {
     const intent = value.pending.get(job.requestKey);
-    if (intent && intent.sessionId === job.sessionId && sameMediaTarget(intent, job)
-      && intent.kind === job.kind) value.pending.delete(job.requestKey);
-    value.uncertainCancels.delete(cancelKey(job));
+    if (intent && sameMediaReceipt(job, intent)) {
+      value.pending.delete(job.requestKey);
+      learnDownload(value, job, value.downloadIntents.get(job.requestKey));
+      value.downloadIntents.delete(job.requestKey);
+    } else learnDownload(value, job);
+    const key = cancelKey(job);
+    const blockedUntil = value.uncertainCancels.get(key);
+    if (blockedUntil !== undefined && readEpoch >= blockedUntil) {
+      value.uncertainCancels.delete(key);
+      value.listeners.forEach(listener => listener());
+    }
   }
 }
 
 export function acknowledgeOldMediaIntent(client: CoreClient, intent: MediaIntent, currentSession: string) {
   const value = ledger(client);
-  if (intent.sessionId !== currentSession && value.pending.get(intent.requestKey) === intent) value.pending.delete(intent.requestKey);
+  if (intent.sessionId !== currentSession && value.pending.get(intent.requestKey) === intent) {
+    value.pending.delete(intent.requestKey);
+    value.downloadIntents.delete(intent.requestKey);
+  }
 }
 
 export async function startMediaIntent(client: CoreClient, thread: ThreadKey, messageId: string, kind: "download" | "save",
-  page: MediaJobPage, newKey: () => string = () => crypto.randomUUID(), attachmentId?: string): Promise<MediaJob> {
+  page: MediaJobPage, newKey: () => string = () => crypto.randomUUID(), attachmentId?: string, downloadIdentity?: string): Promise<MediaJob> {
   const value = ledger(client);
   if (attachmentId !== undefined && !isAttachmentId(attachmentId)) throw { code: "invalid_request" };
   if (page.remainingRequestKeys === 0 || value.pending.size >= 4096 || pendingMediaIntents(client, thread, messageId, attachmentId).length
@@ -111,30 +169,46 @@ export async function startMediaIntent(client: CoreClient, thread: ThreadKey, me
   if (attachmentId !== undefined) params.attachmentId = attachmentId;
   const intent: MediaIntent = { ...params, kind, phase: "starting" };
   value.pending.set(requestKey, intent); // Reserve before the first dispatch/await.
+  if (kind === "download" && downloadIdentity !== undefined) value.downloadIntents.set(requestKey, downloadIdentity);
   value.scopes.set(threadId(thread), params.thread);
   try {
     const job = kind === "download" ? await client.startMediaDownload(params) : await client.startMediaSave(params);
     if (!isMediaJob(job) || job.sessionId !== params.sessionId || job.requestKey !== requestKey
       || job.kind !== kind || !sameMediaTarget(job, params)) throw invalidReply();
-    if (value.pending.get(requestKey) === intent) value.pending.delete(requestKey);
+    if (value.pending.get(requestKey) === intent) {
+      value.pending.delete(requestKey);
+      learnDownload(value, job, value.downloadIntents.get(requestKey));
+      value.downloadIntents.delete(requestKey);
+    }
     return job;
   } catch (cause) {
     if (outcomeUnknown(cause) || failureCode(cause) === undefined) intent.phase = "unknown";
-    else if (value.pending.get(requestKey) === intent) value.pending.delete(requestKey);
+    else if (value.pending.get(requestKey) === intent) {
+      value.pending.delete(requestKey);
+      value.downloadIntents.delete(requestKey);
+    }
     throw cause;
   }
 }
 
-export function mediaCancelNeedsRead(client: CoreClient, job: MediaJob) { return ledger(client).uncertainCancels.has(cancelKey(job)); }
+export function mediaCancelNeedsRead(client: CoreClient, job: MediaJob) {
+  const value = ledger(client);
+  return value.cancelling.has(cancelKey(job)) || value.uncertainCancels.has(cancelKey(job));
+}
 export async function cancelMediaReceipt(client: CoreClient, job: MediaJob): Promise<MediaJob> {
+  const value = ledger(client);
+  const key = cancelKey(job);
+  if (mediaCancelNeedsRead(client, job)) throw { code: "conflict" };
+  value.cancelling.add(key);
   try {
     const next = await client.cancelMediaJob({ thread: job.thread, sessionId: job.sessionId, jobId: job.id });
     if (!isMediaJob(next) || !sameMediaReceipt(next, job)) throw invalidReply();
+    learnDownload(value, next);
     return next;
   } catch (cause) {
-    if (outcomeUnknown(cause) || failureCode(cause) === undefined) ledger(client).uncertainCancels.add(cancelKey(job));
+    if (outcomeUnknown(cause) || failureCode(cause) === undefined) value.uncertainCancels.set(key, ++value.readEpoch);
     throw cause;
-  }
+  } finally { value.cancelling.delete(key); }
 }
 
 export function mediaPermissions(client: CoreClient, plugin: PluginSummary | null | undefined, account: AccountSummary | null | undefined,

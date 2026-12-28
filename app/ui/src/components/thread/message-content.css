@@ -13,7 +13,7 @@
   border-inline-start: 3px solid currentColor;
   border-radius: 5px;
   background: color-mix(in srgb, var(--message-ink) 6%, transparent);
-  color: var(--message-accent);
+  color: var(--quote-colour, var(--message-accent));
   font: inherit;
   font-size: 13px;
   line-height: 18px;
@@ -24,13 +24,44 @@
   flex: none; width: 32px; height: 32px; border-radius: 4px; margin-inline: -4px 4px;
 }
 .message-quote strong, .composer-reply strong { display: block; font-weight: 600; }
-.message-quote strong, .message-quote span:not(.media-kind-icon), .composer-reply strong, .composer-reply > div > div {
+.message-quote strong, .message-quote > span, .composer-reply strong, .composer-reply > div > div {
   display: block;
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
 }
-button.message-quote > div > span { color: var(--message-ink); }
+.message-quote-frame { position: relative; margin-block: 2px; --quote-toggle-size: 32px; }
+.message-quote-frame > .message-quote { margin: 0; }
+.message-quote-frame[data-toggle] > .message-quote { padding-inline-end: calc(var(--quote-toggle-size) + 6px); }
+.message-quote-frame .media-kind-icon { align-self: flex-start; margin-block-start: 2px; }
+.message-quote-frame .message-quote > div > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--message-ink);
+}
+.message-quote-frame .message-quote > div > span[data-expanded="true"] { display: block; }
+.message-quote-toggle {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 2px;
+  display: grid;
+  place-items: center;
+  width: var(--quote-toggle-size);
+  height: var(--quote-toggle-size);
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--quote-colour, var(--message-accent));
+}
+.message-quote-toggle:hover { background: color-mix(in srgb, var(--message-ink) 8%, transparent); }
+@media (max-width: 700px), (pointer: coarse) {
+  .message-quote-frame { --quote-toggle-size: 44px; }
+}
 button.message-quote:enabled:hover {
   background: color-mix(in srgb, var(--message-ink) 10%, transparent);
   cursor: pointer;

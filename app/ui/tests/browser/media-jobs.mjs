@@ -342,6 +342,50 @@ try {
   assert.equal((await starts()).length, 1);
   assert.equal(await panel().getByRole("img", { name: "Saved image" }).count(), 0);
   await closeViewer();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(new URL("?inline=1", server.resolvedUrls.local[0]).href);
+  const openInlineChat = async account => {
+    const back = page.getByRole("button", { name: "Chats", exact: true });
+    if (await back.isVisible()) await back.click();
+    await choose(account);
+  };
+  await openInlineChat("Alpha");
+  const alpha = bubble("Alpha");
+  const cancel = alpha.getByRole("button", {name: "Cancel job", exact: true});
+  const progress = alpha.getByRole("progressbar", {name: "Download progress", exact: true});
+  const download = alpha.getByRole("button", {name: "Download attachment", exact: true});
+  const retry = alpha.getByRole("button", {name: "Retry", exact: true});
+  assert.equal(await download.count(), 0, "the spoiler also hides inline download");
+  await alpha.getByRole("button", { name: "Reveal attachment details" }).click();
+  await download.click();
+  await cancel.waitFor();
+  await page.waitForFunction(() => document.querySelector(".thread-inline-progress")?.getAttribute("aria-valuenow") === "428");
+  assert.equal(await panel().count(), 0, "the explicit circle starts without a dialog");
+  assert.equal(await progress.getAttribute("aria-valuenow"), "428");
+  if (process.env.CH_SCREENSHOT_DIR) {
+    await alpha.screenshot({path:join(process.env.CH_SCREENSHOT_DIR, "inline-download-390.png")});
+  }
+  await openInlineChat("Beta");
+  assert.equal(await bubble("Beta").getByRole("progressbar").count(), 0, "another account with the same IDs has no inline job");
+  await openInlineChat("Alpha");
+  await alpha.getByRole("button", { name: "Reveal attachment details" }).click();
+  await cancel.click();
+  await retry.waitFor();
+  const inlineRequests = await viewerRequests();
+  assert.deepEqual(inlineRequests.filter(item => item.method === "cancelMediaJob").map(item => item.params),
+    [{thread:originalThread, sessionId:"fixture-session", jobId:"Alpha-new-1"}]);
+  await retry.click();
+  await cancel.waitFor();
+  await page.evaluate(() => window.mediaJobsFixture.inlineDownload("running"));
+  await page.waitForFunction(() => document.querySelector(".thread-inline-progress")?.getAttribute("aria-valuenow") === "714");
+  await page.evaluate(() => window.mediaJobsFixture.inlineDownload("failed"));
+  await retry.waitFor();
+  await retry.click();
+  await cancel.waitFor();
+  await page.evaluate(() => window.mediaJobsFixture.inlineDownload("succeeded"));
+  await alpha.getByRole("button", {name: "Download completed", exact: true}).waitFor();
+  assert.equal(await starts().then(items => items.length), 3, "only explicit starts and retries dispatch");
   assert.deepEqual(errors, []);
   console.log("Explicit attachment jobs, scoped recovery, late cancellation, album actions and viewer download passed Chromium checks.");
 } finally { await browser?.close(); await server.close(); }

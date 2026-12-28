@@ -107,21 +107,36 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .thread-bubble .attachment-card .thread-attachment-name { font-weight: 600; }
-.thread-bubble .attachment-card :is(.attachment-controls,.thread-album-actions) { margin: 0; gap: 0; }
-.thread-bubble .attachment-card:has([data-download=true]) :is(.attachment-controls,.thread-album-actions) { display: contents; }
+.thread-bubble .attachment-card .attachment-controls { margin: 0; gap: 0; }
+.thread-bubble .attachment-card:has(.thread-inline-transfer,.thread-inline-transfer-status) .attachment-controls { display: contents; }
 .thread-bubble .attachment-card .thread-attachment-action {
   display: grid; place-items: center; width: 44px; height: 44px;
   border: 0; border-radius: 50%; padding: 0; background: transparent; cursor: pointer;
 }
 .thread-bubble .attachment-card .thread-attachment-action:enabled:hover { background: var(--selected); }
-.thread-bubble .attachment-card:has([data-download=true]) .media-kind-icon { display: none; }
-.thread-bubble .attachment-card [data-download=true] {
-  grid-area: 1 / 1; background: var(--accent); color: var(--accent-ink);
+.thread-bubble .attachment-card:has(.thread-inline-transfer) .media-kind-icon { display: none; }
+.thread-inline-transfer {
+  position: relative; grid-area: 1 / 1; border-radius: 50%;
+  background: var(--accent);
 }
-.thread-bubble .attachment-card [data-download=true]:enabled:hover { background: var(--accent); filter: brightness(1.08); }
+.thread-bubble .attachment-card .thread-inline-transfer .thread-attachment-action {
+  background: transparent; color: var(--accent-ink);
+}
+.thread-bubble .attachment-card .thread-inline-transfer .thread-attachment-action:enabled:hover {
+  background: var(--accent); filter: brightness(1.08);
+}
+.thread-inline-progress {
+  position: absolute; inset: 0; pointer-events: none; transform: rotate(-90deg);
+  color: var(--accent-ink); stroke: currentColor; stroke-width: 3px; fill: none; stroke-linecap: round;
+}
+.thread-attachment-secondary { display: flex; align-items: center; gap: 0; }
+.thread-inline-transfer-status {
+  grid-column: 2 / -1; color: var(--message-muted); font-size: .82rem; overflow-wrap: anywhere;
+}
 /* Only a decoded preview replaces the generic file row. Keep scoped actions. */
 .thread-bubble:has(.history-media-open [data-ready=true]) .attachment-card {
   display: flex; padding: 0; margin: 0;
+  flex-wrap: wrap;
 }
 .thread-bubble:has(.history-media-open [data-ready=true]) .attachment-card
-  :is(.saved-media-action,.media-kind-icon,.thread-attachment) { display: none; }
+  :is(.saved-media-action,.thread-inline-transfer[data-complete=true],.media-kind-icon,.thread-attachment) { display: none; }

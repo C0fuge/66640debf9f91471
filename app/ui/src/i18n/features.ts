@@ -1734,6 +1734,8 @@ export const featureMessages = {
   "Reply": { en: "Reply", ru: "Ответить" },
   "Updating reactions…": { en: "Updating reactions…", ru: "Обновляем реакции…" },
   "Go to original message": { en: "Go to original message", ru: "Перейти к исходному сообщению" },
+  "Expand reply quote": { en: "Expand reply quote", ru: "Развернуть цитату ответа" },
+  "Collapse reply quote": { en: "Collapse reply quote", ru: "Свернуть цитату ответа" },
   "Reply to message": { en: "Reply to message", ru: "Ответ на сообщение" },
   "Reply to message {id}": { en: "Reply to message {id}", ru: "Ответ на сообщение {id}" },
   "Reported for this filter: {count}": { en: "Reported for this filter: {count}", ru: "Получено для этого фильтра: {count}" },

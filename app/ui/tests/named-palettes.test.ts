@@ -86,5 +86,6 @@ test("each black/white bubble override changes only its own roles across all pal
     for(const key of Object.keys(base))if(!key.startsWith(`bubble-${direction}`))assert.equal(next[key],base[key],`${theme}: ${key}`);
     assert.equal(next[`bubble-${direction}`],fill);
     for(const role of ["ink","muted","accent"])assert.ok(contrast(fill,next[`bubble-${direction}-${role}`])>=4.5);
+    for(let tone=0;tone<5;++tone)assert.ok(contrast(fill,next[`bubble-${direction}-quote-${tone}`])>=4.5);
   }
 });

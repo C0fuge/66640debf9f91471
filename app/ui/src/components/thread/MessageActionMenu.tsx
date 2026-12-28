@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useLocale } from "../../i18n";
 
@@ -18,10 +18,12 @@ export type MessageMenuOrigin = {
 
 const viewportInset = 8;
 
-export function MessageActionMenu({ id, origin, items, close }: {
+export function MessageActionMenu({ id, origin, items, itemsDisabled, reactions, close }: {
   id: string;
   origin: MessageMenuOrigin;
   items: MessageMenuItem[];
+  itemsDisabled?: boolean;
+  reactions?: ReactNode;
   close: () => void;
 }) {
   const { t } = useLocale();
@@ -32,18 +34,24 @@ export function MessageActionMenu({ id, origin, items, close }: {
     const { anchor, pointer, last } = origin;
     const history = anchor.closest<HTMLElement>(".thread-scroll");
     const scrollTop = history?.scrollTop;
-    const box = anchor.getBoundingClientRect();
-    const menuBox = root.getBoundingClientRect();
-    const width = document.documentElement.clientWidth;
-    const height = document.documentElement.clientHeight;
-    const left = pointer?.x ?? box.right - menuBox.width;
-    const below = pointer?.y ?? box.bottom + 4;
-    const above = (pointer?.y ?? box.top - 4) - menuBox.height;
-    const top = below + menuBox.height <= height - viewportInset ? below : above;
-    root.style.left = Math.max(viewportInset, Math.min(left, width - menuBox.width - viewportInset)) + "px";
-    root.style.top = Math.max(viewportInset, Math.min(top, height - menuBox.height - viewportInset)) + "px";
-    const item = (last ? root.lastElementChild : root.firstElementChild) as HTMLElement | null;
+    function place() {
+      const box = anchor.getBoundingClientRect();
+      const menuBox = root.getBoundingClientRect();
+      const width = document.documentElement.clientWidth;
+      const height = document.documentElement.clientHeight;
+      const left = pointer?.x ?? box.right - menuBox.width;
+      const below = pointer?.y ?? box.bottom + 4;
+      const above = (pointer?.y ?? box.top - 4) - menuBox.height;
+      const top = below + menuBox.height <= height - viewportInset ? below : above;
+      root.style.left = Math.max(viewportInset, Math.min(left, width - menuBox.width - viewportInset)) + "px";
+      root.style.top = Math.max(viewportInset, Math.min(top, height - menuBox.height - viewportInset)) + "px";
+    }
+    place();
+    const items = root.querySelectorAll<HTMLButtonElement>(":scope > button");
+    const item = items[last ? items.length - 1 : 0];
     item?.focus();
+    const observer = new ResizeObserver(place);
+    observer.observe(root);
 
     function outside(event: PointerEvent) {
       const target = event.target as Node;
@@ -63,6 +71,7 @@ export function MessageActionMenu({ id, origin, items, close }: {
     window.addEventListener("resize", resized);
     window.addEventListener("blur", close);
     return () => {
+      observer.disconnect();
       document.removeEventListener("pointerdown", outside, true);
       window.removeEventListener("scroll", scrolled, true);
       window.removeEventListener("resize", resized);
@@ -84,12 +93,16 @@ export function MessageActionMenu({ id, origin, items, close }: {
       restoreFocus();
       return;
     }
-    const siblings = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button"));
+    const active = document.activeElement as HTMLButtonElement;
+    const strip = active.closest(".thread-menu-reaction-strip");
+    const horizontal = event.key === "ArrowLeft" || event.key === "ArrowRight";
+    if (horizontal && !strip) return;
+    const siblings = Array.from((horizontal ? strip! : event.currentTarget).querySelectorAll<HTMLButtonElement>("button"));
     const current = siblings.indexOf(document.activeElement as HTMLButtonElement);
     let next: number;
     switch (event.key) {
-      case "ArrowDown": next = (current + 1) % siblings.length; break;
-      case "ArrowUp": next = (current + siblings.length - 1) % siblings.length; break;
+      case "ArrowDown": case "ArrowRight": next = (current + 1) % siblings.length; break;
+      case "ArrowUp": case "ArrowLeft": next = (current + siblings.length - 1) % siblings.length; break;
       case "Home": next = 0; break;
       case "End": next = siblings.length - 1; break;
       default: return;
@@ -102,11 +115,12 @@ export function MessageActionMenu({ id, origin, items, close }: {
     className="thread-action-menu" onKeyDown={navigate} onBlur={event => {
       if (event.relatedTarget !== origin.anchor && !event.currentTarget.contains(event.relatedTarget)) close();
     }}>
+    {reactions}
     {items.map(item => <button key={item.label} type="button" tabIndex={-1}
       role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
-      aria-checked={item.checked} aria-disabled={item.disabled || undefined}
+      aria-checked={item.checked} aria-disabled={itemsDisabled || item.disabled || undefined}
       className={item.destructive ? "thread-action-destructive" : undefined} onClick={() => {
-        if (item.disabled) return;
+        if (itemsDisabled || item.disabled) return;
         restoreFocus();
         item.select();
       }}>{item.checked !== undefined && <span className="thread-action-check" aria-hidden="true">{item.checked ? "✓" : ""}</span>}{item.label}</button>)}

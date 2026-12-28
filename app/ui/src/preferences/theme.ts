@@ -26,6 +26,20 @@ function readableAccent(accent:string,fills:string[],minimum=4.5){
   const target=foreground(fills[0]);for(let step=1;step<=64;++step){const color=mix(accent,target,step/64);if(fills.every(fill=>contrast(color,fill)>=minimum))return color;}return target;
 }
 type BaseTokens = Record<keyof typeof dark,string>;
+const avatarTones = [0, 1, 2, 3, 4] as const;
+export function avatarTone(id: string) {
+  let hash = 0;
+  for (const letter of id) hash = (hash * 31 + letter.charCodeAt(0)) | 0;
+  return Math.abs(hash) % avatarTones.length;
+}
+
+function quoteAccents(direction: "in" | "out", palette: BaseTokens, fill: string, ink: string) {
+  const surfaces = [mix(fill, ink, .06), mix(fill, ink, .1)];
+  return Object.fromEntries(avatarTones.map(tone => [
+    `bubble-${direction}-quote-${tone}`, readableAccent(palette[`avatar-tone-${tone}-ink`], surfaces),
+  ]));
+}
+
 function namedMap(id:NamedPaletteId):BaseTokens {
   const source=namedPalettes[id],fallback=source.mode==="light"?light:dark;
   const fills=[source.surface,source.canvas,source.selected];
@@ -44,10 +58,12 @@ export function themeTokens(preferences: AppPreferences, system: PaletteMode = "
   const source = palette === "dark" || palette === "light" ? null : namedPalettes[palette];
   const base = palette === "light" ? light : palette === "dark" ? dark : namedMaps[palette];
   const incoming=preferences.incomingBubble??base["bubble-in"],outgoing=preferences.outgoingBubble??base["bubble-out"];
-  return {...base,"thread-pattern-ink":mix(base.canvas,base.text,.075),"bubble-in":incoming,"bubble-out":outgoing,accent:preferences.accent,"accent-ink":foreground(preferences.accent),
+  const incomingInk=source&&preferences.incomingBubble===null?readableAccent(source.incomingInk,[incoming]):foreground(incoming);
+  const outgoingInk=source&&preferences.outgoingBubble===null?readableAccent(source.outgoingInk,[outgoing]):foreground(outgoing);
+  return {...base,...quoteAccents("in",base,incoming,incomingInk),...quoteAccents("out",base,outgoing,outgoingInk),
+    "thread-pattern-ink":mix(base.canvas,base.text,.075),"bubble-in":incoming,"bubble-out":outgoing,accent:preferences.accent,"accent-ink":foreground(preferences.accent),
     "accent-text":readableAccent(preferences.accent,[base.surface,base.canvas,base.rail,base.selected]),
-    "bubble-in-ink":source&&preferences.incomingBubble===null?readableAccent(source.incomingInk,[incoming]):foreground(incoming),
-    "bubble-out-ink":source&&preferences.outgoingBubble===null?readableAccent(source.outgoingInk,[outgoing]):foreground(outgoing),
+    "bubble-in-ink":incomingInk,"bubble-out-ink":outgoingInk,
     "bubble-in-muted":readableAccent(source?.incomingDate??base.muted,[incoming]),"bubble-out-muted":readableAccent(source?.outgoingDate??base.muted,[outgoing]),
     "bubble-in-accent":readableAccent(preferences.accent,[incoming]),"bubble-out-accent":readableAccent(preferences.accent,[outgoing])};
 }

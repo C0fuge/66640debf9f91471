@@ -1,4 +1,4 @@
-import { ArrowLeft, AtSign, CheckCheck, ChevronRight, Ellipsis, FolderOpen, Heart, MessageCircle, Search } from "lucide-react";
+import { ArrowLeft, AtSign, CheckCheck, ChevronRight, Ellipsis, Heart, MessageCircle, Search } from "lucide-react";
 import { validHistoryGeneration } from "../core/clearHistory";
 import { validChatThumbnail } from "../core/chatThumbnails";
 import { cachedMediaByteLimit } from "../core/mediaSource";
@@ -37,13 +37,16 @@ import { unreadAttentionSession } from "./thread/unreadAttention";
 import { actionSession, messageActions, outcomeUnknown, type MessageAction } from "./thread/actions";
 import { MessageActionDialog, type ActionSelection } from "./thread/MessageActionDialog";
 import { MessageActionMenu, type MessageMenuItem, type MessageMenuOrigin } from "./thread/MessageActionMenu";
+import { MessageMenuReactions } from "./thread/MessageMenuReactions";
+import { reactionPermissions } from "./thread/reactions";
 import { AlbumAttachments, AttachmentSummary, attachmentRevealKey, MediaKindIcon } from "./thread/AttachmentSummary";
 import { MessagePreview } from "../preferences/MessagePreview";
 import { useStreamerMode } from "../preferences/PreferencesProvider";
 import { EditHistoryPanel } from "./thread/EditHistoryPanel";
 import { albumAttachments, selectAlbumAttachment } from "./thread/albumAttachments";
 import { PollPanel, PollSummary, type PollSelection } from "./thread/PollCard";
-import { AttachmentActions, MediaJobsPanel, type MediaSelection } from "./thread/MediaJobsPanel";
+import { MediaJobsPanel, type MediaSelection } from "./thread/MediaJobsPanel";
+import { AttachmentActions } from "./thread/AttachmentActions";
 import { ReactionPanel, ReactionSummary, reactionSummaryDetails, type ReactionSelection } from "./thread/ReactionPanel";
 import { MembersPanel } from "./thread/MembersPanel";
 import { SharedMediaPanel } from "./thread/SharedMediaPanel";
@@ -56,12 +59,13 @@ import { CachedMediaViewer, type CachedViewerAction } from "./thread/CachedMedia
 import type { persistentAudio } from "./thread/persistentAudio";
 import { cachedGalleryHistory,cachedMediaGallery,cachedMediaMessage,cachedMediaObserved,cachedMediaOwnerChanged,
   cachedMediaTarget,cachedMediaWork,type CachedMediaTarget } from "./thread/cachedMedia";
-import { mediaPermissions } from "./thread/mediaJobs";
+import { forgetMediaDownloads, mediaPermissions } from "./thread/mediaJobs";
 import { previewNavigation } from "./thread/previewNavigation";
 import { ProfileCard, profileAvailable } from "./profiles/ProfileCard";
 import { LocalContactProfile, useContactActivityStatus, useLocalActivity } from "./profiles/LocalActivity";
 import { senderSelection, type ProfileTarget } from "./profiles/profileRead";
 import { MessageRepliesPanel } from "./thread/MessageRepliesPanel";
+import { ReplyQuote } from "./thread/ReplyQuote";
 import { MessageExtrasPanel } from "./thread/MessageExtrasPanel";
 import { callbackButtons,messageExtraTarget,type MessageExtraTarget } from "./thread/messageExtras";
 import { ChatWallpaperLayer } from "./ChatWallpaper";
@@ -106,10 +110,11 @@ function forwardSelectionKey(source: ForwardSource) {
   return JSON.stringify([threadId(source.thread), source.selection.rowKey, source.selection.messageId]);
 }
 
-function Bubble({ thread, message, quote, date, showSender, inlinePreview, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext, profileOwnerContext, selectProfile, selectMentionProfile,selectReplies,channelComments,selectReaders,selectTranslation,selectTranscription,selectBotButton,selectViewer,viewerBusy,selectEmoji,selectForward,selectEditHistory,forwardSelections,toggleForwardSelection }: {
+function Bubble({ thread, message, quote, date, showSender, inlinePreview, client, plugin, account, mediaAccess, mediaCurrent, disabled, menuSuspended, select, selectPoll, selectMedia, selectReactions, ownerContext, profileOwnerContext, selectProfile, selectMentionProfile,selectReplies,channelComments,selectReaders,selectTranslation,selectTranscription,selectBotButton,selectViewer,viewerBusy,selectEmoji,selectForward,selectEditHistory,forwardSelections,toggleForwardSelection }: {
   quote?: ReactNode; thread: ThreadKey; message: Message; date: ReturnType<typeof messageDate>; showSender: boolean; inlinePreview?: ReactNode;
-  client: CoreClient; plugin?: PluginSummary | null; disabled: boolean; select: (action: ActionSelection) => void; selectPoll: (poll: PollSelection) => void;
-  mediaAccess?: MediaAccess; selectMedia: (media: MediaSelection) => void;
+  client: CoreClient; plugin?: PluginSummary | null; account?: AccountSummary | null; disabled: boolean; menuSuspended: boolean;
+  select: (action: ActionSelection) => void; selectPoll: (poll: PollSelection) => void;
+  mediaAccess?: MediaAccess; mediaCurrent: () => boolean; selectMedia: (media: MediaSelection) => void;
   selectReactions: (selection: ReactionSelection) => void;
   ownerContext: ReplyOwnerContext | null; profileOwnerContext: ReplyOwnerContext | null;
   selectProfile?: (selection: ReplySelection) => void;
@@ -151,15 +156,18 @@ function Bubble({ thread, message, quote, date, showSender, inlinePreview, clien
       ? cachedMediaTarget(thread, message, profileOwnerContext, attachmentId) : null;
   }
   const previewTarget = inlinePreview && savedMedia();
-  function openSavedMedia(attachmentId?: string) {
+  function attachmentActions(attachmentId?: string) {
     const viewer = savedMedia(attachmentId);
-    return viewer && <button type="button" title={t("Open saved media")} className="thread-attachment-action saved-media-action" disabled={disabled || viewerBusy} onClick={() => selectViewer(viewer)}><FolderOpen size={18} aria-hidden="true" /><span>{t("Open saved media")}</span></button>;
+    return <AttachmentActions thread={thread} message={message} attachmentId={attachmentId} client={client} plugin={plugin}
+      account={account} mediaAccess={mediaAccess} disabled={disabled} select={selectMedia} viewerBusy={viewerBusy} mediaCurrent={mediaCurrent}
+      openSaved={viewer ? () => selectViewer(viewer) : undefined} />;
   }
   const reply = replySelection(thread, message, ownerContext);
   const draft = draftFor(client, thread);
   const comments = channelComments && message.topicId === null && channelCommentCount(message.commentCount) ? message.commentCount : null;
   const reaction = reactionSummaryDetails(client, plugin, message);
-  const openReactions = () => selectReactions({ thread: { ...thread, topicId: message.topicId }, message });
+  const reactionThread = { ...thread, topicId: message.topicId };
+  const openReactions = () => selectReactions({ thread: reactionThread, message });
   const actions = messageActions(client, plugin, message);
   const choose = (kind: ActionSelection["kind"]) => select({
     kind, message, deleteForMe: actions.deleteForMe, ...(kind === "edit" && actions.editCaption ? { caption: true } : {}),
@@ -177,7 +185,7 @@ function Bubble({ thread, message, quote, date, showSender, inlinePreview, clien
   });
   if (profile && selectProfile) items.push({ label: t("View user profile"), select: () => selectProfile(profile) });
   if (profile && selectReplies && comments === null) items.push({ label: t("Check replies"), select: () => selectReplies(profile, false) });
-  if (reaction?.canOpen && !reaction.shown.length) items.push({ label: t("View/refresh reactions"), select: openReactions });
+  if (reaction?.canOpen) items.push({ label: t("View/refresh reactions"), select: openReactions });
   if (readers && selectReaders) items.push({ label: t("Check readers"), select: () => selectReaders(readers) });
   if (translation && selectTranslation) items.push({ label: t("Translate message"), select: () => selectTranslation(translation) });
   if (transcription && selectTranscription) items.push({ label: t("Transcribe voice message"), select: () => selectTranscription(transcription) });
@@ -192,10 +200,15 @@ function Bubble({ thread, message, quote, date, showSender, inlinePreview, clien
   const [menu, setMenu] = useState<MessageMenuOrigin | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const hasActions = items.length > 0;
-  const menuOpen = hasActions && !disabled && menu !== null;
+  const permissions = menu !== null && reaction?.canOpen && reactionPermissions(client, plugin, account, reactionThread, message);
+  const inlineReactions = permissions && permissions.set && permissions.refresh;
+  // An explicit reaction refresh can invalidate the chat snapshot. Keep the
+  // menu while it rereads history and disable other row actions during the read.
+  const menuBlocked = menuSuspended || disabled && !inlineReactions;
+  const menuOpen = hasActions && !menuBlocked && menu !== null;
   useEffect(() => {
-    if (disabled || !hasActions) closeMenu();
-  }, [disabled, hasActions, closeMenu]);
+    if (menuBlocked || !hasActions) closeMenu();
+  }, [menuBlocked, hasActions, closeMenu]);
 
   return <article data-continuation={!showSender} className={'thread-bubble thread-bubble-' + message.direction} aria-label={sender || t("Incoming message")}
     onContextMenu={event => {
@@ -214,15 +227,9 @@ function Bubble({ thread, message, quote, date, showSender, inlinePreview, clien
       {quote}
       {previewTarget ? <button type="button" className="history-media-open" aria-label={t("Open saved media")}
         disabled={disabled || viewerBusy} onClick={() => selectViewer(previewTarget)}>{inlinePreview}</button> : inlinePreview}
-      {album.length > 0 ? <AlbumAttachments thread={thread} message={message} items={album} actions={attachmentId => <div className="thread-album-actions">
-        <AttachmentActions thread={thread} message={message} attachmentId={attachmentId} client={client} plugin={plugin}
-          mediaAccess={mediaAccess} disabled={disabled} select={selectMedia} />
-        {openSavedMedia(attachmentId)}
-      </div>} /> : hasAlbumCount ? <div className="thread-media">{t("{count} attachments", { count: albumCount })}</div>
-      : <AttachmentSummary thread={thread} message={message}>
-        <AttachmentActions thread={thread} message={message} client={client} plugin={plugin} mediaAccess={mediaAccess} disabled={disabled} select={selectMedia} />
-        {openSavedMedia()}
-      </AttachmentSummary>}
+      {album.length > 0 ? <AlbumAttachments thread={thread} message={message} items={album} actions={attachmentActions} />
+      : hasAlbumCount ? <div className="thread-media">{t("{count} attachments", { count: albumCount })}</div>
+      : <AttachmentSummary thread={thread} message={message}>{attachmentActions()}</AttachmentSummary>}
       <PollSummary thread={thread} message={message} disabled={disabled} select={selectPoll} />
       {message.text && <div className="thread-message-body" dir="auto">
         <MessagePreview><RichText text={message.text} entities={message.entities}
@@ -250,7 +257,7 @@ function Bubble({ thread, message, quote, date, showSender, inlinePreview, clien
         : <span>{t("edited")}</span>)}
       {date ? <time dateTime={date.iso}>{date.time}</time> : <span>{t("Unknown time")}</span>}
       {message.direction === "out" && message.delivery && <span>{deliveryLabel(message.delivery, renderNotice)}</span>}
-      {hasActions && <button ref={trigger} type="button" className="thread-action-trigger" disabled={disabled}
+      {hasActions && <button ref={trigger} type="button" className="thread-action-trigger" disabled={disabled && !menuOpen}
         aria-label={t("Message actions")} title={t("Message actions")} aria-haspopup="menu" aria-expanded={menuOpen}
         aria-controls={menuOpen ? menuId : undefined} data-selected={selected || undefined}
         onClick={event => setMenu(menuOpen ? null : { anchor: event.currentTarget })}
@@ -267,7 +274,10 @@ function Bubble({ thread, message, quote, date, showSender, inlinePreview, clien
       {comments === 0 ? t("Leave a comment") : formatCommentCount(locale, comments)}
       <ChevronRight size={16} aria-hidden="true"/>
     </button>}
-    {menuOpen && <MessageActionMenu id={menuId} origin={menu} items={items} close={closeMenu} />}
+    {menuOpen && <MessageActionMenu id={menuId} origin={menu} items={items} itemsDisabled={disabled} close={closeMenu}
+      reactions={inlineReactions && <MessageMenuReactions
+        key={JSON.stringify([reactionThread, message.messageId, message.rowKey])} client={client} thread={reactionThread}
+        messageId={message.messageId} permissions={permissions} />} />}
   </article>;
 }
 
@@ -670,6 +680,10 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
   }
   function observeHistory(change: CoreChange) {
     galleryHistory.observe(change);
+    if (change.kind === "storageUnavailable" || change.kind === "appLockChanged") forgetMediaDownloads(client);
+    else if ((change.kind === "accountSignOutStarted" || change.kind === "accountActivityReset") && change.accountId === thread.accountId) {
+      forgetMediaDownloads(client, { accountId: thread.accountId });
+    }
     if (change.kind === "appLockChanged" || change.kind === "storageUnavailable" || change.kind === "reset"
       || (change.kind === "accountSignOutStarted" || change.kind === "accountActivityReset") && change.accountId === thread.accountId
       || change.kind === "chatInvalidated" && change.accountId === thread.accountId && change.chatId === thread.chatId) {
@@ -794,6 +808,7 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
       }
       if (change.kind === "reset" || change.kind === "historyClear"
         && change.accountId === thread.accountId && change.chatId === thread.chatId) {
+        forgetMediaDownloads(client, change.kind === "reset" ? undefined : thread);
         ++navigationEpoch.current;
         ++forwardEpoch.current;
         previewNav.invalidate();
@@ -1455,22 +1470,22 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
         <span>{reads.busy ? t("Loading history…") : t("Message text unavailable")}</span>
       </div>;
     }
-    const media = !streamerMode && !source.attachment?.hasSpoiler && (source.attachment?.kind || source.mediaKind);
+    const media = streamerMode || source.attachment?.hasSpoiler ? null : source.attachment?.kind || source.mediaKind;
     const preview = source.serviceAction ? t("Service message")
       : source.entities?.some(entity => entity?.type === "spoiler") ? t("Spoiler")
-      : source.text?.slice(0, 180) || (source.attachment || source.mediaKind ? t("Attachment") : t("Message"));
-    return <button type="button" className="message-quote" title={t("Go to original message")} aria-label={t("Go to original message") + " · " + label}
+      : source.text || (source.attachment || source.mediaKind ? t("Attachment") : t("Message"));
+    return <ReplyQuote preview={preview} media={media} masked={streamerMode}
+      direction={message.direction}
+      author={source.direction === "out" ? t("You") : source.senderName || t("Reply to message")}
+      incomingAuthor={source.direction === "in" ? source.senderName : null}
+      label={t("Go to original message") + " · " + label}
       disabled={reads.busy || !reads.subscribed || previewNav.busy()}
-      onClick={() => {
+      jump={() => {
         cancelHistoryAnchor();
         pendingReplyFocus.current = true;
         setReplyJump({ source });
         virtual.scrollToIndex(target.index + leading, { align: "center" });
-      }}>
-      {media && <MediaKindIcon kind={media} />}
-      <div><strong dir="auto">{source.direction === "out" ? t("You") : source.senderName || t("Reply to message")}</strong>
-        <span dir="auto"><MessagePreview>{preview}</MessagePreview></span></div>
-    </button>;
+      }} />;
   }
 
   function renderBubble(row: (typeof rows)[number]["members"][number]) {
@@ -1490,6 +1505,8 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
     }
     const thumbnail = chat.lastMessageThumbnail;
     const observed = page;
+    const navigation = navigationEpoch.current;
+    const mediaEpoch = downloadEpoch.current;
     const owner = observed?.ownerContext ?? null;
     const thumbnailCurrent = () => observed !== null && validHistoryGeneration(observed.historyGeneration) && observed === latestReadPage.current
       && thumbnailHistory.current.page === observed && galleryHistory.current(observed);
@@ -1501,7 +1518,8 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
       ? <ChatThumbnail key={JSON.stringify([thumbnail, owner.sessionId, owner.contextToken, observed?.historyGeneration])}
         client={client} thread={thread} thumbnail={thumbnail} scroller={scroller} current={thumbnailCurrent} placement="history" /> : null;
     return (
-      <Bubble thread={thread} message={row.item.message} date={row.date} showSender={row.showSender} client={client} plugin={plugin} mediaAccess={mediaAccess}
+      <Bubble thread={thread} message={row.item.message} date={row.date} showSender={row.showSender} client={client} plugin={plugin} account={account} mediaAccess={mediaAccess}
+        mediaCurrent={() => galleryHistory.current(observed) && navigationEpoch.current === navigation && downloadEpoch.current === mediaEpoch}
         inlinePreview={inlinePreview} quote={renderQuote(message)}
         profileOwnerContext={page?.ownerContext ?? null}
         viewerBusy={viewerWork.busy()} selectViewer={openViewer}
@@ -1517,7 +1535,9 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
         forwardSelections={forwardSelections} toggleForwardSelection={canSelectForward ? toggleForwardSelection : undefined}
         selectEditHistory={client.listMessageEditHistory?setEditHistory:undefined}
         ownerContext={chat.canPost === false ? null : page?.ownerContext ?? null}
-        disabled={reads.busy || !reads.subscribed || actionBusy || reloadRequired} select={setAction} selectPoll={setPoll} selectMedia={setMedia} selectReactions={setReaction} />
+        disabled={reads.busy || !reads.subscribed || actionBusy || reloadRequired}
+        menuSuspended={!reads.subscribed || actionBusy || reloadRequired}
+        select={setAction} selectPoll={setPoll} selectMedia={setMedia} selectReactions={setReaction} />
     );
   }
 

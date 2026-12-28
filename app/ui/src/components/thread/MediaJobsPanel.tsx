@@ -1,12 +1,12 @@
-import { ArrowDown, Download, Ellipsis, RefreshCw, X } from "lucide-react";
+import { Download, RefreshCw, X } from "lucide-react";
 import { MessagePreview } from "../../preferences/MessagePreview";
 import { useLocale } from "../../i18n";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { AccountSummary, CoreClient, MediaAccess, MediaJob, MediaJobPage, Message, PluginSummary, ThreadKey } from "../../core";
-import { attachmentBytes } from "./AttachmentSummary";
+import { attachmentBytes, attachmentRevealKey } from "./AttachmentSummary";
 import { outcomeUnknown } from "./actions";
-import { albumAttachments, selectAlbumAttachment } from "./albumAttachments";
-import { acknowledgeOldMediaIntent, cancelMediaReceipt, isMediaJobPage, learnMediaPage, mediaCancelNeedsRead, mediaJobError, mediaJobProgress,
+import { albumAttachments } from "./albumAttachments";
+import { acknowledgeOldMediaIntent, cancelMediaReceipt, isMediaJobPage, learnMediaPage, mediaCancelNeedsRead, mediaJobError, mediaJobProgress, mediaReadEpoch,
   mediaPermissions, observedMediaScopes, pendingMediaIntents, sameMediaReceipt, sameMediaTarget, startMediaIntent, terminalMediaStates, type MediaIntent } from "./mediaJobs";
 import { failureText, threadId } from "./shared";
 import { useAccountReads } from "./useAccountReads";
@@ -15,26 +15,6 @@ export interface MediaSelection { thread: ThreadKey; message: Message | null; at
 interface Props {
   selection: MediaSelection; client: CoreClient; plugin?: PluginSummary | null; account?: AccountSummary | null;
   mediaAccess?: MediaAccess; changed: boolean; saveOnly?: boolean; current?: () => boolean; close: () => void;
-}
-
-export function AttachmentActions({ thread, message, attachmentId, client, plugin, mediaAccess, disabled, select }: {
-  thread: ThreadKey; message: Message; attachmentId?: string; client: CoreClient; plugin?: PluginSummary | null; mediaAccess?: MediaAccess;
-  disabled: boolean; select: (selection: MediaSelection) => void;
-}) {
-  const { t } = useLocale();
-  const exact = { ...thread, topicId: message.topicId };
-  const cap = plugin?.capabilities?.["media.download"];
-  const downloadable = (cap === true || typeof cap === "object" && cap !== null)
-    && (attachmentId === undefined || plugin?.capabilities?.["media.attachments"] === true);
-  const attachment = attachmentId === undefined ? message.attachment || message.mediaKind : selectAlbumAttachment(message, attachmentId);
-  if (typeof client.listMediaJobs !== "function" || message.deleted || message.messageId.startsWith("local:")
-    || ["sending", "failed"].includes(message.delivery ?? "") || !attachment
-    || !(downloadable || mediaAccess?.saveCopy || pendingMediaIntents(client, exact, message.messageId, attachmentId).length)) return null;
-  return <button type="button" className="thread-attachment-action" data-download={downloadable} disabled={disabled}
-    aria-label={t("Attachment actions")} aria-haspopup="dialog" title={t("Attachment actions")}
-    onClick={() => select({ thread: exact, message, attachmentId })}>
-    {downloadable ? <ArrowDown size={32} strokeWidth={1.6} aria-hidden="true" /> : <Ellipsis size={16} aria-hidden="true" />}
-  </button>;
 }
 
 export function MediaJobsPanel(props: Props) {
@@ -92,12 +72,13 @@ function MediaJobsDialog({ selection, client, plugin, account, mediaAccess, chan
 
   async function lookup(expected: MediaJob | MediaIntent, active: () => boolean) {
     const { requestKey } = expected;
+    const readEpoch = mediaReadEpoch(client);
     const next = await client.listMediaJobs({ thread, cursor: null, requestKey });
     if (!active()) return null;
     if (!isMediaJobPage(next, thread, requestKey)) throw { code: "unavailable" };
     const job = next.jobs[0];
     if (job && !sameMediaReceipt(job, expected)) throw { code: "unavailable" };
-    learnMediaPage(client, thread, next);
+    learnMediaPage(client, thread, next, readEpoch);
     setPage(current => current?.sessionId === next.sessionId ? { ...current, remainingRequestKeys: next.remainingRequestKeys } : { ...next, jobs: [], nextCursor: null });
     if (job) { focus.current = job; setFocused(job); }
     else if (focus.current?.requestKey === requestKey) { focus.current = null; setFocused(null); }
@@ -105,10 +86,11 @@ function MediaJobsDialog({ selection, client, plugin, account, mediaAccess, chan
   }
 
   async function read(active: () => boolean) {
+    const readEpoch = mediaReadEpoch(client);
     const next = await client.listMediaJobs({ thread, cursor: cursor.current, requestKey: null });
     if (!active()) return;
     if (!isMediaJobPage(next, thread, null)) throw { code: "unavailable" };
-    learnMediaPage(client, thread, next);
+    learnMediaPage(client, thread, next, readEpoch);
     setPage(next);
     const current = focus.current;
     if (current) {
@@ -140,7 +122,8 @@ function MediaJobsDialog({ selection, client, plugin, account, mediaAccess, chan
     if (!message || !page || startsBlocked || current?.() === false) return;
     reads.run(async active => {
       try {
-        const job = await startMediaIntent(client, thread, message.messageId, kind, page, undefined, attachmentId);
+        const job = await startMediaIntent(client, thread, message.messageId, kind, page, undefined, attachmentId,
+          attachmentRevealKey(thread, message, attachmentId));
         if (!active()) return;
         focus.current = job; setFocused(job); cursor.current = null;
         setNotice("The job was accepted. Review its reported state below.");

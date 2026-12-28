@@ -1,3 +1,30 @@
+@font-face {
+  font-family: "Open Sans";
+  src: url("/fonts/open-sans-regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Open Sans";
+  src: url("/fonts/open-sans-semibold.ttf") format("truetype");
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Open Sans";
+  src: url("/fonts/open-sans-italic.ttf") format("truetype");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Open Sans";
+  src: url("/fonts/open-sans-semibold-italic.ttf") format("truetype");
+  font-weight: 600;
+  font-style: italic;
+  font-display: swap;
+}
+
 :root {
   color-scheme: dark;
   --accent: #9dd6c4;
@@ -17,7 +44,7 @@
   --control-feedback: background-color var(--ui-motion), color var(--ui-motion), scale var(--ui-motion);
   --floating-shadow: 0 3px 8px color-mix(in srgb, var(--shadow) 45%, transparent), 0 12px 32px var(--shadow);
   --chrome-divider: color-mix(in srgb, var(--border) 66%, var(--surface));
-  font-family: Inter, "Segoe UI", system-ui, sans-serif;
+  font-family: "Open Sans", system-ui, sans-serif;
   color: var(--text);
   background: var(--canvas);
   font-size: 14px;

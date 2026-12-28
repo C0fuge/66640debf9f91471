@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { AccountSummary, CoreClient, MediaJob, MediaJobPage, Message, PluginSummary, ThreadKey } from "../src/core";
 import { acknowledgeOldMediaIntent, cancelMediaReceipt, isMediaJob, isMediaJobPage, learnMediaPage, mediaCancelNeedsRead,
-  mediaJobError, mediaPermissions, observedMediaScopes, pendingMediaIntents, startMediaIntent } from "../src/components/thread/mediaJobs";
+  mediaJobError, mediaPermissions, mediaReadEpoch, observedMediaDownload, observedMediaScopes, pendingMediaIntents, startMediaIntent } from "../src/components/thread/mediaJobs";
 
 const thread: ThreadKey = { accountId: "a", chatId: "same-chat", topicId: "42" };
 const receipt: MediaJob = { id: "job", sessionId: "session", requestKey: "intent", thread, messageId: "same-message", kind: "download",
@@ -118,15 +118,33 @@ test("byte evidence stays exact and raw job errors cannot be displayed", () => {
 test("unknown cancellation requires a read; verified completion can win cancellation", async () => {
   let calls = 0;
   const client = core({ cancelMediaJob: async () => { calls++; throw { code: "unavailable", outcomeUnknown: true }; } });
+  learnMediaPage(client, thread, { ...page, jobs: [receipt] });
+  const staleRead = mediaReadEpoch(client);
   await assert.rejects(cancelMediaReceipt(client, receipt), { outcomeUnknown: true });
   assert.equal(mediaCancelNeedsRead(client, receipt), true);
   assert.equal(mediaCancelNeedsRead(client, { ...receipt, thread: { ...thread, accountId: "b" } }), false);
   assert.equal(mediaCancelNeedsRead(client, { ...receipt, thread: { ...thread, topicId: null } }), false);
+  learnMediaPage(client, thread, { ...page, jobs: [receipt] }, staleRead);
+  assert.equal(mediaCancelNeedsRead(client, receipt), true, "a read begun before the unknown cancel cannot remove its fence");
   learnMediaPage(client, thread, { ...page, jobs: [{ ...receipt, state: "succeeded", cancelRequested: true }] });
   assert.equal(mediaCancelNeedsRead(client, receipt), false);
   assert.equal(calls, 1, "a fresh receipt does not replay cancellation");
   client.cancelMediaJob = async () => ({ ...receipt, state: "succeeded", cancelRequested: true });
   assert.equal((await cancelMediaReceipt(client, receipt)).state, "succeeded");
+});
+
+test("inline download progress uses the exact attachment fingerprint and does not undo a reported cancel", async () => {
+  const cancelling = { ...receipt, state: "cancelling" as const, cancelRequested: true };
+  const client = core({ startMediaDownload: async () => receipt, cancelMediaJob: async () => cancelling });
+  learnMediaPage(client, thread, page);
+  await startMediaIntent(client, thread, receipt.messageId, "download", page, () => receipt.requestKey, undefined, "original-attachment");
+  assert.equal(observedMediaDownload(client, receipt, "edited-attachment"), undefined);
+  assert.equal(observedMediaDownload(client, { ...receipt, thread: { ...thread, accountId: "b" } }, "original-attachment"), undefined);
+  await cancelMediaReceipt(client, receipt);
+  learnMediaPage(client, thread, { ...page, jobs: [receipt] });
+  assert.equal(observedMediaDownload(client, receipt, "original-attachment")?.state, "cancelling");
+  learnMediaPage(client, thread, { ...page, jobs: [{ ...receipt, state: "succeeded", cancelRequested: true }] });
+  assert.equal(observedMediaDownload(client, receipt, "original-attachment")?.state, "succeeded");
 });
 
 test("offline native saving is separate from downloading; provider false and provisional messages gate controls", () => {

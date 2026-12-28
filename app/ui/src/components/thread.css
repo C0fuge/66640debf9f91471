@@ -8,14 +8,16 @@
 }
 
 .thread-header {
-  display: flex; flex: none; align-items: center; gap: 5px;
-  min-height: 58px; padding: 6px 12px 6px 18px;
-  background: var(--surface); border-bottom: 1px solid var(--chrome-divider);
+  display: flex; flex: none; align-items: center;
+  min-height: 54px; padding-inline: 16px 4px;
+  background: var(--surface); box-shadow: inset 0 -1px var(--chrome-divider);
 }
-.thread-header .thread-heading { margin-inline: 6px; }
+.thread-header .thread-heading { margin-inline: 10px 3px; }
 .thread-pane:not(.thread-empty) :is(.thread-heading,.thread-stage) { animation: ui-fade-in var(--ui-motion); }
 @media (max-width: 700px) {
-  .thread-header { padding-inline: 3px; gap: 1px; }
+  .thread-header { padding-inline: 0 3px; }
+  .thread-header .thread-heading { margin-inline-start: 4px; }
+  .thread-header .thread-header-button { width: 44px; }
 }
 @media (max-width: 410px) {
   .thread-header:has(.back-to-chats) .thread-avatar { display: none; }
@@ -40,30 +42,42 @@
 }
 
 .thread-heading { min-width: 0; flex: 1; }
-.thread-heading h2 { margin: 0 0 2px; font-size: 1.08rem; font-weight: 650; line-height: 1.25; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.thread-heading h2 { margin: 0 0 2px; font-size: 14px; font-weight: 600; line-height: 18px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .thread-profile-title { display: block; max-width: 100%; padding: 0; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; text-align: start; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; cursor: pointer; }
 .thread-profile-title:hover { color: var(--accent-text); }
 .thread-profile-title:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 .thread-heading > span, .thread-empty, .thread-secondary { color: var(--muted); }
-.thread-heading > span { display: block; font-size: .84rem; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.thread-heading > span { display: block; font-size: 13px; line-height: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .thread-header-button {
   display: grid;
   flex: none;
   place-items: center;
+  position: relative;
   width: 40px;
-  height: 40px;
+  height: 54px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: 8px;
   background: transparent;
   color: var(--muted);
   transition: var(--control-feedback);
 }
-.thread-header-button:not(:disabled):hover,
-.thread-header-button:focus-visible { background: var(--rail-hover); color: var(--text); }
-.thread-header-button[aria-expanded="true"] { background: var(--selected); color: var(--accent-text); }
-.thread-header-button:not(:disabled):active { background: var(--selected); }
+.thread-header-actions > .thread-header-button { width: 44px; }
+.thread-header-button::before {
+  content: "";
+  position: absolute;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  pointer-events: none;
+  transition: background-color var(--ui-motion);
+}
+.thread-header-button > svg { position: relative; }
+.thread-header-button:not(:disabled):hover, .thread-header-button:focus-visible { color: var(--text); }
+.thread-header-button[aria-expanded="true"] { color: var(--accent-text); }
+.thread-header-button:is(:not(:disabled):hover, :focus-visible)::before { background: var(--rail-hover); }
+.thread-header-button:is([aria-expanded="true"], :not(:disabled):active)::before { background: var(--selected); }
 .thread-header-button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 .thread-header-actions { position: relative; flex: none; }
 .thread-action-list {

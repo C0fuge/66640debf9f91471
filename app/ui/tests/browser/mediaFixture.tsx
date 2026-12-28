@@ -17,6 +17,8 @@ const accounts = ["Alpha", "Beta"].map(accountId => ({ accountId, pluginId: "fix
 const requests: string[] = [];
 const listeners = new Set<(change: CoreChange) => void>();
 const changedNames = new Map<string, string>();
+let preferences = defaultPreferencesView();
+let quoteSourceMode: "short" | "long" | "spoiler" = "short";
 function attachment(values: Partial<Attachment> = {}): Attachment {
   return { kind: "document", name: null, mime: null, bytes: null, width: null, height: null,
     durationSeconds: null, hasSpoiler: false, ...values };
@@ -27,10 +29,15 @@ function chat(accountId: string): ChatSummary {
     lastMessageAt: "0", lastMessagePreview: "Synthetic media", lastMessageKind: "document" };
 }
 function records(accountId: string): Message[] {
+  const quoteSourceText = quoteSourceMode === "long"
+    ? ["Photo caption", ...Array.from({ length: 7 }, (_, index) => `Line ${index + 2} of the original caption.`)].join("\n")
+    : quoteSourceMode === "spoiler" ? "Concealed source caption" : "Photo caption";
   const base: Message = { rowKey: "1", messageId: "same-id", topicId: null, direction: "in", senderName: "Media sender",
     sentAt: "0", text: "Photo caption", entities: [], mediaKind: "photo", edited: false, deleted: false, delivery: null, replyTo: null };
   return [
-    { ...base, attachment: attachment({ kind: "photo", name: "photo.jpg", mime: "image/jpeg", bytes: "2048", width: 640, height: 480 }) },
+    { ...base, text: quoteSourceText,
+      entities: quoteSourceMode === "spoiler" ? [{ type: "spoiler", offset: 0, length: quoteSourceText.length }] : [],
+      attachment: attachment({ kind: "photo", name: "photo.jpg", mime: "image/jpeg", bytes: "2048", width: 640, height: 480 }) },
     { ...base, rowKey: "2", messageId: "same-secret-id", topicId: "same-topic", direction: "out", senderName: null,
       text: "First spoiler caption", mediaKind: "document", attachment: attachment({ name: changedNames.get(accountId) ?? `${accountId} secret <img src=x onerror=fixture>.txt`, mime: "text/plain", bytes: "9007199254740993", hasSpoiler: true }) },
     { ...base, rowKey: "3", messageId: "second-secret", text: "Second spoiler caption", mediaKind: "document",
@@ -110,7 +117,7 @@ const client: CoreClient = {
   setContact: async () => { throw Error("Unexpected contact write"); },
   setUserBlocked: async () => { throw Error("Unexpected blocked-user fixture write"); },
   createChatTopic: unused, editChatTopic: unused, pinChatTopic: unused,
-  getAppPreferences: async()=>defaultPreferencesView(), saveAppPreferences: async()=>{throw {code:"unsupported"};},
+  getAppPreferences: async()=>preferences, saveAppPreferences: async()=>{throw {code:"unsupported"};},
   reviewChatLeave:unused,discardChatLeave:unused,leaveChat:unused,chatLeaveStatus:unused,
   readOwnProfileEdit:unused,reviewOwnProfileUpdate:unused,updateOwnProfile:unused,ownProfileUpdateStatus:unused,discardOwnProfileUpdate:unused,
   openProfilePhoto: unused, getOwnProfile: unused, getSenderProfile: unused,
@@ -140,12 +147,26 @@ const client: CoreClient = {
   unpinMessage: unused, cancelOutbox: unused, retryOutbox: unused, openCachedMessage: unused, search: unused, addAccount: unused,
   getSettings: unused, saveSettings: unused, getAuthStep: unused, beginAuth: unused, submitAuth: unused, cancelAuth: unused,
 };
-declare global { interface Window { mediaFixture: { requests(): string[]; changeAttachment(accountId: string): void } } }
+declare global { interface Window { mediaFixture: {
+  requests(): string[];
+  changeAttachment(accountId: string): void;
+  changeQuoteSource(accountId: string, mode: typeof quoteSourceMode): void;
+  setStreamer(enabled: boolean): void;
+} } }
 window.mediaFixture = {
   requests: () => [...requests],
   changeAttachment(accountId) {
     changedNames.set(accountId, `${accountId} replaced secret`);
     listeners.forEach(listener => listener({ kind: "account", accountId }));
+  },
+  changeQuoteSource(accountId, mode) {
+    quoteSourceMode = mode;
+    listeners.forEach(listener => listener({ kind: "account", accountId }));
+  },
+  setStreamer(enabled) {
+    preferences = { revision: String(BigInt(preferences.revision) + 1n),
+      preferences: { ...preferences.preferences, streamerMode: enabled } };
+    listeners.forEach(listener => listener({ kind: "preferences" }));
   },
 };
 createRoot(document.getElementById("root")!).render(<StrictMode><App client={client} /></StrictMode>);

@@ -10,6 +10,13 @@ export async function checkThreadHeader({ page, screenshotDir }) {
   const firstAction = actions.locator("button:enabled").first();
   const calls = () => page.evaluate(() => window.actionFixture.calls());
   const previousCalls = await calls();
+  assert.equal(await header.evaluate(async element => {
+    const fonts = await document.fonts.load('600 14px "Open Sans"', "Saved Привет");
+    const search = element.querySelector(".thread-search-button").getBoundingClientRect();
+    const more = element.querySelector(".thread-header-actions > button").getBoundingClientRect();
+    return fonts.length > 0 && element.getBoundingClientRect().height === 54
+      && search.width === 40 && more.width === 44 && more.height === 54;
+  }), true, "the bundled font and native toolbar dimensions render at the desktop scale");
   assert.equal(await header.getByRole("button", { name: "Refresh", exact: true }).count(), 0);
   await more.focus();
   await page.keyboard.press("Enter");
@@ -34,7 +41,7 @@ export async function checkThreadHeader({ page, screenshotDir }) {
     const heading = element.querySelector("h2").getBoundingClientRect();
     const controls = element.querySelector(".thread-header-actions").getBoundingClientRect();
     const list = element.querySelector(".thread-action-list").getBoundingClientRect();
-    return header.height <= 65 && heading.width > 80 && heading.right <= controls.left
+    return header.height === 54 && heading.width > 80 && heading.right <= controls.left
       && list.left >= 0 && list.right <= innerWidth && list.bottom <= innerHeight;
   }), true, "the fixed header row leaves room for the title and the menu fits on a narrow screen");
   assert.equal(await actions.evaluate(element => {

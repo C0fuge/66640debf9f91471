@@ -5,6 +5,7 @@ import { latestChatActivity } from "../core/chatActivity";
 import { ChatActivityLabel, useChatActivities } from "./ChatActivity";
 import { useChatAppearance, useStreamerMode } from "../preferences/PreferencesProvider";
 import { MessagePreview } from "../preferences/MessagePreview";
+import { avatarTone } from "../preferences/theme";
 import { FolderRulesPanel,folderRulesAvailable } from "./folders/FolderRulesPanel";
 import { folderRulesSupported } from "../core/folderRules";
 import { GroupJoinPanel } from "./groups/GroupJoinPanel";
@@ -44,12 +45,6 @@ export function initials(text: string) {
   const names = text.trim().split(/\s+/u);
   return [names[0], names.length > 1 ? names[names.length - 1] : ""]
     .map(name => Array.from(name ?? "")[0] ?? "").join("").toLocaleUpperCase() || "•";
-}
-
-function avatarTone(id: string) {
-  let hash = 0;
-  for (const letter of id) hash = (hash * 31 + letter.charCodeAt(0)) | 0;
-  return Math.abs(hash) % 5;
 }
 
 interface Props extends ChatListPaneProps {

@@ -1,0 +1,53 @@
+.thread-menu-reactions {
+  box-sizing: border-box;
+  width: min(278px, calc(100vw - 28px));
+  max-width: 100%;
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--chrome-divider);
+}
+.thread-action-menu .thread-menu-reaction-refresh {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.thread-menu-reaction-refresh svg { color: var(--accent-text); flex: none; }
+.thread-menu-reaction-strip {
+  display: flex;
+  gap: 2px;
+  overflow: auto;
+  padding: 4px;
+  border-radius: 20px;
+  background: var(--canvas);
+}
+.thread-action-menu .thread-menu-reaction-strip button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: auto;
+  min-inline-size: 32px;
+  min-block-size: 32px;
+  padding: 0 4px;
+  border-radius: 16px;
+  font-size: 21px;
+  line-height: 1;
+}
+.thread-menu-reaction-strip button bdi { max-width: 132px; }
+.thread-menu-reaction-strip button:has(bdi[data-custom]) { font-size: .78rem; line-height: 1.15; }
+.thread-action-menu .thread-menu-reaction-strip button[aria-checked="true"] { background: var(--accent); color: var(--accent-ink); }
+.thread-menu-reaction-notice, .thread-menu-reaction-review p {
+  margin: 4px 10px;
+  font-size: .8rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.thread-menu-reaction-review > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 0 10px 4px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px), (any-pointer: coarse) {
+  .thread-action-menu .thread-menu-reaction-strip button { min-inline-size: 44px; min-block-size: 44px; }
+}

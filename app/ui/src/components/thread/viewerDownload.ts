@@ -1,5 +1,5 @@
 import type { CoreChange, CoreClient, HistoryPage, MediaJob, MediaStart } from "../../core";
-import { isMediaJobPage, learnMediaPage, pendingMediaIntents, sameMediaReceipt, sameMediaTarget, startMediaIntent,
+import { isMediaJobPage, learnMediaPage, mediaReadEpoch, pendingMediaIntents, sameMediaReceipt, sameMediaTarget, startMediaIntent,
   terminalMediaStates } from "./mediaJobs";
 import { failureText } from "./shared";
 
@@ -58,11 +58,12 @@ export function viewerDownload(client: CoreClient, update: (status: ViewerDownlo
     try {
       while (download === attempt && attempt.dirty && attempt.job && !terminalMediaStates.has(attempt.job.state)) {
         attempt.dirty = false;
+        const readEpoch = mediaReadEpoch(client);
         const page = await client.listMediaJobs({ thread, cursor: null, requestKey });
         if (!current(attempt)) return;
         const job = isMediaJobPage(page, thread, requestKey) ? page.jobs[0] : undefined;
         if (!job || !sameMediaReceipt(job, expected)) { finish(viewerDownloadUnknown); return; }
-        learnMediaPage(client, thread, page);
+        learnMediaPage(client, thread, page, readEpoch);
         accept(attempt, job);
       }
     } catch {
@@ -79,11 +80,12 @@ export function viewerDownload(client: CoreClient, update: (status: ViewerDownlo
       update("Awaiting a receipt");
       const { thread, messageId, attachmentId } = attempt.target;
       try {
+        const readEpoch = mediaReadEpoch(client);
         const page = await client.listMediaJobs({ thread, cursor: null, requestKey: null });
         if (!current(attempt)) return;
         if (!ready()) { finish("The attachment changed before the operation completed."); return; }
         if (!isMediaJobPage(page, thread, null)) throw { code: "unavailable" };
-        learnMediaPage(client, thread, page);
+        learnMediaPage(client, thread, page, readEpoch);
         if (page.jobs.some(job => sameMediaTarget(job, attempt.target) && !terminalMediaStates.has(job.state))) {
           finish("An attachment job is already running. Check Attachment jobs.");
           return;
