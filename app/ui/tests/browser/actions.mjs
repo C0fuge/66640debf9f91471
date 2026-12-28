@@ -64,7 +64,8 @@ try {
   await page.goto(server.resolvedUrls.local[0]);
   const button = name => page.getByRole("button", { name, exact: true });
   const dialog = page.getByRole("dialog");
-  const outgoing = () => page.getByRole("article", { name: "You", exact: true }).filter({ hasText: "Alpha" });
+  const outgoing = () => page.getByRole("article", { name: "You", exact: true })
+    .filter({ has: page.locator(".thread-message-body").filter({ hasText: "Alpha" }) });
   const incoming = () => page.getByRole("article", { name: "Fixture sender", exact: true });
   const calls = () => page.evaluate(() => window.actionFixture.calls());
   await checkAccountActionDisclosure(page);
@@ -202,7 +203,10 @@ try {
   await page.setViewportSize({width:1280,height:900});
   await button("Send").click();
   await page.waitForFunction(()=>document.querySelector('[aria-label="Message"]').value==="");
-  await page.getByText("Reply to message outgoing",{exact:true}).waitFor();
+  const sentReply = page.getByRole("article").filter({ hasText: "Reply body <safe> 😀" });
+  const sentQuote = sentReply.getByRole("button", { name: "Go to original message · Reply to message outgoing", exact: true });
+  await sentQuote.waitFor();
+  assert.match(await sentQuote.textContent(), /Alpha replacement 😀/);
   assert.equal(await page.getByLabel("Selected reply",{exact:true}).count(),0);
   const sent=await page.evaluate(()=>window.actionFixture.sends());
   assert.equal(sent.length,1);assert.equal(sent[0].params.replyTo.messageId,"outgoing");
