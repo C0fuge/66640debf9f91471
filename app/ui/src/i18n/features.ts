@@ -1732,6 +1732,8 @@ export const featureMessages = {
   "Replace all current ordinary reaction choices": { en: "Replace all current ordinary reaction choices", ru: "Заменить все выбранные обычные реакции" },
   "Replacing the text clears its formatting.": { en: "Replacing the text clears its formatting.", ru: "Замена текста удалит его форматирование." },
   "Reply": { en: "Reply", ru: "Ответить" },
+  "Updating reactions…": { en: "Updating reactions…", ru: "Обновляем реакции…" },
+  "Go to original message": { en: "Go to original message", ru: "Перейти к исходному сообщению" },
   "Reply to message": { en: "Reply to message", ru: "Ответ на сообщение" },
   "Reply to message {id}": { en: "Reply to message {id}", ru: "Ответ на сообщение {id}" },
   "Reported for this filter: {count}": { en: "Reported for this filter: {count}", ru: "Получено для этого фильтра: {count}" },

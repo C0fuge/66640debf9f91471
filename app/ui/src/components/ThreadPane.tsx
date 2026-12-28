@@ -1,4 +1,4 @@
-import { ArrowLeft, AtSign, CheckCheck, ChevronRight, Ellipsis, Heart, MessageCircle, Search } from "lucide-react";
+import { ArrowLeft, AtSign, CheckCheck, ChevronRight, Ellipsis, FolderOpen, Heart, MessageCircle, Reply, Search } from "lucide-react";
 import { validHistoryGeneration } from "../core/clearHistory";
 import { validChatThumbnail } from "../core/chatThumbnails";
 import { cachedMediaByteLimit } from "../core/mediaSource";
@@ -67,6 +67,7 @@ import { callbackButtons,messageExtraTarget,type MessageExtraTarget } from "./th
 import { ChatWallpaperLayer } from "./ChatWallpaper";
 import "./thread/attachment-media.css";
 import "./thread.css";
+import "./thread/message-content.css";
 
 function deliveryLabel(value: string, render: (value: string) => string) {
   const labels: Record<string, string> = { sending: "Sending", sent: "Sent", delivered: "Delivered", read: "Read", failed: "Failed" };
@@ -105,8 +106,8 @@ function forwardSelectionKey(source: ForwardSource) {
   return JSON.stringify([threadId(source.thread), source.selection.rowKey, source.selection.messageId]);
 }
 
-function Bubble({ thread, message, date, showSender, inlinePreview, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext, profileOwnerContext, selectProfile, selectMentionProfile,selectReplies,channelComments,selectReaders,selectTranslation,selectTranscription,selectBotButton,selectViewer,viewerBusy,selectEmoji,selectForward,selectEditHistory,forwardSelections,toggleForwardSelection }: {
-  thread: ThreadKey; message: Message; date: ReturnType<typeof messageDate>; showSender: boolean; inlinePreview?: ReactNode;
+function Bubble({ thread, message, quote, date, showSender, inlinePreview, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext, profileOwnerContext, selectProfile, selectMentionProfile,selectReplies,channelComments,selectReaders,selectTranslation,selectTranscription,selectBotButton,selectViewer,viewerBusy,selectEmoji,selectForward,selectEditHistory,forwardSelections,toggleForwardSelection }: {
+  quote?: ReactNode; thread: ThreadKey; message: Message; date: ReturnType<typeof messageDate>; showSender: boolean; inlinePreview?: ReactNode;
   client: CoreClient; plugin?: PluginSummary | null; disabled: boolean; select: (action: ActionSelection) => void; selectPoll: (poll: PollSelection) => void;
   mediaAccess?: MediaAccess; selectMedia: (media: MediaSelection) => void;
   selectReactions: (selection: ReactionSelection) => void;
@@ -152,7 +153,7 @@ function Bubble({ thread, message, date, showSender, inlinePreview, client, plug
   const previewTarget = inlinePreview && savedMedia();
   function openSavedMedia(attachmentId?: string) {
     const viewer = savedMedia(attachmentId);
-    return viewer && <button type="button" className="thread-attachment-action saved-media-action" disabled={disabled || viewerBusy} onClick={() => selectViewer(viewer)}>{t("Open saved media")}</button>;
+    return viewer && <button type="button" className="thread-attachment-action saved-media-action" disabled={disabled || viewerBusy} onClick={() => selectViewer(viewer)}><FolderOpen size={16} aria-hidden="true" />{t("Open saved media")}</button>;
   }
   const reply = replySelection(thread, message, ownerContext);
   const draft = draftFor(client, thread);
@@ -210,7 +211,7 @@ function Bubble({ thread, message, date, showSender, inlinePreview, client, plug
     }}>
     {showSender && sender && <div className="thread-sender" dir="auto">{sender}</div>}
     {message.deleted ? <span className="thread-secondary">{t("Deleted message")}</span> : <>
-      {message.replyTo && <div className="thread-secondary">{t("Reply to message {id}", { id: message.replyTo.messageId })}</div>}
+      {quote}
       {previewTarget ? <button type="button" className="history-media-open" aria-label={t("Open saved media")}
         disabled={disabled || viewerBusy} onClick={() => selectViewer(previewTarget)}>{inlinePreview}</button> : inlinePreview}
       {album.length > 0 ? <AlbumAttachments thread={thread} message={message} items={album} actions={attachmentId => <div className="thread-album-actions">
@@ -1413,6 +1414,66 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
     });
   }
 
+  // Match only the current history window. An id from another chat or topic
+  // is never authority to preview a local message with a coincident id.
+  const replyTargets = useMemo(() => {
+    const targets = new Map<string, { message: Message; index: number } | null>();
+    rows.forEach((group, index) => {
+      for (const { item } of group.members) {
+        if (item.kind !== "message") continue;
+        const { message } = item;
+        targets.set(message.messageId, targets.has(message.messageId) ? null : { message, index });
+      }
+    });
+    return targets;
+  }, [rows]);
+  const [replyJump, setReplyJump] = useState<{ source: Message } | null>(null);
+  const pendingReplyFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!replyJump || !pendingReplyFocus.current) return;
+    if (replyTargets.get(replyJump.source.messageId)?.message !== replyJump.source) {
+      setReplyJump(null);
+      return;
+    }
+    const row = scroller.current?.querySelector<HTMLElement>("[data-reply-jump]");
+    if (row) {
+      pendingReplyFocus.current = false;
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: "nearest" });
+    }
+  });
+
+  function renderQuote(message: Message) {
+    const ref = message.replyTo;
+    if (!ref) return null;
+    const target = ref.chatId === null || ref.chatId === thread.chatId ? replyTargets.get(ref.messageId) : null;
+    const source = target?.message;
+    const label = t("Reply to message {id}", { id: ref.messageId });
+    if (!source || !target || source === message || source.topicId !== message.topicId || source.deleted
+      || source.delivery === "sending" || source.delivery === "failed" || source.messageId.startsWith("local:")) {
+      return <div className="message-quote thread-secondary">
+        <Reply size={16} aria-hidden="true" /><div><strong>{t("Reply to message")}</strong>
+          <span>{reads.busy ? t("Loading history…") : t("Message text unavailable")}</span></div>
+      </div>;
+    }
+    const preview = source.serviceAction ? t("Service message")
+      : source.entities?.some(entity => entity?.type === "spoiler") ? t("Spoiler")
+      : source.text?.slice(0, 180) || (source.attachment || source.mediaKind ? t("Attachment") : t("Message"));
+    return <button type="button" className="message-quote" title={t("Go to original message")} aria-label={t("Go to original message") + " · " + label}
+      disabled={reads.busy || !reads.subscribed || previewNav.busy()}
+      onClick={() => {
+        cancelHistoryAnchor();
+        pendingReplyFocus.current = true;
+        setReplyJump({ source });
+        virtual.scrollToIndex(target.index + leading, { align: "center" });
+      }}>
+      <Reply size={16} aria-hidden="true" />
+      <div><strong dir="auto">{source.direction === "out" ? t("You") : source.senderName || t("Reply to message")}</strong>
+        <span dir="auto"><MessagePreview>{preview}</MessagePreview></span></div>
+      <ChevronRight size={16} aria-hidden="true" />
+    </button>;
+  }
+
   function renderBubble(row: (typeof rows)[number]["members"][number]) {
     if (row.item.kind !== "message") return null;
     const message = row.item.message;
@@ -1442,7 +1503,7 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
         client={client} thread={thread} thumbnail={thumbnail} scroller={scroller} current={thumbnailCurrent} placement="history" /> : null;
     return (
       <Bubble thread={thread} message={row.item.message} date={row.date} showSender={row.showSender} client={client} plugin={plugin} mediaAccess={mediaAccess}
-        inlinePreview={inlinePreview}
+        inlinePreview={inlinePreview} quote={renderQuote(message)}
         profileOwnerContext={page?.ownerContext ?? null}
         viewerBusy={viewerWork.busy()} selectViewer={openViewer}
         selectEmoji={canReadEmoji ? setEmojiPreview : undefined}
@@ -1609,7 +1670,8 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
                   .some(trigger => trigger.getAttribute("aria-controls") === menu.id)) return;
                 setFocusedHistoryKey(current => current === String(cell.key) ? null : current);
               }}
-              tabIndex={standaloneMessage && page?.target === standaloneMessage.messageId ? -1 : undefined} ref={virtual.measureElement}
+              data-reply-jump={replyJump && standaloneMessage === replyJump?.source ? "" : undefined}
+              tabIndex={standaloneMessage && (standaloneMessage === replyJump?.source || page?.target === standaloneMessage.messageId) ? -1 : undefined} ref={virtual.measureElement}
               style={{ transform: 'translateY(' + cell.start + 'px)' }}>
               {!row ? <>{hasOlder && <button type="button" className="thread-page-button" onClick={() => loadOlder()} disabled={reads.busy}>
                 {t(loadingOlder ? "Loading earlier messages…" : "Load earlier messages")}</button>}
@@ -1624,7 +1686,8 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
                     {group.members.map(member => member.item.kind === "message" && (
                       <div key={member.key} className={page?.target === member.item.message.messageId ? "thread-search-target" : undefined}
                         data-message-id={member.item.message.messageId} data-message-row={member.item.message.rowKey}
-                        tabIndex={page?.target === member.item.message.messageId ? -1 : undefined}>
+                        data-reply-jump={member.item.message === replyJump?.source ? "" : undefined}
+                        tabIndex={member.item.message === replyJump?.source || page?.target === member.item.message.messageId ? -1 : undefined}>
                         {renderBubble(member)}
                       </div>
                     ))}

@@ -16,7 +16,7 @@ const mediaIcons = {
 
 export function MediaKindIcon({ kind }: { kind: string }) {
   const Icon = Object.hasOwn(mediaIcons, kind) ? mediaIcons[kind as keyof typeof mediaIcons] : File;
-  return <span className="media-kind-icon" aria-hidden="true"><Icon size={18} strokeWidth={1.75} /></span>;
+  return <span className="media-kind-icon" data-kind={kind} aria-hidden="true"><Icon size={21} strokeWidth={1.75} /></span>;
 }
 
 function label(kind: string) {
@@ -80,8 +80,8 @@ function AttachmentDetails({ attachment, identity, children }: { attachment: Att
       <strong className={attachment.name ? "attachment-kind-label" : "thread-attachment-name"}>{renderNotice(label(attachment.kind))}</strong>
       {attachment.name && <span className="thread-attachment-name" dir="auto">{attachment.name}</span>}
       {facts.length > 0 && <span className="thread-attachment-facts" dir="auto">{facts.join(" · ")}</span>}
-      {children && <div className="attachment-controls">{children}</div>}
     </div>
+    {children && <div className="attachment-controls">{children}</div>}
   </div>;
 }
 
@@ -104,8 +104,8 @@ export function AttachmentSummary({ thread, message, children }: { thread: Threa
       <MediaKindIcon kind={message.mediaKind} />
       <div className="thread-media thread-attachment">
         <span className="thread-attachment-name">{kind === "Attachment" ? t("Attachment") : t("{kind} attachment", { kind: renderNotice(kind) })}</span>
-        {children && <div className="attachment-controls">{children}</div>}
       </div>
+      {children && <div className="attachment-controls">{children}</div>}
     </div> : null;
   }
   return <AttachmentDetails attachment={message.attachment} identity={attachmentRevealKey(thread, message)}>{children}</AttachmentDetails>;

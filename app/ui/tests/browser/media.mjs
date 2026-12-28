@@ -121,6 +121,14 @@ try {
   await reveal(first()).click();
   await page.getByText("Beta secret <img src=x onerror=fixture>.txt", { exact: true }).waitFor();
   await settledRows("other account revealed");
+  const jump = bubble("Voice caption").getByRole("button", { name: /Go to original message/ });
+  assert.match(await jump.textContent(), /Photo caption/);
+  assert.match(await second().locator(".message-quote").textContent(), /Message text unavailable/);
+  assert.doesNotMatch(await second().textContent(), /Photo caption/);
+  const beforeJump = await page.evaluate(() => window.mediaFixture.requests());
+  await jump.press("Enter");
+  await page.locator('[data-message-id="same-id"]:focus').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.mediaFixture.requests()), beforeJump);
   assert.equal((await body()).includes("Second hidden name"), false);
   await choose("Alpha");
   assert.equal((await body()).includes("Alpha replaced secret"), false);

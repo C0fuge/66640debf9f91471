@@ -34,12 +34,14 @@ function records(accountId: string): Message[] {
     { ...base, rowKey: "2", messageId: "same-secret-id", topicId: "same-topic", direction: "out", senderName: null,
       text: "First spoiler caption", mediaKind: "document", attachment: attachment({ name: changedNames.get(accountId) ?? `${accountId} secret <img src=x onerror=fixture>.txt`, mime: "text/plain", bytes: "9007199254740993", hasSpoiler: true }) },
     { ...base, rowKey: "3", messageId: "second-secret", text: "Second spoiler caption", mediaKind: "document",
+      replyTo: accountId === "Beta" ? { chatId: "different-chat", messageId: "same-id" } : null,
       attachment: attachment({ name: "Second hidden name", hasSpoiler: true }) },
     { ...base, rowKey: "4", messageId: "deleted", deleted: true, text: "Deleted caption", mediaKind: "document",
       attachment: attachment({ name: "Deleted hidden name", mime: "Deleted hidden MIME" }) },
     { ...base, rowKey: "5", messageId: "local:fixture", delivery: "sending", replyTo: null, text: "Pending caption", mediaKind: "document",
       attachment: attachment({ name: "Local upload private filename", mime: "Local hidden MIME" }) },
     { ...base, rowKey: "6", messageId: "voice", text: "Voice caption", mediaKind: "voice",
+      replyTo: accountId === "Beta" ? { chatId: null, messageId: "same-id" } : null,
       attachment: attachment({ kind: "voice", mime: "audio/ogg", durationSeconds: 65 }) },
   ];
 }

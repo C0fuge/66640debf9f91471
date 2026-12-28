@@ -1,3 +1,4 @@
+import { Download, Ellipsis, RefreshCw, X } from "lucide-react";
 import { MessagePreview } from "../../preferences/MessagePreview";
 import { useLocale } from "../../i18n";
 import { useId, useLayoutEffect, useRef, useState } from "react";
@@ -30,7 +31,11 @@ export function AttachmentActions({ thread, message, attachmentId, client, plugi
     || ["sending", "failed"].includes(message.delivery ?? "") || !attachment
     || !(downloadable || mediaAccess?.saveCopy || pendingMediaIntents(client, exact, message.messageId, attachmentId).length)) return null;
   return <button type="button" className="thread-attachment-action" disabled={disabled}
-    onClick={() => select({ thread: exact, message, attachmentId })}>{t("Attachment actions")}</button>;
+    aria-label={t("Attachment actions")} aria-haspopup="dialog" title={t("Attachment actions")}
+    onClick={() => select({ thread: exact, message, attachmentId })}>
+    {downloadable && <><Download size={16} aria-hidden="true" /><span className="download-label">{t("Download")}</span></>}
+    <Ellipsis size={16} aria-hidden="true" />
+  </button>;
 }
 
 export function MediaJobsPanel(props: Props) {
@@ -49,7 +54,7 @@ function JobRow({ job, client, disabled, showMember, cancel, check }: {
     choosing: "Choosing destination", committing: "Finishing copy", cancelling: "Cancellation requested; waiting for completion",
     succeeded: job.kind === "download" ? "Download completed" : "Saved a new copy", failed: "Failed", cancelled: "Cancelled", unknown: "Outcome unknown" };
   const error = mediaJobError(job);
-  return <li className="media-job" data-job-id={job.id}>
+  return <li className="media-job" data-state={job.state} data-job-id={job.id}>
     <strong>{job.kind === "download" ? t("Download") : t("Save copy")} · {t("Message")} <span dir="auto">{job.messageId}</span>
       {showMember && job.attachmentId && <> · <span dir="auto">{t("Attachment {number}", { number: job.attachmentId })}</span></>}</strong>
     <span role="status">{renderNotice(labels[job.state])}</span>
@@ -59,7 +64,7 @@ function JobRow({ job, client, disabled, showMember, cancel, check }: {
     {job.state === "unknown" && !error && <p>{t("The result is unknown. A saved copy may already exist; review before another action.")}</p>}
     <div className="message-action-buttons">
       <button type="button" disabled={disabled} onClick={check}>{t("Check job")}</button>
-      {!terminalMediaStates.has(job.state) && <button type="button" disabled={disabled || job.cancelRequested || mediaCancelNeedsRead(client, job)} onClick={cancel}>{t("Cancel job")}</button>}
+      {!terminalMediaStates.has(job.state) && <button type="button" disabled={disabled || job.cancelRequested || mediaCancelNeedsRead(client, job)} onClick={cancel}><X size={15} aria-hidden="true" />{t("Cancel job")}</button>}
     </div>
   </li>;
 }
@@ -111,12 +116,19 @@ function MediaJobsDialog({ selection, client, plugin, account, mediaAccess, chan
   useLayoutEffect(() => { const element = dialog.current!; element.showModal(); return () => element.close(); }, []);
   const pending = pendingMediaIntents(client, thread, message?.messageId, attachmentId);
   const scopedJobs = attachmentId === undefined ? page?.jobs ?? [] : page?.jobs.filter(job => selectedTarget && sameMediaTarget(job, selectedTarget)) ?? [];
-  const jobs = [...(focused && !scopedJobs.some(job => job.id === focused.id) ? [focused] : []), ...scopedJobs];
+  const listed = [...(focused && !scopedJobs.some(job => job.id === focused.id) ? [focused] : []), ...scopedJobs];
+  // Keep the selected attachment ahead of unrelated history. Preserve the
+  // backend order within each group and leave pagination untouched.
+  const jobs = selectedTarget ? listed.sort((a, b) =>
+    Number(sameMediaTarget(b, selectedTarget)) - Number(sameMediaTarget(a, selectedTarget))) : listed;
   const permissions = message ? mediaPermissions(client, plugin, account, mediaAccess, message, attachmentId) : { download: false, save: false };
   const blocked = reads.busy || !reads.subscribed || !!reads.error;
   const unresolved = message && pending.length > 0;
   const activeTarget = selectedTarget && jobs.some(job => sameMediaTarget(job, selectedTarget) && !terminalMediaStates.has(job.state));
   const startsBlocked = blocked || !page || page.remainingRequestKeys === 0 || !!unresolved || !!activeTarget || changed;
+
+  const recentDownload = selectedTarget && jobs.find(job => job.kind === "download" && sameMediaTarget(job, selectedTarget));
+  const retryDownload = recentDownload?.state === "failed" || recentDownload?.state === "cancelled";
 
   function start(kind: "download" | "save") {
     if (!message || !page || startsBlocked || current?.() === false) return;
@@ -172,10 +184,13 @@ function MediaJobsDialog({ selection, client, plugin, account, mediaAccess, chan
       onChange={event => { const scope = scopes.find(scope => threadId(scope) === event.target.value); if (scope) chooseScope(scope); }}>
       {scopes.map(scope => <option key={threadId(scope)} value={threadId(scope)}>{scope.topicId === null ? t("Main chat") : t("Topic {id}", { id: scope.topicId })}</option>)}
     </select></label>}
-    {message?.text && !changed && <p className="media-job-caption" dir="auto"><MessagePreview>{message.text}</MessagePreview></p>}
+    {message?.text && !changed && <p className="media-job-caption" dir="auto"><MessagePreview>{message.entities?.some(entity => entity?.type === "spoiler") ? t("Spoiler") : message.text}</MessagePreview></p>}
     {changed && <p role="status">{t("The attachment changed. Close and reopen its actions before starting an operation.")}</p>}
     {message && <div className="media-job-starts">
-      {!saveOnly && <button type="button" disabled={startsBlocked || !permissions.download} onClick={() => start("download")}>{t("Download attachment")}</button>}
+      {!saveOnly && <button type="button" className="dialog-primary" aria-label={t("Download attachment")} disabled={startsBlocked || !permissions.download} onClick={() => start("download")}>
+        {retryDownload ? <RefreshCw size={16} aria-hidden="true" /> : <Download size={16} aria-hidden="true" />}
+        {t("Download attachment")}{retryDownload && <span> · {t("Retry")}</span>}
+      </button>}
       {mediaAccess?.saveCopy === true && <>
         <p>{t("Save a new copy — existing files will not be replaced. Saving never downloads implicitly; a completed download may later be evicted from the cache.")}</p>
         <button type="button" disabled={startsBlocked || !permissions.save} onClick={() => start("save")}>{t("Save a new copy")}</button>

@@ -195,9 +195,12 @@ export function replySelection(thread: ThreadKey, message: Message, context: Rep
     || !/^[a-f0-9]{32}$/.test(context.contextToken) || message.topicId !== thread.topicId
     || message.deleted || message.messageId.startsWith("local:") || !message.messageId
     || !/^[1-9]\d{0,18}$/.test(message.rowKey) || ["sending", "failed"].includes(message.delivery ?? "")) return null;
+  // Match restored drafts: a plain-text preview cannot conceal individual spans.
+  const text = message.entities?.some(entity => entity?.type === "spoiler") ? null : message.text;
+  const preview = text || message.mediaKind;
   return { messageId: message.messageId, rowKey: message.rowKey, ownerContext: context,
-    preview: (message.text || message.mediaKind || "Message").slice(0, 180),
-    previewLabel: !message.text && !message.mediaKind ? "Message" as const : null };
+    preview: (preview || "Message").slice(0, 180),
+    previewLabel: preview ? null : "Message" as const };
 }
 
 const stores = new WeakMap<CoreClient, Map<string, DraftEntry>>();

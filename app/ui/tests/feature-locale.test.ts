@@ -132,6 +132,10 @@ test("locale numbers retain u64 precision, dates retain ISO identity, and reply 
   const context = { accountId: thread.accountId, sessionId: "a".repeat(32), contextToken: "b".repeat(32) };
   const empty = replySelection(thread, { ...message, text: null, mediaKind: null, attachment: null }, context)!;
   const literal = replySelection(thread, { ...message, text: "Message" }, context)!;
+  const hidden = replySelection(thread, { ...message, text: "classified", mediaKind: null,
+    entities: [{ type: "spoiler", offset: 0, length: 10 }] }, context)!;
+  assert.equal(hidden.previewLabel, "Message");
+  assert.equal(hidden.preview, "Message");
   assert.equal(empty.previewLabel, "Message");
   assert.equal(literal.previewLabel, null, "literal user text equal to the placeholder must not be translated");
   assert.equal(empty.ownerContext, context);

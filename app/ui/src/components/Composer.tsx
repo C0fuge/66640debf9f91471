@@ -1,4 +1,4 @@
-import { BellOff, CalendarClock, ChevronDown, Film, LoaderCircle, Paperclip, Send } from "lucide-react";
+import { BellOff, CalendarClock, ChevronDown, Film, LoaderCircle, Paperclip, Reply, Send, X } from "lucide-react";
 import { useLocale } from "../i18n";
 import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type Ref, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -406,11 +406,13 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
       onActivity={watchAttachmentActivity ? setFileActive : undefined}
       blocked={recordingBusy} actions={attachmentSlot("file")} closeActions={closeAttachmentActions}
       onRecordingSession={recordingEnabled ? setRecordingSession : undefined} />
-    {draft.reply && <div className="composer-reply" aria-label={t("Selected reply")}>
+    {draft.reply && <div className="composer-reply" aria-label={t("Selected reply")} aria-busy={draft.pending}>
+      <Reply size={17} aria-hidden="true" />
       <div><strong>{t("Reply to message")}</strong><div dir="auto"><MessagePreview>
         {draft.reply.previewLabel ? renderNotice(draft.reply.previewLabel) : draft.reply.preview}
       </MessagePreview></div></div>
-      <button type="button" disabled={draft.pending || draft.uncertain !== null} onClick={() => entry.update({ reply: null })}>{t("Remove reply")}</button>
+      <button type="button" aria-label={t("Remove reply")} title={t("Remove reply")}
+        disabled={draft.pending || draft.uncertain !== null} onClick={() => entry.update({ reply: null })}><X size={17} aria-hidden="true" /></button>
     </div>}
     {draft.replyMessageId !== null && !draft.reply && <div className="composer-warning" role="status">
       {t("The reply target is missing from this conversation.")}

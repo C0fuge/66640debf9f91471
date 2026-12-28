@@ -80,7 +80,9 @@ function PreferencesDialog({client}: {client?: CoreClient}){
     anchor.scrollIntoView({ block: "center", inline: "nearest" });
   }
   return <><dialog ref={dialog} className="preferences-dialog" aria-labelledby={heading} onCancel={event=>{event.preventDefault();store.cancel();}}>
-    <h2 id={heading}>{t("App settings")}</h2><p>{t("Appearance changes are previewed live and stored when you press Save.")}</p>
+    <h2 id={heading}>{t("App settings")}</h2>
+    <div className="preferences-body">
+    <p>{t("Appearance changes are previewed live and stored when you press Save.")}</p>
     <SettingsSearch unavailable={unavailable} disabled={state.saving} jump={jumpToSetting}/>
     <fieldset disabled={state.saving}>
       <label {...settingAnchor("theme")}>{t("Theme")}<select aria-label={t("Theme")} value={preferences.theme} onChange={event=>{if(isThemeId(event.target.value))store.edit({theme:event.target.value});}}>
@@ -142,12 +144,15 @@ function PreferencesDialog({client}: {client?: CoreClient}){
       <p>{t("Save activity the app already sees on this computer.")}</p>
     </fieldset>
     {ghostAvailable && <GhostModeControl client={client}/>}
+    </div>
+    <footer className="preferences-footer">
     {state.notice&&<p className="preferences-notice" role="status">{renderNotice(state.notice)}</p>}
     {state.baseRevision==="18446744073709551615"&&<p role="status">{t("Preferences revision is exhausted. Save is disabled.")}</p>}
     <div className="preferences-actions"><button type="button" disabled={state.saving} onClick={store.defaults}>{t("Restore defaults")}</button>
       <button type="button" disabled={!state.watching||state.reading||state.saving} onClick={store.reread}>{t("Reread latest")}</button>
       <button type="button" disabled={state.saving} onClick={store.cancel}>{t("Cancel")}</button>
       <button className="preferences-save" type="button" disabled={!store.canSave()} onClick={()=>void store.save()}>{t(state.saving?"Saving…":"Save preferences")}</button></div>
+    </footer>
   </dialog>
   {categoriesOpen && client && <RelationshipCategoriesDialog client={client} close={() => {
     setCategoriesOpen(false);

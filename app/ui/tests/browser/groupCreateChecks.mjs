@@ -29,6 +29,10 @@ export async function checkGroupCreate({page,screenshotDir,chooseTopic}){
   const createOption=page.locator('.chat-group-options').getByRole('button',{name:'New group',exact:true});
   await createOption.waitFor();await page.keyboard.press('Tab');assert.equal(await createOption.evaluate(element=>element===document.activeElement),true);
   await page.keyboard.press('Escape');await createOption.waitFor({state:'hidden'});assert.equal(await groupActions().evaluate(element=>element===document.activeElement),true);
+  await groupActions().press('Enter');
+  await createOption.waitFor();
+  await page.locator('.app-name').dispatchEvent('pointerdown', {pointerType:'touch'});
+  await createOption.waitFor({state:'hidden'});
   await open();assert.deepEqual(await counts(),initial,'opening has no read or mutation');await locale('ru');await titleInput().fill(title);await titleInput().press('Enter');assert.deepEqual(await counts(),initial,'title Enter cannot submit');await choose();
   const beforeFilter=await counts();await panel().getByRole('searchbox',{name:'Фильтр контактов',exact:true}).fill('second_person');assert.equal(await panel().getByRole('radio').count(),1);await panel().getByRole('searchbox').fill('');assert.equal(await panel().getByRole('radio').nth(1).isChecked(),true);assert.deepEqual(await counts(),beforeFilter,'local filter performs no RPC');
   await capture('group-create-FIRST-RUdesktop-form',panel());await check();assert.equal(await review().locator('dd').nth(1).textContent(),title);assert.equal(await review().locator('dd').last().textContent(),'Выключено');await capture('group-create-FIRST-RUdesktop-review',review());

@@ -11,7 +11,7 @@ import { GroupJoinPanel } from "./groups/GroupJoinPanel";
 import type { PrepareCreationNavigation } from "./groups/groupCreate";
 import { GroupCreatePanel } from "./groups/GroupCreatePanel";
 import { useLocale, type Locale } from "../i18n";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Archive, AtSign, FolderCog, RefreshCw, RotateCw, Tags, ChevronRight, Heart, MessageCircle, MoreHorizontal, Pin, Plus, Search, VolumeX, X } from "lucide-react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ChatListPaneProps, ChatSummary, CoreChange, PluginSummary, AccountSummary, MediaAccess, Inventory } from "../core";
@@ -129,6 +129,16 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
   const [groupAction, setGroupAction] = useState<"create" | "join" | null>(null);
   const [groupActionsOpen, setGroupActionsOpen] = useState(false);
   const groupActionsButton = useRef<HTMLButtonElement>(null);
+  const groupActions = useRef<HTMLDivElement>(null);
+  const groupActionsId = useId();
+  useEffect(() => {
+    if (!groupActionsOpen) return;
+    function dismissOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !groupActions.current?.contains(event.target)) setGroupActionsOpen(false);
+    }
+    document.addEventListener("pointerdown", dismissOutside, true);
+    return () => document.removeEventListener("pointerdown", dismissOutside, true);
+  }, [groupActionsOpen]);
   function openGroupAction(action: "create" | "join") {
     groupActionsButton.current?.focus();
     setGroupActionsOpen(false);
@@ -350,7 +360,7 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
           <input id="chat-filter" type="search" ref={searchInput} aria-label={t("Search chats")} placeholder={t("Search chats")} value={query} onChange={e => { setMenu(null); setQuery(e.target.value); }} />
           {query ? <button type="button" aria-label={t("Clear search")} onClick={() => { setMenu(null); setQuery(""); searchInput.current?.focus(); }}><X size={14} /></button> : !client.searchAll && <kbd>{t("Ctrl K")}</kbd>}
         </div>
-        {account && plugin && prepareOpenThread && <div className="chat-group-actions"
+        {account && plugin && prepareOpenThread && <div className="chat-group-actions" ref={groupActions}
           onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setGroupActionsOpen(false); }}
           onKeyDown={event => {
             if (event.key !== "Escape" || !groupActionsOpen) return;
@@ -360,8 +370,9 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
           }}>
           <button type="button" className="chat-group-toggle" ref={groupActionsButton}
             aria-label={t("Group actions")} title={t("Group actions")} aria-expanded={groupActionsOpen}
+            aria-controls={groupActionsOpen ? groupActionsId : undefined}
             onClick={() => setGroupActionsOpen(open => !open)}><Plus size={19} aria-hidden="true" /></button>
-          {groupActionsOpen && <div className="chat-group-options">
+          {groupActionsOpen && <div className="chat-group-options" id={groupActionsId} role="group" aria-label={t("Group actions")}>
             <button type="button" aria-haspopup="dialog" onClick={() => openGroupAction("create")}>{t("New group")}</button>
             <button type="button" aria-haspopup="dialog" onClick={() => openGroupAction("join")}>{t("Join by invite link")}</button>
           </div>}

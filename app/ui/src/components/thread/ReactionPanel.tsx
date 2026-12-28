@@ -1,3 +1,4 @@
+import { SmilePlus } from "lucide-react";
 import { MessagePreview } from "../../preferences/MessagePreview";
 import {PaidReactionControls} from "./PaidReactionControls";
 import {ReactionEffect,type EffectTarget} from "./ReactionEffect";
@@ -10,7 +11,15 @@ import { messageDate } from "./history";
 export interface ReactionSelection { thread: ThreadKey; message: Message }
 function Item({ item }: { item: ReactionItem }) {
   const { t, formatNumber } = useLocale();
-  return <span><bdi>{reactionKeyLabel(item.key, id => t("Custom emoji {id}", { id }))}</bdi> · {item.count === null ? t("count unknown") : formatNumber(BigInt(item.count))} · {item.mine === null ? t("your choice unknown") : item.mine ? t("your choice") : t("not your choice")}</span>;
+  const choice = item.mine === null ? t("your choice unknown") : item.mine ? t("your choice") : t("not your choice");
+  const count = item.count === null ? t("count unknown") : formatNumber(BigInt(item.count));
+  return <span className="reaction-chip" data-mine={item.mine ?? "unknown"} title={item.count === null ? count + " · " + choice : choice}>
+    <bdi data-kind={item.key.kind}>{reactionKeyLabel(item.key, id => t("Custom emoji {id}", { id }))}</bdi>
+    {item.count === null ? <><span aria-hidden="true">–</span><span className="reaction-accessible">{count}</span></> : <span>{count}</span>}
+    {item.mine && <span aria-hidden="true">✓</span>}
+    {item.mine === null && <span aria-hidden="true">?</span>}
+    <span className="reaction-accessible">{choice}</span>
+  </span>;
 }
 export function reactionSummaryDetails(client: CoreClient, plugin: PluginSummary | null | undefined, message: Message) {
   if (message.deleted || message.messageId.startsWith("local:") || ["sending", "failed"].includes(message.delivery ?? "")) return null;
@@ -32,7 +41,8 @@ export function ReactionSummary({ cached, shown, disabled, open }: {
     <span className="thread-secondary">{t("Cached reactions · partial view")}</span>
     <ul>{shown.map(item => <li key={reactionKeyId(item.key)}><Item item={item} /></li>)}</ul>
     {cached.items.length === 0 && <span className="thread-secondary">{t("Cached snapshot reports no ordinary entries.")}</span>}
-    {open && <button type="button" disabled={disabled} onClick={open}>{t("View/refresh reactions")}</button>}
+    {open && <button type="button" disabled={disabled} aria-haspopup="dialog" title={t("View/refresh reactions")}
+      aria-label={t("View/refresh reactions")} onClick={open}><SmilePlus size={18} aria-hidden="true" /></button>}
   </div>;
 }
 
@@ -115,23 +125,25 @@ export function ReactionPanel({ selection, client, plugin, account, unavailable,
   return <dialog ref={dialog} className="message-action-dialog reaction-panel" aria-labelledby={heading}
     onCancel={event => { event.preventDefault(); close(); }}>
     <h2 id={heading}>{t("Ordinary reactions")}</h2>
-    {!unavailable && selection.message.text && <p className="reaction-caption" dir="auto"><MessagePreview>{selection.message.text}</MessagePreview></p>}
+    {!unavailable && selection.message.text && <p className="reaction-caption" dir="auto"><MessagePreview>{selection.message.entities?.some(entity => entity?.type === "spoiler") ? t("Spoiler") : selection.message.text}</MessagePreview></p>}
     {unavailable && <p>{t("This message is no longer available for reaction operations.")}</p>}
-    <p>{session.reported ? t("Reported ordinary reactions") : t("Cached or previous view · refresh required")}</p>
+    <p className="reaction-heading">{session.reported ? t("Reported ordinary reactions") : t("Cached or previous view · refresh required")}</p>
     {snapshot === null ? <p>{t("Reaction state is unknown. Missing state is not a known-empty selection.")}</p>
       : snapshot.items.length === 0 ? <p>{t("The snapshot reports no ordinary reactions.")}</p>
         : <ul className="reaction-state">{snapshot.items.map(item => <li key={reactionKeyId(item.key)}><Item item={item} /></li>)}</ul>}
-    {context && <p>{session.fresh ? t("Scoped view expires at {time}.", { time: context.expiresAt !== null && messageDate(context.expiresAt, locale) ? formatDate(Number(context.expiresAt), { dateStyle: "medium", timeStyle: "short" }) : t("Unknown time") }) : t("This reaction view expired. Refresh explicitly.")}</p>}
-    {policy && <p>{t("Account limit: {account}. Plugin limit: {plugin}. This panel supports at most 16 selected choices.", { account: policy.maxPerMessage === null ? t("unknown") : formatNumber(BigInt(policy.maxPerMessage)), plugin: permissions.declaredMax === null ? t("unavailable") : formatNumber(permissions.declaredMax) })}</p>}
-    {policy === null && <p>{t("The reaction policy is unknown; replacement controls require an explicit successful refresh.")}</p>}
+    {context && <p className="reaction-detail">{session.fresh ? t("Scoped view expires at {time}.", { time: context.expiresAt !== null && messageDate(context.expiresAt, locale) ? formatDate(Number(context.expiresAt), { dateStyle: "medium", timeStyle: "short" }) : t("Unknown time") }) : t("This reaction view expired. Refresh explicitly.")}</p>}
+    {policy && <p className="reaction-detail">{t("Account limit: {account}. Plugin limit: {plugin}. This panel supports at most 16 selected choices.", { account: policy.maxPerMessage === null ? t("unknown") : formatNumber(BigInt(policy.maxPerMessage)), plugin: permissions.declaredMax === null ? t("unavailable") : formatNumber(permissions.declaredMax) })}</p>}
+    {policy === null && snapshot !== null && context && <p className="reaction-detail">{t("The reaction policy is unknown; replacement controls require an explicit successful refresh.")}</p>}
     {!confirmation && <>
-      <fieldset disabled={!canChoose}><legend>{t("Build the complete new ordinary set")}</legend>
+      {policy && <fieldset disabled={!canChoose}><legend>{t("Build the complete new ordinary set")}</legend>
+        <div className="reaction-options">
         {policy?.keys !== null && policy?.keys !== undefined && policy.keys.map(key => {
           const selected = choices.some(value => reactionKeyId(value) === reactionKeyId(key));
           return <label key={reactionKeyId(key)}><input type="checkbox" checked={selected}
             disabled={!canChoose || !selected && choices.length >= maximum || key.kind === "custom" && !permissions.custom} onChange={() => toggle(key)} />
             <bdi>{reactionKeyLabel(key, id => t("Custom emoji {id}", { id }))}</bdi>{key.kind === "custom" && !permissions.custom && <span> {t("· custom selection unavailable")}</span>}</label>;
         })}
+        </div>
         {policy?.keys === null && <div className="reaction-literal">
           <label>{t("Literal emoji sequence")}<input value={literal} onChange={event => setLiteral(event.target.value)} maxLength={128} /></label>
           <button type="button" disabled={!canChoose || choices.length >= maximum} onClick={() => {
@@ -143,9 +155,9 @@ export function ReactionPanel({ selection, client, plugin, account, unavailable,
           {choices.map(key => <button type="button" key={reactionKeyId(key)} onClick={() => toggle(key)}>{t("Remove")} <bdi>{reactionKeyLabel(key, id => t("Custom emoji {id}", { id }))}</bdi></button>)}
         </div>}
         <p>{t("Only listed custom emoji can be selected here. Selecting a checkbox sends nothing.")}</p>
-      </fieldset>
+      </fieldset>}
       <div className="message-action-buttons">
-        <button type="button" disabled={typeof preview === "string"} onClick={() => review(choices)}>{t("Review complete replacement")}</button>
+        <button type="button" className="dialog-primary" disabled={typeof preview === "string"} onClick={() => review(choices)}>{t("Review complete replacement")}</button>
         <button type="button" disabled={typeof clear === "string"} onClick={() => review([])}>{t("Clear ordinary set")}</button>
       </div>
     </>}
@@ -157,7 +169,7 @@ export function ReactionPanel({ selection, client, plugin, account, unavailable,
       <strong>{t("Choices that will be removed")}</strong>
       {confirmation.removed.length ? <ul>{confirmation.removed.map(key => <li key={reactionKeyId(key)}><bdi>{reactionKeyLabel(key, id => t("Custom emoji {id}", { id }))}</bdi></li>)}</ul> : <p>{t("No current ordinary choices will be removed.")}</p>}
       <div className="message-action-buttons"><button type="button" onClick={() => setConfirmation(null)}>{t("Back to choices")}</button>
-        <button type="button" disabled={!session.canSet || session.busy} onClick={() => void replace(confirmation)}>{t("Confirm replacement")}</button></div>
+        <button type="button" className="dialog-primary" disabled={!session.canSet || session.busy} onClick={() => void replace(confirmation)}>{t("Confirm replacement")}</button></div>
     </section>}
     {hasExtra("paid.react")&&client.getPaidReactionBalance&&client.refreshMessagePaidReaction&&client.sendMessagePaidReaction&&<PaidReactionControls key={JSON.stringify([selection.thread,selection.message.messageId])} client={client} thread={selection.thread} messageId={selection.message.messageId} available={!!extrasActive&&!unavailable}/>}
     {hasExtra("reactions.effects")&&client.openMessageReactionEffect&&client.cachedMediaSource&&<section aria-label={t("Reaction effects")}>
@@ -183,8 +195,8 @@ export function ReactionPanel({ selection, client, plugin, account, unavailable,
       <button type="button" disabled={!session.canLoadMore || !!confirmation}
         onClick={() => void loadMore()}>{session.started ? t("Load more reactors") : t("Load reactors")}</button>
     </section>
-    {notice && <p role="status">{renderNotice(notice)}</p>}
+    {session.busy ? <p role="status">{t("Updating reactions…")}</p> : notice && <p role="status">{renderNotice(notice)}</p>}
     <div className="message-action-buttons"><button type="button" onClick={close}>{t("Close panel")}</button>
-      <button type="button" disabled={!permissions.refresh || session.busy || !!confirmation} onClick={() => void refresh()}>{t("Refresh reactions")}</button></div>
+      <button type="button" className="dialog-primary" disabled={!permissions.refresh || session.busy || !!confirmation} onClick={() => void refresh()}>{t("Refresh reactions")}</button></div>
   </dialog>;
 }

@@ -12,7 +12,7 @@ use ch_db::{
 use ch_protocol::{
     Empty,
     common::is_valid_id,
-    dto::{Draft, Entity},
+    dto::{Draft, Entity, EntityType},
     methods::DraftsSaveParams,
 };
 use serde::Deserialize;
@@ -110,7 +110,11 @@ impl Snapshot {
         let reply =
             if let (Some(id), Some(context)) = (reply_message_id, context) {
                 self.reply(conn, thread, id)?.map(|reply| {
-                let preview = reply.text.as_deref().filter(|text| !text.is_empty())
+                // Draft previews are plain text and cannot conceal individual spans.
+                let spoiler = reply.entities.as_ref().is_some_and(|entities| {
+                    entities.iter().any(|entity| entity.kind == EntityType::Spoiler)
+                });
+                let preview = reply.text.as_deref().filter(|text| !spoiler && !text.is_empty())
                     .or_else(|| reply.media.as_ref().map(|media| media.kind.as_str()));
                 json!({
                     "messageId": id, "rowKey":reply.id.to_string(),"ownerContext":context,

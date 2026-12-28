@@ -19,6 +19,7 @@ try {
   const base = server.resolvedUrls.local[0];
   await page.goto(base);
   const dialog = page.locator(".preferences-dialog");
+  const body = dialog.locator(".preferences-body");
   const input = dialog.getByRole("searchbox");
   const results = () => dialog.locator(".settings-search ul");
   const button = name => dialog.getByRole("button", { name, exact: true });
@@ -34,7 +35,7 @@ try {
     if (process.env.CH_SCREENSHOT_DIR) await mkdir(process.env.CH_SCREENSHOT_DIR, { recursive: true });
     for (const width of [1280, 375]) {
       await page.setViewportSize({ width, height: width === 375 ? 667 : 900 });
-      await dialog.evaluate(element => element.scrollTo({ top: 0, behavior: "instant" }));
+      await body.evaluate(element => element.scrollTo({ top: 0, behavior: "instant" }));
       const first = results().getByRole("button").first();
       await first.scrollIntoViewIfNeeded();
       assert.equal(await input.evaluate(element => {
@@ -57,6 +58,13 @@ try {
   await focused(select("Theme"));
   assert.equal(await results().count(), 0);
   assert.equal(await button("Save preferences").isDisabled(), true);
+  await page.setViewportSize({ width: 375, height: 667 });
+  const saveButtonTop = (await button("Save preferences").boundingBox()).y;
+  assert.ok(saveButtonTop < 667, "Save is visible as soon as the settings open");
+  await body.evaluate(element => element.scrollTo({ top: element.scrollHeight, behavior: "instant" }));
+  assert.ok(await body.evaluate(element => element.scrollTop > 0), "the settings content scrolls");
+  assert.equal((await button("Save preferences").boundingBox()).y, saveButtonTop, "Save stays in place while scrolling");
+  await body.evaluate(element => element.scrollTo({ top: 0, behavior: "instant" }));
   await page.waitForFunction(() => window.settingsSearchFixture.calls().some(call => call.method === "inventory")
     && window.settingsSearchFixture.calls().some(call => call.method === "getGhostMode")
     && window.settingsSearchFixture.calls().some(call => call.method === "getCacheUsage"));
